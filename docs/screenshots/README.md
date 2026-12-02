@@ -138,6 +138,45 @@ The title fixtures also write `title-headers.png` at 562×624 font 20. Its
 title, the two configured header-field IDs, and `headerGridMounted`, which is
 true only when the render that painted the frame called the reader grid builder.
 
+### Row context menu
+
+The QA run writes `row-menu-13.png` (360×660, font 13) and `row-menu-20.png`
+(562×660, font 20), graphite Stack with the issue list visible. A task in the
+disposable fixture calls the product's `openRowContextMenu` with a fictional key
+and a position far from the panel origin (126,256 and 197,302), so a card
+clipped at its own width from the left edge cannot pass. Nothing is clicked: no
+clipboard write, URL opening or refresh runs. This needs no pointer and also
+runs with `--no-pointer`; `--menu-check` skips it and names it in
+`skippedChecks`. `rowMenus` in `verification.json` records the evidence and the
+pixel read. The read fails unless all four card borders sit at the expected
+position (4 physical pixels), the painted width equals `rowMenuWidth()` (5
+pixels) and the bottom border is inside the panel. A missing frame, evidence or
+card is a failure and makes `ok` and `complete` false.
+
+### Animated loading frames
+
+Since 0.18.0 the panel animates loading text (`pulseLoading`) and refresh glyphs
+(button `spin`), so those frames can never settle byte-for-byte. For exactly
+`search-loading`, `my-work-refreshing`, `app-refreshing`, `app-loading` and
+`app-refreshing-large`, the disposable fixture copy renders both static
+(`freezeAnimation`); published mod code is unchanged, every other frame keeps
+the real animation, and the strict settle loop applies unchanged to all frames.
+`verification.json` lists them under `animationFrozen`. Those frames are not
+evidence of the animation itself.
+
+### Partial runs without the pointer
+
+`--no-pointer` (with `--output-dir` only) skips just the pointer-driven header
+menu evidence. It does not compile or run the input helper, activate a window
+or move the mouse. `menus` records `not run`, and `verification.json` gets
+`complete: false` plus `skippedChecks`. `ok` means the run recorded `ok:true` and no
+executed check failed (a missing value is not ok). `complete` is true only for a
+clean full run: ok, no failures, nothing skipped. `--diagnostic-without-focus-tests`
+runs list their omitted checks in `skippedChecks`, and `--menu-check` writes
+`menu-verification.json` with `complete:false`. Read `complete` before calling a run a full pass. Other failures
+still raise. It cannot combine with `--menu-check` or `--keyboard-entry`. Such
+a run is partial evidence and never a release gate.
+
 Add `--row-stress` to create and retire over 10,000 native row-action views
 cumulatively while scrolling a fictional 200-issue list and simulating native
 row disposal. It checks the seven-action viewport bound and that collapsing
@@ -207,16 +246,23 @@ Each frame must pass these checks:
 - **Below the header.** The card's top border sits at or below the header's
   bottom edge (`chromeHeight + 4`). This proves the card does not cover the
   More target.
-- **Card width.** The painted card is 184 logical pixels wide, within 5 physical
-  pixels at the captured scale.
+- **Card width.** The painted card matches the width the fixture records in its
+  evidence, within 5 physical pixels at the captured scale. The fixture
+  records the real width: `this.headerMenuWidth()` at render time when `main.js`
+  defines that method, otherwise the numeric `.w(N)` literal of
+  `jira-header-menu`. It never reads both and refuses to build when neither exists.
 - **Outside press.** A native press in the panel body below the card closes the
   menu; the next captured frame has no card border at the expected position.
+  This check, like Escape, fails unless the detector saw an open card just
+  before the action.
 - **More remains clickable.** A second native press on the ellipsis opens the
   card again.
 - **Escape.** A PID-targeted Escape closes it; the final frame has no card.
 
 The pixel read starts from the fixture's measured panel size and the theme's
-recorded border and chrome colours. It fails when the card paints at another
+recorded border and chrome colours. The card fill is `popover || surface`, as in
+the product, and the translucent border is blended over that fill, with a
+tolerance of 3 per channel. It fails when the card paints at another
 edge or under the header. The frames are QA-only evidence; do not publish them
 without reviewing the fictional content and PNG metadata. View tests also keep
 the backdrop below the header and the card inside the right-aligned row

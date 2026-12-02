@@ -15,7 +15,7 @@ export function seedDemo(model) {
     key, summary, status,
     metadata: [{ id: "assignee", label: "Assignee", value: "Alex Example" }, { id: "priority", label: "Priority", value: "High" }, { id: "updated", label: "Updated", value: "31 Oct 2026" }],
     description: key === "DEMO-1042"
-      ? "Returning from a product should restore catalog filters and the reading position.\n\nAcceptance criteria\n\n• Keep the selected category and price range.\n• Restore the previous scroll position.\n• Support browser Back and the catalog link."
+      ? "Returning from a product should restore filters and position.\n\nAcceptance criteria\n────────\n\n• Keep the selected category and price range.\n• Restore the previous scroll position.\n• Support browser Back and the catalog link."
       : "Make the fictional catalog easier to navigate.\n\n• Keep the active filters visible.\n• Support both keyboard and pointer navigation.",
     comments: [{ author: "Sam Sample", created: "2026-10-31T09:30:00Z", body: "Filter state now lives in the URL. Back navigation is covered by the regression checks." }],
   });

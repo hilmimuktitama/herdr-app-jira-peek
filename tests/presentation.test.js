@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_UNIT, displayDate, presentationMode, readerMaxWidth, splitRailWidth, stackTitleVisible, statusColor,
+  DEFAULT_UNIT, displayDate, presentationMode, readerMaxWidth, splitRailWidth, stackTitleVisible, statusColor, statusIsDone,
 } from "../mods/jira-peek/model.js";
 
 const approx = (actual, expected) =>
@@ -109,6 +109,17 @@ test("statusColor separates progress, review and done roles with legacy fallback
   const legacy = { working: "#fabd2f", done: "#c0caf5", blocked: "#f7768e", muted: "#999999" };
   assert.equal(statusColor("In progress", legacy), legacy.working);
   assert.equal(statusColor("Done", legacy), legacy.done);
+});
+
+test("statusIsDone shares the done group with statusColor and keeps its precedence", () => {
+  const theme = { success: "#9ece6a", blocked: "#f7768e", muted: "#999999" };
+  for (const status of ["Done", "Closed", "Resolved", "Won't do - closed"]) assert.equal(statusIsDone(status), true, status);
+  for (const status of ["In progress", "In review", "Blocked", "To do", "", null, undefined]) assert.equal(statusIsDone(status), false, String(status));
+  // A word from two groups keeps the existing precedence: done wins over blocked and progress.
+  assert.equal(statusIsDone("Done - on hold"), true);
+  assert.equal(statusColor("Done - on hold", theme), theme.success);
+  assert.equal(statusIsDone("Blocked - in progress"), false);
+  assert.equal(statusColor("Blocked - in progress", theme), theme.blocked);
 });
 
 test("invalid geometry degrades without throwing", () => {

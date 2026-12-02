@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import contextlib
+import io
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -40,6 +42,374 @@ class MenuPixelTests(unittest.TestCase):
                     "cardRight": 300, "cardTop": 50, "cardWidth": 200}
         pixels = (400, 300, lambda x, y: (23, 25, 29))
         self.assertIsNone(capture.find_menu_card(pixels, 0, expected, 1))
+
+
+def card_pixels(width, height, background, fill, border, box):
+    """Small generated frame: a filled card with a 1px border on a panel background."""
+    left, right, top, bottom = box
+    pixels = [[background] * width for _ in range(height)]
+    for y in range(top, bottom + 1):
+        for x in range(left, right + 1):
+            edge = x in (left, right) or y in (top, bottom)
+            pixels[y][x] = border if edge else fill
+    return width, height, lambda x, y: pixels[y][x]
+
+
+class MenuCardFillTests(unittest.TestCase):
+    colors = {"border": "#ffffff18", "background": "#17191d", "surface": "#17191d", "card": "#25272b"}
+    box = (100, 300, 50, 150)
+
+    def expected(self, colors=None):
+        return {"colors": colors or self.colors, "cardRight": 300, "cardTop": 50, "cardWidth": 200}
+
+    def test_card_with_popover_fill_unlike_the_panel_background_is_found(self):
+        fill = capture.color_rgb("#25272b")
+        border = capture.color_rgb("#ffffff18", fill)
+        self.assertNotEqual(border, capture.color_rgb("#ffffff18", (23, 25, 29)))
+        pixels = card_pixels(400, 300, (23, 25, 29), fill, border, self.box)
+        card = capture.find_menu_card(pixels, 0, self.expected(), 1)
+        self.assertEqual(card, {"left": 100, "right": 300, "top": 50, "width": 200})
+
+    def test_card_fill_follows_the_product_fallback(self):
+        self.assertEqual(capture.menu_card_fill({"background": "#17191d", "surface": "#202226"}),
+                         capture.color_rgb("#202226"))
+        self.assertEqual(capture.menu_card_fill({"background": "#17191d", "surface": "#202226", "card": "#25272b"}),
+                         capture.color_rgb("#25272b"))
+        self.assertEqual(capture.menu_card_fill({"background": "#17191d", "card": None}), (23, 25, 29))
+
+    def test_card_with_a_wrong_border_is_rejected(self):
+        fill = capture.color_rgb("#25272b")
+        for wrong in ((45, 47, 50), (90, 20, 20)):  # blended over the background; arbitrary colour
+            pixels = card_pixels(400, 300, (23, 25, 29), fill, wrong, self.box)
+            self.assertIsNone(capture.find_menu_card(pixels, 0, self.expected(), 1), wrong)
+
+    def test_card_width_prefers_the_method_then_the_literal_then_raises(self):
+        literal = 'x.id("jira-header-menu").w(184).rounded(8)'
+        method = "  headerMenuWidth() { return this.width < 400 ? 160 : 184; }\n"
+        self.assertEqual(capture.menu_card_width_expression(literal), "184")
+        self.assertEqual(capture.menu_card_width_expression(method + 'x.id("jira-header-menu").w(this.headerMenuWidth())'),
+                         "this.headerMenuWidth()")
+        # One source of truth: the literal is ignored once the method exists.
+        self.assertEqual(capture.menu_card_width_expression(method + literal), "this.headerMenuWidth()")
+        with self.assertRaisesRegex(RuntimeError, "headerMenuWidth"):
+            capture.menu_card_width_expression('x.id("jira-header-menu").w(this.menuWidth()).rounded(8)')
+        with self.assertRaisesRegex(RuntimeError, "headerMenuWidth"):
+            capture.menu_card_width_expression("no menu here")
+
+    def test_no_second_width_constant_remains(self):
+        self.assertNotIn("cardWidth:184", Path(capture.__file__).read_text())
+
+
+class MenuCloseCheckTests(unittest.TestCase):
+    card = {"left": 1, "right": 2, "top": 3, "width": 1}
+
+    def test_close_passes_only_after_an_open_card_was_seen(self):
+        self.assertTrue(capture.menu_close_check(self.card, None)[0])
+
+    def test_close_fails_when_no_card_was_seen_open(self):
+        passed, detail = capture.menu_close_check(None, None)
+        self.assertFalse(passed)
+        self.assertFalse(detail["openBefore"])
+
+    def test_close_fails_when_the_card_is_still_there(self):
+        self.assertFalse(capture.menu_close_check(self.card, self.card)[0])
+
+
+BACKGROUND, CHROME, WINDOW = (23, 25, 29), (16, 17, 20), (0, 0, 0)
+ROW_COLORS = {"border": "#ffffff18", "chrome": "#101114", "background": "#17191d",
+              "surface": "#17191d", "card": "#25272b"}
+ROW_ITEM = {"font": 13, "width": 360, "height": 660, "x": 126, "y": 256}
+
+
+def row_menu_frame(left=126, right=310, top=256, bottom=494, clip_x=None, clip_y=None, band=True):
+    """A 1x frame: 360pt panel with a header, then a bordered card with a highlight band."""
+    fill = capture.color_rgb("#25272b")
+    border = capture.color_rgb("#ffffff18", fill)
+    width, height = 420, 700
+    pixels = [[WINDOW if x >= 360 else (CHROME if y < 40 else BACKGROUND) for x in range(width)]
+              for y in range(height)]
+    for y in range(top, bottom + 1):
+        for x in range(left, right + 1):
+            if y >= height or (clip_x is not None and x > clip_x) or (clip_y is not None and y > clip_y):
+                continue
+            edge = x in (left, right) or y in (top, bottom)
+            pixels[y][x] = border if edge or (band and 300 <= y <= 324 and left + 4 <= x <= right - 4) else fill
+    return width, height, lambda x, y: pixels[y][x]
+
+
+def row_menu_evidence(**changes):
+    evidence = {"ok": True, "width": 360, "height": 660, "presentation": "stack", "uiFont": 13,
+                "listVisible": True, "menu": {"key": "DEMO-1", "x": 126, "y": 256},
+                "painted": {"key": "DEMO-1", "x": 126, "y": 256}, "rowMenuWidth": 184,
+                "colors": ROW_COLORS}
+    evidence.update(changes)
+    return evidence
+
+
+class RowMenuPixelTests(unittest.TestCase):
+    def problems(self, pixels, **changes):
+        return capture.row_menu_card_problems(pixels, row_menu_evidence(**changes), ROW_ITEM)[0]
+
+    def test_complete_card_passes(self):
+        problems, measured = capture.row_menu_card_problems(row_menu_frame(), row_menu_evidence(), ROW_ITEM)
+        self.assertEqual(problems, [])
+        self.assertEqual((measured["left"], measured["right"], measured["top"], measured["bottom"]),
+                         (126, 310, 256, 494))
+
+    def test_card_clipped_at_its_own_width_from_the_panel_edge_fails(self):
+        # The 0.18.0 bug: the scroll box cut the card at x = its own width (184).
+        problems = self.problems(row_menu_frame(clip_x=184))
+        self.assertTrue(any("right border missing" in item for item in problems), problems)
+
+    def test_card_clipped_at_the_bottom_fails(self):
+        # The highlight band must not be mistaken for a bottom border.
+        problems = self.problems(row_menu_frame(clip_y=400))
+        self.assertTrue(any("bottom border missing" in item for item in problems), problems)
+
+    def test_card_running_past_the_panel_fails(self):
+        problems = self.problems(row_menu_frame(top=500, bottom=738), menu={"x": 126, "y": 500})
+        self.assertTrue(problems, problems)
+
+    def test_wrong_width_fails(self):
+        problems = self.problems(row_menu_frame(right=300))
+        self.assertTrue(any("painted width" in item or "right border" in item for item in problems), problems)
+
+    def test_card_at_another_position_fails(self):
+        self.assertTrue(self.problems(row_menu_frame(left=26, right=210)))
+
+    def test_missing_card_or_evidence_fails(self):
+        self.assertTrue(self.problems(row_menu_frame(left=2, right=3, top=2, bottom=3)))
+        self.assertTrue(capture.row_menu_card_problems(row_menu_frame(), {}, ROW_ITEM)[0])
+        self.assertTrue(self.problems(row_menu_frame(), rowMenuWidth=0))
+
+    def test_in_app_evidence_must_name_the_open_painted_menu(self):
+        self.assertEqual(capture.row_menu_evidence_problems(row_menu_evidence(), ROW_ITEM), [])
+        for change in ({"ok": False}, {"menu": None}, {"painted": None}, {"listVisible": False},
+                       {"presentation": "card"}, {"uiFont": 20}, {"width": 300},
+                       {"menu": {"x": 8, "y": 256}}):
+            self.assertTrue(capture.row_menu_evidence_problems(row_menu_evidence(**change), ROW_ITEM), change)
+
+
+class RowMenuRunTests(unittest.TestCase):
+    """capture_row_menus with a mocked host: no app, no pointer, no helper."""
+
+    def run_capture(self, frame, write_evidence=True):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+
+        def fake_run(args, **kwargs):
+            if "layout.switch" in args and write_evidence:
+                font = 13 if "13" in args[-1] else 20
+                item = next(entry for entry in capture.ROW_MENU_EVIDENCE if entry["font"] == font)
+                (root / f"row-menu-evidence-{font}.json").write_text(json.dumps(row_menu_evidence(
+                    width=item["width"], uiFont=font, menu={"x": item["x"], "y": item["y"]},
+                    rowMenuWidth=184)))
+            return None
+
+        item = dict(ROW_ITEM)
+        with patch.object(capture, "ROW_MENU_EVIDENCE", (item,)), \
+                patch.object(capture.subprocess, "run", side_effect=fake_run), \
+                patch.object(capture, "app_status", return_value={}), \
+                patch.object(capture, "capture_mode_frame"), \
+                patch.object(capture, "bmp_pixels", return_value=frame), \
+                patch.object(capture, "native_input_tool", side_effect=AssertionError("helper")), \
+                patch.object(capture.time, "sleep"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return capture.capture_row_menus("app", {}, root, root, root)
+
+    def test_complete_frame_passes_without_the_pointer(self):
+        results, failures = self.run_capture(row_menu_frame())
+        self.assertEqual(failures, [])
+        self.assertTrue(results["13"]["ok"])
+
+    def test_clipped_frame_is_a_failure(self):
+        results, failures = self.run_capture(row_menu_frame(clip_x=184))
+        self.assertEqual(failures, ["row-menu-13"])
+        self.assertFalse(results["13"]["ok"])
+
+    def test_missing_evidence_is_a_failure_not_a_pass(self):
+        results, failures = self.run_capture(row_menu_frame(), write_evidence=False)
+        self.assertEqual(failures, ["row-menu-13"])
+        self.assertIn("did not complete", " ".join(results["13"]["problems"]))
+
+    def test_failures_reach_ok_and_complete(self):
+        for no_pointer in (False, True):
+            verification = capture.finalize_verification({"ok": True}, ["row-menu-13"], no_pointer)
+            self.assertFalse(verification["ok"])
+            self.assertFalse(verification["complete"])
+            self.assertEqual(verification["modeFailures"], ["row-menu-13"])
+
+    def test_run_is_wired_outside_the_pointer_gate_and_menu_only_names_it(self):
+        import inspect
+        source = inspect.getsource(capture.capture_app)
+        call = "capture_row_menus(app, env, home, output_dir, base)"
+        self.assertIn(call, source)
+        self.assertIn("row_menu_failures", source)
+        self.assertIn('"rowMenus": row_menus', source)
+        line = next(item for item in source.splitlines() if call in item)
+        self.assertNotIn("no_pointer", line)
+        self.assertNotIn(call, inspect.getsource(capture.menu_evidence_or_skip))
+        self.assertIn("row context menus", capture.MENU_ONLY_SKIPPED)
+
+
+class RowMenuFixtureSourceTests(unittest.TestCase):
+    source = Path(capture.__file__).read_text()
+
+    def fixture(self):
+        start = self.source.index("  rowMenuEvidence(cx) {")
+        return self.source[start:self.source.index("  renderGuard(...args)", start)]
+
+    def test_offset_is_far_from_the_panel_origin(self):
+        for item in capture.ROW_MENU_EVIDENCE:
+            self.assertGreaterEqual(item["x"], 100)
+            self.assertGreaterEqual(item["y"], 200)
+        self.assertEqual([item["font"] for item in capture.ROW_MENU_EVIDENCE], [13, 20])
+
+    def test_fixture_uses_the_product_open_path_in_a_task(self):
+        body = self.fixture()
+        self.assertIn("cx.spawn(async cx =>", body)
+        self.assertIn("this.openRowContextMenu(key,this.issueContext(),", body)
+        self.assertIn("fixture.x*scale", body)
+        self.assertNotIn("this.rowContextMenu=", body.replace(" ", ""))
+
+    def test_fixture_opens_no_url_and_writes_no_clipboard(self):
+        body = self.fixture()
+        for word in ("open_url", "openIssue", "clipboard", "copy(", "runRowContextAction", "refresh("):
+            self.assertNotIn(word, body)
+        self.assertNotIn("on_mouse", body)
+
+
+class AnimatedFrameTests(unittest.TestCase):
+    def test_animated_frame_list_is_exact(self):
+        self.assertEqual(sorted(capture.ANIMATED_FRAMES), sorted([
+            "search-loading.png", "my-work-refreshing.png", "app-refreshing.png",
+            "app-loading.png", "app-refreshing-large.png"]))
+
+    def test_only_the_five_layouts_are_frozen(self):
+        frozen = sorted(name for name, target in capture.capture_targets(Path("/x"))
+                        if capture.animated_frame_name(name) in capture.ANIMATED_FRAMES)
+        self.assertEqual(frozen, ["peek-loading", "peek-my-work-refreshing", "peek-refreshing",
+                                  "peek-refreshing-large", "peek-search-loading"])
+
+    def test_fixture_overrides_exist_in_the_disposable_copy_only(self):
+        source = Path(capture.__file__).read_text()
+        self.assertIn("pulseLoading(el, ...args) { return props()?.freezeAnimation ? el", source)
+        self.assertIn("props()?.freezeAnimation && options.spin ? {...options, spin: false}", source)
+        self.assertNotIn("freezeAnimation", (Path(capture.__file__).parents[2] / "mods/jira-peek/main.js").read_text())
+
+    def test_settled_frame_returns_the_first_repeat(self):
+        frames = iter([b"a", b"b", b"b"])
+        self.assertEqual(capture.settled_frame(lambda: next(frames), sleep=lambda _: None), b"b")
+
+    def test_unfrozen_frame_that_never_settles_still_raises(self):
+        counter = iter(range(100))
+        with self.assertRaisesRegex(RuntimeError, "did not settle"):
+            capture.settled_frame(lambda: str(next(counter)).encode(), sleep=lambda _: None)
+
+    def test_frozen_frame_settles_unchanged_loop(self):
+        self.assertEqual(capture.settled_frame(lambda: b"static", sleep=lambda _: None), b"static")
+
+
+class NoPointerTests(unittest.TestCase):
+    def test_no_pointer_never_touches_the_helper_and_records_the_skip(self):
+        with patch.object(capture, "native_input_tool", side_effect=AssertionError("helper")) as tool, \
+                patch.object(capture, "capture_menu_evidence", side_effect=AssertionError("menu")) as menu:
+            menus, failures = capture.menu_evidence_or_skip(True, "app", {}, None, Path("."), Path("."), Path("."))
+        tool.assert_not_called()
+        menu.assert_not_called()
+        self.assertEqual(menus["status"], "not run")
+        self.assertEqual(failures, [])
+
+    def test_pointer_run_still_uses_menu_evidence(self):
+        with patch.object(capture, "capture_menu_evidence", return_value=({"360": {}}, [])) as menu:
+            self.assertEqual(capture.menu_evidence_or_skip(False, 1, 2, 3, 4, 5, 6), ({"360": {}}, []))
+        menu.assert_called_once()
+
+    def test_no_pointer_run_is_not_complete(self):
+        verification = capture.finalize_verification({"ok": True}, [], True)
+        self.assertFalse(verification["complete"])
+        self.assertEqual(verification["skippedChecks"], list(capture.POINTER_CHECKS))
+        full = capture.finalize_verification({"ok": True}, [], False)
+        self.assertTrue(full["complete"])
+        self.assertEqual(full["skippedChecks"], [])
+
+    def test_failures_are_never_complete_with_the_pointer_on(self):
+        verification = capture.finalize_verification({"ok": True}, ["menu-360"], False)
+        self.assertFalse(verification["ok"])
+        self.assertFalse(verification["complete"])
+
+    def test_failures_are_never_complete_with_no_pointer(self):
+        verification = capture.finalize_verification({"ok": True}, ["title-headers"], True)
+        self.assertFalse(verification["ok"])
+        self.assertFalse(verification["complete"])
+
+    def test_reduced_diagnostic_run_names_its_omitted_checks(self):
+        verification = capture.finalize_verification(
+            {"ok": True, "nativeAcceptance": False,
+             "omittedChecks": ["Linked Issues replacement focus", "Fields invalidation focus"]}, [], False)
+        self.assertTrue(verification["ok"])
+        self.assertFalse(verification["complete"])
+        self.assertEqual(verification["skippedChecks"],
+                         ["Linked Issues replacement focus", "Fields invalidation focus"])
+
+    def test_diagnostic_flag_alone_is_never_complete(self):
+        self.assertFalse(capture.finalize_verification({"ok": True, "nativeAcceptance": False}, [], False)["complete"])
+
+    def test_missing_or_non_true_ok_is_not_ok(self):
+        for value in ({}, {"ok": None}, {"ok": "yes"}, {"ok": False}):
+            verification = capture.finalize_verification(dict(value), [], False)
+            self.assertFalse(verification["ok"], value)
+            self.assertFalse(verification["complete"], value)
+
+    def test_only_a_clean_full_run_is_complete(self):
+        verification = capture.finalize_verification({"ok": True}, [], False)
+        self.assertTrue(verification["ok"])
+        self.assertTrue(verification["complete"])
+        self.assertEqual(verification["skippedChecks"], [])
+
+    def test_menu_only_run_is_never_complete(self):
+        self.assertFalse(capture.menu_only_verification({"menus": {}}, [])["complete"])
+        self.assertTrue(capture.menu_only_verification({"menus": {}}, [])["ok"])
+        self.assertTrue(capture.menu_only_verification({"menus": {}}, [])["skippedChecks"])
+
+    def test_other_failures_still_fail_a_no_pointer_run(self):
+        verification = capture.finalize_verification({"ok": True}, ["title-headers"], True)
+        self.assertFalse(verification["ok"])
+        self.assertEqual(verification["modeFailures"], ["title-headers"])
+
+    def test_frozen_frames_are_recorded(self):
+        verification = capture.finalize_verification({}, [], False, ["app-loading.png"])
+        self.assertEqual(verification["animationFrozen"]["frames"], ["app-loading.png"])
+        self.assertNotIn("animationFrozen", capture.finalize_verification({}, [], False))
+
+    def run_main(self, *argv):
+        error = io.StringIO()
+        with patch.object(capture.sys, "argv", ["capture.py", *argv]), \
+                patch.object(capture, "capture_app") as app, \
+                patch.object(capture, "keyboard_entry") as keyboard, \
+                contextlib.redirect_stderr(error):
+            try:
+                capture.main()
+                code = 0
+            except SystemExit as exit_:
+                code = exit_.code
+        return code, error.getvalue(), app, keyboard
+
+    def test_contradictory_flag_combinations_fail_clearly(self):
+        for argv, message in ((("--no-pointer", "--menu-check", "--output-dir", "/x"), "--menu-check"),
+                              (("--no-pointer", "--keyboard-entry", "--output-dir", "/x"), "--keyboard-entry"),
+                              (("--no-pointer",), "--output-dir")):
+            code, error, app, keyboard = self.run_main(*argv)
+            self.assertEqual(code, 2, argv)
+            self.assertIn(message, error)
+            app.assert_not_called()
+            keyboard.assert_not_called()
+
+    def test_valid_no_pointer_reaches_capture_app(self):
+        code, _, app, _ = self.run_main("--no-pointer", "--output-dir", "/x")
+        self.assertEqual(code, 0)
+        self.assertTrue(app.call_args.kwargs["no_pointer"])
 
 
 class ScreenshotHostTests(unittest.TestCase):

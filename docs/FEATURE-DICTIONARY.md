@@ -243,8 +243,13 @@ actions. A slow issue can show its known title but must never borrow another
 issue's description. Primary actions (`Set up Jira`, `Apply`, `Test & save`, and
 Card's primary button) use `solid`/`solid_foreground` tokens with `selected`/
 `foreground` fallbacks. The reader eyebrow uses an inset 1-pixel divider that
-hides while the reader owns focus so the focus ring takes over, and trailing
-header/action icon clusters align to one shared 6-pixel right-edge inset. Use
+hides while the reader owns focus so the focus ring takes over. It also hides
+when a selected list row owns the actions (Stack with a visible list). That row
+already paints the edge. The title block and its label stay. Trailing
+header/action icon clusters align to one shared 6-pixel right-edge inset. The
+reader action row and the Details, Comments and Linked Issues disclosure rows
+join that inset: they have no `w_full`, so a stretching parent fills them and a
+6-pixel negative right margin puts their last icon on the same edge. Use
 the shared 16-pixel section inset on both sides of the
 metadata/reader divider and for promoted grid/Details sections; ordinary reader
 children use a 12-pixel gap. Do not stack extra title padding on that gap. In
@@ -271,14 +276,20 @@ metadata never drops below the legible 11-pixel floor. The fixed
 identity/action row is 32 logical pixels at u = 13; its action targets stay at
 least 32. The scrolling reader opens with 8 pixels of
 top padding and uses a 12-pixel gap between its children; the title block above
-it adds 2 pixels above and 8 below. Status is one treatment, not coloured
+it adds 2 pixels above and 6 below. Non-dense Split instead gives it the rail's
+chrome top padding (4 when chrome is compact, else 8), so the key centres on the
+same line as the rail's Issues row. Dense Split keeps 0 above. Status is one treatment, not coloured
 prose: a 7-pixel dot precedes a muted sentence-case label (`In progress`,
 `In review`, `To do`, `Done`). The label keeps the muted text colour and never
 takes the dot's hue. The dot follows the host theme roles and never hardcodes
 the board ember: `In progress` uses `info`, falling back to `accent` then
 `working`; `In review` and testing or verification use `working`, falling back
 to `info` then `accent`; done, closed and resolved use `success`, falling back
-to `done`; blocked and held use `blocked`; anything else stays muted. Rows, the
+to `done`; blocked and held use `blocked`; anything else stays muted. Done,
+closed and resolved draw the 7-pixel dot as a ring: a transparent centre and a
+2-pixel border in that same colour. This keeps Done apart from the filled
+`In progress` dot where both are blue. Every other group stays filled. The
+done-group test lives in `statusIsDone` and is shared with `statusColor`. Rows, the
 selected reader identity, Split's rail identity, Card and Guard share that dot
 and label. The local filter leads with a search glyph and, while empty and
 unfocused, a boxed `/` keycap; focus or text hides the keycap, and the remote
@@ -321,7 +332,10 @@ without counting it in page size. The Stack and Split list, row and scroll
 containers hide horizontal overflow and set `min-width: 0`, so a horizontal
 scrollbar can never paint inside the row budget; four complete rows plus the
 border fit at 530 × 660 and 360 × 624. Card and Guard mount no list.
-In Stack a centered grip sits on the six-pixel resize strip. The grip rests at
+In Stack a centered grip sits on the six-pixel resize strip. The strip is the last
+child of the list surface, placed at the list's height, so it lies just below the
+list edge and never over a partly shown row. It shows only while the list is
+visible and not empty, and stays when the selection is filtered out. The grip rests at
 the border tone (`t.border`) and highlights with `t.accent` on hover or during a
 drag, without increasing either hit area or height.
 Stack's bottom border tracks the pointer continuously between
@@ -373,7 +387,8 @@ the reader scrolls continuously and ends 16 pixels after its last section plus
 grip and no horizontal resizer. Enter in the rail focuses the reader and keeps
 the rail; I moves back to the rail and the next I collapses it, leaving an
 Issues control in the reader title as the visible way back. Escape also
-collapses the rail before it leaves the reader (JP-014). Rail rows are a quiet
+collapses the rail before it leaves the reader (JP-014). The rail's Issues row has the reader title row's
+height in non-dense Split. Rail rows are a quiet
 key/status index: Copy, Open, Refresh and Pin belong to the reader title, so no
 action is mounted twice. The rail keeps navigation and the filter in its head,
 and adds a quiet footer with the loaded count — never an invented total — plus
@@ -443,11 +458,17 @@ u=13). That size resolves to Card, not Stack.
 ### JP-011 — Details and Comments disclosures
 
 Reader disclosure controls use flush rows: the label and expanded content share
-the reader gutter. Any shortcut hint is a boxed keycap (`C`, `D`; `L` for
+the reader gutter. A flush row has no `w_full`, a left margin of -8 and a right
+margin of -6, with 8 pixels of padding. Its parent must be a stretching `v_flex`
+with no `items_*`. Inside the disabled focus wrapper the wrapper takes the
+margins and the button fills it. Any shortcut hint is a boxed keycap (`C`, `D`; `L` for
 Linked Issues) and the state chevron trails the label; the
 Issues list toggle keeps its leading chevron. Rows use equal space from their
 top divider and to the next section: 16 logical pixels in Body, 10 within
-Details. Comments and Linked Issues use their placement's spacing. Details is
+Details. Comments and Linked Issues use their placement's spacing. A collapsed Body
+Comments or Linked Issues disclosure adds the 4 pixels between the 16-pixel
+section gap and the 12-pixel reader gap as bottom padding. Details, expanded
+disclosures and dense Split do not add it. Details is
 the reader's last section: it follows the body and the configured header-field
 grid, in that order. Expanded comments and linked rows keep internal
 separators/gaps between entries, without an extra trailing gap or duplicate
@@ -493,7 +514,8 @@ current issue/context/surface (excluding Card and Guard), the reader toast
 offers **Copy quote (KEY)**, copying the lines as a blockquote (`> ...` followed
 by `(KEY)`), clearing the selection, and enforcing the viewed-issue lease.
 Right-clicking a visible active row in Stack or Split opens a bounded row context
-menu (**Copy key**, **Copy link**, **Copy as Markdown**, **Pin/Unpin**, **Open
+menu, as wide as the header card (see JP-015) and limited to the panel minus 16,
+with an 8-pixel edge margin (**Copy key**, **Copy link**, **Copy as Markdown**, **Pin/Unpin**, **Open
 in Jira**, and **Refresh**) for that row's key without changing selection or
 Follow; keyboard arrows/Tab/Home/End/Escape navigate and dismiss it, and every
 action validates its row/source/connection/auxiliary lease before running.
@@ -518,7 +540,10 @@ it, and a later rejection replaces it with its own explanation. K or
 **Return to KEY** returns to its reader, pauses Follow and
 preserves query and unrelated unread issues. In Stack and Split a settled
 collection count and the pin return share the bottom footer when both fit beside
-? Keys; when they do not fit, the pin return replaces the count. Card and Guard
+? Keys; when they do not fit, the pin return replaces the count. Alone in the
+footer, the return text sits on the footer gutter (a -5 left margin cancels the
+quiet button's padding and border); beside the count it keeps its own inset. The
+footer K follows the keycap line-height rule in JP-015. Card and Guard
 paint no shared footer and show neither. Store only one
 key per terminal source/connection within normal bounds, with no additional
 retained body. Pinning pauses Follow. Matching pins remain visible atop the
@@ -608,15 +633,22 @@ issue as Markdown, Keep this terminal, Scan screen, Read history, Clear list,
 Auto-refresh issue, Fields, Connection and Help. Clear list is also directly
 available from the header More actions menu (JP-007); other reader/list actions
 and their shortcuts remain in the reader and rows. That menu aligns its trailing
-edge with the ellipsis, sits 4px below the header, uses a shadow, and keeps the
+edge with the ellipsis, sits 4px below the header, is `menuWidth()` wide (184, 192
+and 228 pixels at fonts 13, 16 and 20; limited to the panel minus two insets and
+26), uses a shadow, and keeps the
 trigger visibly selected while open. Presses on the card stay on the card; the
 full-panel backdrop is its parent and closes the menu only for presses outside
-it, so Clear list and Options always receive a click. Help opens collapsed topics, with
+it, so Clear list and Options always receive a click. Keycaps use line height 1.5 (22, 26.5 and 32.5 pixels at fonts 13, 16 and 20) so
+plain and Button keycaps match; Help's plain value matches too. The dense footer's
+K, the non-dense footer's K at fonts 16 and 20, and dense Card hint keycaps keep
+line height 1 (16, 19 and 23 pixels) because their containers are smaller. Help opens collapsed topics, with
 arrows/Home/End navigation and Enter/Space expansion, grouping general topics
 under labeled sections separated by 1-pixel horizontal dividers (`Reading`,
 `Issue actions`, `Terminal`, `Settings`) with expanded bodies indented under
-their disclosure. **? Keys** leads with
-daily keys and places the rest under More shortcuts, including complete
+their disclosure. Help rows are centred with equal pitch, and More shortcuts sits in
+the unlabelled Help intro above the labelled groups. **? Keys** leads with
+daily keys, ends with the hint `Enter Peek: ⌘⌥→ on macOS.` on hosts with the
+focusable opt-in, and places the rest under More shortcuts, including complete
 shortcut discoverability and copy-safety guidance, rendering `Host pane chord`
 as plain muted text rather than a boxed keycap. More shortcuts reads the live
 Herdr binding list and shows every `jira-peek.*` binding in `mod:jira-peek` with
@@ -803,7 +835,9 @@ Start open on addition and issue/source/connection changes. Preserve the user's
 open/closed and five/all choices on same-issue refresh and hide/reopen. Details
 placement nests an independent disclosure; closing Details retains its inner state.
 Show five rows initially, with the stationary Show all/fewer control above groups
-and the normal reader scroll. Collapse unmounts text and row actions; expanding
+and the normal reader scroll. The linked key button and Show all/fewer cancel
+their 5-pixel button inset. Their content starts on the reader gutter: the icon
+for the linked key, the text for Show all/fewer. Collapse unmounts text and row actions; expanding
 never fetches. Escape from linked content closes that disclosure before Details.
 Recover focus only from disappearing focused content: to the surviving expansion
 control, Linked Issues toggle, containing Details toggle or reader as appropriate.
@@ -1187,7 +1221,9 @@ from personal live settings.
 checks without a live account or existing terminal. Use the isolated
 [capture rig](screenshots/README.md); keep QA output outside the published tree.
 Pointer, keyboard and clipboard checks require native interaction beyond unit
-tests. Use entirely invented public examples, never renamed real records.
+tests. Use entirely invented public examples, never renamed real records. The demo's DEMO-1042 description uses the real projection's shape: a
+paragraph, a heading followed by a `────────` rule line, and `•` items, so
+the first bullet sits one line lower than a bare heading would put it.
 Removal closes copies and removes only intended mod/integration files; broader
 data deletion must account for saved credentials, external config, old caches,
 clipboard and backups. Removal does not prove secure erasure.
@@ -1293,7 +1329,9 @@ Dictionary and related usage/agent documentation updated:
 
 The header source icons are **Terminal** (prompt), **My work** (person with check),
 and **Search Jira** (magnifier). Hover or keyboard focus reveals the name; the
-selected source stays highlighted and exposes its pressed state. Tab moves among
+selected source stays highlighted and exposes its pressed state. In the offline
+demo the icons are disabled (no click, hover or tab stop), but the active source
+keeps its pressed fill and accent while the others stay dim. Tab moves among
 controls and Enter/Space selects a source. Selecting the active icon again does
 not refresh, reset, or go Back. The icons stay beside the title at every panel
 width; the title truncates when space is tight.
@@ -1328,6 +1366,12 @@ Empty states distinguish a new search, searching, no matches for the submitted
 query, and an empty page with more pages available. Errors use short footer text;
 the full reason, retry guidance and scope remain in its tooltip and accessible
 name. Retained results are marked as potentially stale after a failed refresh.
+The empty-state title takes the blocked tone (muted fallback) only for request
+failures, denied access and rate limits. Invalid request, cancel, unsupported,
+idle, loading and no-result titles stay neutral. The footer text keeps its tone.
+When the empty body already paints the idle Search or My work title, the footer
+hides that visible text. Its tooltip, label, role and focus caption stay, and
+? Keys stays on the right. With retained rows, the footer keeps the title.
 
 Source switching keeps focus on the activated icon and restores the source's
 reader/list view, selection, loaded pages, local filter (Terminal/My work) and
@@ -1410,7 +1454,7 @@ JP-011 keep their behavior contract. The reader order, footer slots, Card and
 Guard surfaces and list budgets are fixed: four rows in Stack (plus an 18-pixel
 next-row peek when `count > page`, excluded from page size), six in Split, two
 in short chrome, with horizontal overflow hidden and `min-width: 0` so no
-scrollbar paints inside the budget. Stack's bottom resize grip rests at `t.border`
+scrollbar paints inside the budget. Stack's resize grip sits on a strip just below the list and rests at `t.border`
 and highlights with `t.accent` on hover or drag. Full Stack and Split
 rows use the 64-pixel three-line geometry; short Split keeps 48-pixel two-line
 rows without the meta line and paints two complete rows plus a clipped next row

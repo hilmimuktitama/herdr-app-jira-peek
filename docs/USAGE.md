@@ -101,8 +101,9 @@ the empty list when terminal scanning is available.
 
 Rows and the reader show status as a small colour dot plus a muted sentence-case
 label such as **In progress**, not coloured text. Progress is blue, review and
-testing are amber, done uses the theme's success role when it has one and its done
-role otherwise, and blocked uses the blocked colour. Each full row adds a quiet
+testing are amber, and blocked uses the blocked colour. Every Done-group status
+(done, closed, resolved) is a hollow ring in the theme's success colour, or in its
+done colour when the theme has no success role. Each full row adds a quiet
 assignee · updated line under the summary, and short Split rows keep two lines.
 In Stack, the selected row keeps its Copy/Pin buttons visible while unselected
 rows show them on hover; **right-click** any visible row in Stack or Split for a
@@ -131,7 +132,7 @@ bare issue key, use the **Issues** field described above.
 
 ## List resize and presentation modes
 
-**Stack only:** drag the bottom edge of the issue list up or down to resize it
+**Stack only:** drag the strip just below the issue list up or down to resize it
 smoothly, up to four rows. Its grip rests quietly at the border tone and
 brightens on hover or drag. When more issues remain beyond the visible page,
 Stack paints a clipped slice of the next row as a scroll cue. The size stays for
@@ -320,11 +321,24 @@ the draft. Connection returns to the screen that opened it.
 
 ## Known limitations (full list)
 
-- Offline native checks ran on macOS arm64 with stock **herdr-app 0.1.16** and
-  **herdr-core 0.1.21**. Linux GUI, complete screen-reader use, and live
-  pointer/keyboard interaction with the 0.1.16–0.1.18 UI/UX additions (Command
-  Palette, reader `ScrollHandle`, `Copy quote`, GPU animations, agent status
-  chip and row context menu) remain separate from unit tests.
+- On macOS arm64 with stock **herdr-app 0.1.18** and **herdr-core 0.1.22**, the
+  isolated native fixture passed, including native pointer checks of the header
+  More menu (open, outside press, reopen, Escape). A separate isolated pointer
+  check, also with fictional data, passed for: the row menu opening with a
+  right-click, completely visible at fonts 13 and 20, and closing with Escape;
+  hover, drag up/down and click of the list resize handle; selection of the
+  partly visible row; and hover on the Details row. A manual check in the
+  isolated fictional window also passed: repeated Pin → Unpin → Pin with the
+  pointer on the selected row (also after scrolling and after selecting another
+  issue), and Copy as Markdown from the row's right-click menu, pasted into a
+  text editor, gave the correct fictional issue. Still unverified: Linux GUI,
+  complete screen-reader use, live Jira access, live terminal link previews,
+  physical keyboard walkthroughs, and the loading animation (frozen in five
+  frames). Live pointer/keyboard interaction with the 0.1.16–0.1.18 UI/UX
+  additions also remains unverified, separate from unit tests: Command Palette,
+  reader `ScrollHandle` auto-scroll, `Copy quote`, GPU animations, the agent
+  status chip, and choosing row menu items with a pointer or keyboard, except
+  that only **Copy as Markdown** was chosen with the pointer.
 - Linked Issues uses the same native Button disclosure pattern as
   Details/Comments. Its accessible name states expanded/collapsed. Stock
   herdr-app 0.1.15's script Accordion binding drops labels/focus, so no separate

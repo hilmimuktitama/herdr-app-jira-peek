@@ -66,6 +66,10 @@ export function issueLink(base, input, projects) {
   return key ? `${base}/browse/${key}` : null;
 }
 
+export function statusIsDone(status) {
+  return /done|closed|resolved/i.test(String(status ?? ""));
+}
+
 // Status hues follow the host palette, never a fixed brand colour. Progress is
 // the cool "moving" signal, review/testing is the working amber, and done is
 // success. Older themes without info/success keep their accent/working/done
@@ -73,7 +77,7 @@ export function issueLink(base, input, projects) {
 // the board's ember.
 export function statusColor(status, t) {
   const value = String(status ?? "");
-  if (/done|closed|resolved/i.test(value)) return t.success ?? t.done ?? t.muted;
+  if (statusIsDone(value)) return t.success ?? t.done ?? t.muted;
   if (/block|hold/i.test(value)) return t.blocked ?? t.muted;
   if (/progress|doing|started/i.test(value)) return t.info ?? t.accent ?? t.working ?? t.muted;
   if (/review|testing|verif|qa\b|staging/i.test(value)) return t.working ?? t.info ?? t.accent ?? t.muted;

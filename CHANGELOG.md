@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+## 0.18.1 experimental — 2026-12-02
+
+- Fix the right-click row menu. In 0.18.0 most of it was cut off; it now shows
+  completely.
+- Line up the list, rail and reader edges: the list's resize handle sits just
+  below the list, disclosure chevrons and reader actions line up with the header
+  icons, the filter's `/` keycap sits a small gap inside the filter box,
+  linked-issue buttons start at the reader's left edge, the Split rail and
+  reader headers share the same top spacing, `Return to KEY` is left-aligned
+  when it is alone in the footer, the second line between the list and the issue
+  is gone when a selected Stack row already shows the actions, and a collapsed
+  Body section keeps the full gap below it.
+- Fit keycaps and menus to the text size: keycaps use the larger line height,
+  but stay shorter in dense Split, the dense Card hint and short footers.
+  Header and row menus widen with the UI font size and never run past the panel.
+- Draw Done, closed and resolved statuses as a hollow 2-pixel ring in the status
+  colour. Other statuses stay a filled dot.
+- Show real problems in the blocked colour: a failed copy to the clipboard, a
+  comments load error, and a Jira search or My work refresh that fails, is
+  denied or is rate limited, which tints its empty-state title. Invalid,
+  cancelled or unsupported requests stay neutral. The idle footer stays blank
+  when the empty list already shows its title.
+- Reorder and reword Help: More shortcuts moves up out of the Settings group,
+  shortcut rows are vertically centred, plain key text lines up with keycaps,
+  the shortcut note reads `Enter Peek: ⌘⌥→ on macOS.`, and Fields messages and
+  help say `go back` instead of `Go Back`.
+- Show a heading rule and the active source in the demo: the demo issue's
+  Acceptance criteria heading gets a `────────` rule, and the active source icon
+  stays highlighted while the demo disables the source icons.
+- Update the screenshot rig: freeze loading text and refresh spin in the
+  disposable fixture copy for five named frames only, read the header menu card
+  width from `headerMenuWidth()` when present, blend its border over the popover
+  or surface fill, require an open card before a close check passes, and let
+  `--no-pointer` (with `--output-dir`) skip the pointer menu checks and record
+  `complete: false` with `skippedChecks`. QA runs also open the row menu in
+  code at fonts 13 and 20 and read its card from the frame, with no pointer.
+
 ## 0.18.0 experimental — 2026-11-27
 
 - Polish header, theme and layout alignment: give the active workspace source

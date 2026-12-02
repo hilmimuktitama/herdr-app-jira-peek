@@ -3,7 +3,7 @@ import * as gpuiBase from "gpui-base";
 import { h_flex, v_flex, Button, Toggle, Scrollbar, v_virtual_list, Input, InputState, VirtualListScrollHandle, TextView } from "gpui-base";
 import * as herdr from "herdr";
 import { appHome, exec, hc, focused, terminals, panes, theme, settings, props, layout, readTextFile, writeTextFile, watchFolder, pickFolder, nextCommand, run } from "herdr";
-import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, parseIssueKey, statusColor, uiPreferences, readerPreferences, displayDate, FIELD_NAMES, FIELD_SECTIONS, MAX_LAYOUT_FIELDS, validFieldId, defaultFieldLayout, readFieldLayout, parseFieldFile, connectionFieldLayout, updateFieldFile, requestedReaderFields, placedFields, issueAsMarkdown, linkedIssueData, presentationMode, stackTitleVisible, splitRailWidth, readerMaxWidth } from "./model.js";
+import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, parseIssueKey, statusColor, statusIsDone, uiPreferences, readerPreferences, displayDate, FIELD_NAMES, FIELD_SECTIONS, MAX_LAYOUT_FIELDS, validFieldId, defaultFieldLayout, readFieldLayout, parseFieldFile, connectionFieldLayout, updateFieldFile, requestedReaderFields, placedFields, issueAsMarkdown, linkedIssueData, presentationMode, stackTitleVisible, splitRailWidth, readerMaxWidth } from "./model.js";
 import { seedDemo } from "./demo.js";
 
 const ROOT = "mods/jira-peek";
@@ -40,6 +40,8 @@ const STACK_PEEK_PX = 18;
 // gutter used by the header, navigation, reader actions and keycaps.
 const TRAILING_ICON_INSET = 6;
 const READER_SECTION_GAP = 16;
+// Ordinary reader children sit this far apart; a dense Split reader uses less.
+const READER_GAP = 12;
 // The scrolling reader keeps its last section clear of the fixed footer. A
 // partially scrolled row must never sit flush against the footer border.
 const READER_BOTTOM_GAP = 12;
@@ -1576,7 +1578,7 @@ export default class JiraPeek extends View {
       this.useFieldLayout(next, cx); this.closeFields(cx, true); return;
     }
     if (this.fieldFileError || editor.fileText !== this.fieldFileText) {
-      editor.error = this.fieldFileError || "Fields changed elsewhere. Go Back and reopen Fields before applying."; cx.notify(); return;
+      editor.error = this.fieldFileError || "Fields changed elsewhere. Go back and reopen Fields before applying."; cx.notify(); return;
     }
     const file = updateFieldFile(editor.file, this.configDir, this.model.config.base, next);
     editor.busy = true; editor.error = ""; cx.notify();
@@ -1587,7 +1589,7 @@ export default class JiraPeek extends View {
         await this.loadFieldLayout(cx);
         if (this.fieldEditor === editor && editor.epoch === this.epoch && !this.fieldFileError) this.closeFields(cx, true);
       } catch {
-        if (this.fieldEditor === editor) editor.error = "Could not save. The file may have changed; go Back and reopen Fields before retrying.";
+        if (this.fieldEditor === editor) editor.error = "Could not save. The file may have changed; go back and reopen Fields before retrying.";
         if (editor.epoch === this.epoch) await this.loadFieldLayout(cx);
       } finally { editor.busy = false; cx.notify(); }
     });
@@ -2351,7 +2353,7 @@ export default class JiraPeek extends View {
       .children([["terminal", "Terminal", "terminal"], ["mine", "My work", "user-check"], ["text", "Search Jira", "search"]]
         .map(([id, label, icon]) => this.toggle(`source-${id}`, "", (this.workspaceSource || "terminal") === id,
           (_value, cx) => this.switchWorkspace(id, cx), t, label, label, this.demo,
-          { icon, iconOnly: true, quiet: true, focusLabel: label })));
+          { icon, iconOnly: true, quiet: true, focusLabel: label, keepPressedWhenDisabled: true })));
   }
 
   collectionMessage() {
@@ -2359,7 +2361,7 @@ export default class JiraPeek extends View {
     const retry = search ? "Search again to retry." : "Refresh My work to retry.";
     const stale = retained ? " Retained results may be stale." : "";
     const failure = { title: `${search ? "Search" : "Refresh"} failed${retained ? " · results may be stale" : ""}`,
-      detail: `Could not load Jira results. ${retry}${stale}` };
+      detail: `Could not load Jira results. ${retry}${stale}`, tone: "failure" };
     return {
       idle: { title: search ? "Search Jira to get started" : "Load My work to get started",
         detail: search ? "Enter words or an issue key, then press Enter or click Search." : "Use Refresh My work to load your assigned issues." },
@@ -2369,14 +2371,17 @@ export default class JiraPeek extends View {
       discovery_unsupported: { title: search ? "Search unavailable" : "My work unavailable",
         detail: "Discovery is unavailable on this backend. Terminal reading is still available." },
       permission_denied: { title: `Access denied${retained ? " · results may be stale" : ""}`,
-        detail: `Jira denied this search. Check access and scopes.${stale}` },
+        detail: `Jira denied this search. Check access and scopes.${stale}`, tone: "failure" },
       rate_limited: { title: "Rate limited · retry later",
-        detail: `Jira rate limited this search. Retry after ${new Date(this.discoveryRetryAfter || this.now()).toISOString()}.${stale}` },
+        detail: `Jira rate limited this search. Retry after ${new Date(this.discoveryRetryAfter || this.now()).toISOString()}.${stale}`, tone: "failure" },
       invalid_request: { title: "Check your search", detail: `Use words or an allowlisted issue key.${stale}` },
       request_failed: failure,
       ready: null,
     }[m.status] ?? (m.status === "ready" ? null : failure);
   }
+
+  // The body paints the collection message only when no row or reader exists.
+  collectionBodyEmpty() { return !this.model.compactSlots().length && !this.model.current?.selected; }
 
   collectionEmptyState() {
     const message = this.collectionMessage();
@@ -2409,7 +2414,9 @@ export default class JiraPeek extends View {
     return h_flex().id("discovery-footer").flex_1().min_w(0).gap(6).items_center()
       .child(this.pulseLoading(div().id("discovery-status").flex_1().min_w(0).truncate().tooltip(detail)
         .when(retry, el => el.text_color(t.foreground))
-        .accessibility_label(detail).role("status").child(retry ? "May be stale" : this.focusCaption && ["idle", "ready"].includes(m.status) ? this.focusCaption : message),
+        .accessibility_label(detail).role("status").child(retry ? "May be stale" : this.focusCaption && ["idle", "ready"].includes(m.status) ? this.focusCaption
+          // The empty body already shows the idle title; keep the tooltip and label.
+          : m.status === "idle" && this.collectionBodyEmpty() ? " " : message),
         m.status === "loading"))
       .when(retry, el => el.child(this.button("discovery-retry", "Retry", cx => {
         const current = this.issueContext();
@@ -2431,11 +2438,14 @@ export default class JiraPeek extends View {
 
   renderPinnedReturn(t, dense = false) {
     const key = this.model.current?.pinnedIssueKey;
+    // The button adds 14px of padding and border. Keep the tight keycap when
+    // the footer cannot hold the 1.5 line-height one plus that (dense, 16, 20).
+    const tightCap = dense || this.secondaryTextSize * 1.5 + 4 + 14 > this.footerHeight;
     return this.button("pinned-return",
       h_flex().min_w(0).gap(6).items_center()
-        .child(div().flex_1().min_w(0).truncate().child(`Return to ${key}`)).child(this.keycap("K", t)),
+        .child(div().flex_1().min_w(0).truncate().child(`Return to ${key}`)).child(this.keycap("K", t, tightCap)),
       cx => this.returnToPin(cx), t, { quiet: true, dense, label: `Return to pinned issue ${key}`,
-        help: `Return to ${key} (K)` });
+        help: `Return to ${key} (K)` }).justify_start();
   }
 
   // A Stack footer can show the collection count and the pin return together
@@ -2470,8 +2480,11 @@ export default class JiraPeek extends View {
           .when(!s.follow, el => el.border_1().border_color(t.muted)))
         .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(s.follow ? "Following" : "Paused"))
       : null;
-    return v_flex().w_full().min_w(0).flex_none().px(inset).py(this.compactChrome ? 4 : 8).gap(8)
+    return v_flex().w_full().min_w(0).flex_none().px(inset).py(this.railChromeTop).gap(8)
+      // Non-dense Split gives the rail row the reader title row's height, so
+      // both sides centre their first line on the same y.
       .child(h_flex().id("jira-navigation").w_full().min_w(0).gap(8).items_center()
+        .when(this.splitTitleAligned, el => el.min_h(this.resultHeaderHeight))
         .child(this.toggle("reader-focus", h_flex().gap(6).items_center()
           .child(svg(`${ROOT}/icons/${listVisible ? "chevron-down" : "chevron-right"}.svg`).size(16).flex_none())
           .child(div().font_semibold().child("Issues"))
@@ -3338,14 +3351,20 @@ export default class JiraPeek extends View {
     const primaryFill = t.solid || t.selected, primaryText = t.solid_foreground || t.foreground;
     const context = ISSUE_ACTIONS.has(id) ? this.issueContext() : null;
     if (iconOnly && focus.is_focused()) this.focusCaption = focusLabel;
+    const keepsFocusWrapper = disabled && focus.is_focused();
     const button = Button.new(id).track_focus(focus).tab_index(0).tab_stop(!disabled)
       .accessibility_label(label).tooltip(help).disabled(disabled)
       .when(!disabled, el => el.cursor_pointer())
-      .when(row, el => el.w_full().h(this.controlRowHeight).min_h(this.controlRowHeight).flex_none().px(8).rounded(5))
+      .when(row, el => el.h(this.controlRowHeight).min_h(this.controlRowHeight).flex_none().px(8).rounded(5))
+      .when(row && (!flushLeft || keepsFocusWrapper), el => el.w_full())
       // A flush disclosure keeps its label on the reader gutter while its
       // hover/focus fill breathes symmetrically into the gutter instead of
-      // starting hard on the first glyph.
-      .when(row && flushLeft, el => el.mx(-8))
+      // starting hard on the first glyph. It has no w_full: a stretching
+      // parent (a v_flex with no items_*) fills it, and the negative right
+      // margin then pulls the chevron onto the shared trailing icon edge.
+      // Inside the disabled focus wrapper the wrapper takes the margins and
+      // the button fills it.
+      .when(row && flushLeft && !keepsFocusWrapper, el => el.ml(-8).mr(-TRAILING_ICON_INSET))
       .when(!row && !iconOnly, el => el.px(quiet ? 4 : 9).rounded(6).border_1()
         .border_color(focus.is_focused() ? t.accent : quiet ? "#00000000" : t.border)
         .when(dense, item => item.py(1).min_h(24))
@@ -3375,16 +3394,19 @@ export default class JiraPeek extends View {
       .when(!!trailing, el => el.child(div().flex_none().text_color(t.muted).child(trailing)))
       .when(!!trailingKeycap, el => el.child(this.keycap(trailingKeycap, t).when(row && flushLeft, cap => cap.mr(-TRAILING_ICON_INSET))))
       .when(!!trailingIcon, el => el.child(svg(`${ROOT}/icons/${trailingIcon}.svg`).size(16).flex_none().text_color(t.muted)))
-      .when(!!stateIcon, el => el.child(svg(`${ROOT}/icons/${stateIcon}.svg`).size(16).flex_none()))
+      .when(!!stateIcon, el => el.child(svg(`${ROOT}/icons/${stateIcon}.svg`).size(16).flex_none().text_color(t.muted)))
       : glyph ? h_flex().min_w(0).gap(6).items_center()
         .child(glyph).child(div().min_w(0).truncate().child(title)) : title;
     button.child(contents);
     // Native Button drops its focus handle while disabled. Keep existing focus
     // through an in-flight action without making the disabled button a tab stop.
-    return disabled && focus.is_focused() ? div().flex().items_stretch().track_focus(focus).tab_stop(false).child(button) : button;
+    return keepsFocusWrapper ? div().flex().items_stretch().track_focus(focus).tab_stop(false)
+      .when(row && flushLeft, el => el.ml(-8).mr(-TRAILING_ICON_INSET)).child(button) : button;
   }
   toggle(id, title, pressed, onChange, t, label, help, disabled = false, options = {}) {
-    const { row = false, trailing = "", trailingIcon = "", rowHeight = this.controlRowHeight, quiet = false, bare = false, icon = "", iconOnly = false, focusLabel = label } = options;
+    const { row = false, trailing = "", trailingIcon = "", rowHeight = this.controlRowHeight, quiet = false, bare = false, icon = "", iconOnly = false, focusLabel = label, keepPressedWhenDisabled = false } = options;
+    // Only the demo's disabled source icons set this: the pressed one keeps its fill and accent.
+    const keepTint = keepPressedWhenDisabled && iconOnly && !!pressed;
     const focus = this.actionFocus[id];
     const issueAction = ISSUE_ACTIONS.has(id);
     if (iconOnly && focus.is_focused()) this.focusCaption = focusLabel;
@@ -3396,9 +3418,9 @@ export default class JiraPeek extends View {
         .border_color(focus.is_focused() ? t.accent : quiet ? "#00000000" : t.border))
       .when(iconOnly, el => el.size(32).min_w(32).min_h(32).p(0).rounded(6).border_1()
         .border_color(focus.is_focused() ? t.accent : "#00000000"))
-      .text_color(disabled ? t.dim : (bare && !row && pressed && !disabled) ? t.accent
-        : (!row && pressed && !quiet ? t.accent : iconOnly ? (pressed && !disabled ? t.accent : t.muted) : t.foreground))
-      .when((!row && pressed && !quiet && !bare) || (iconOnly && pressed && !disabled) || focus.is_focused(), el => el.bg(t.selected))
+      .text_color(disabled && !keepTint ? t.dim : (bare && !row && pressed && !disabled) ? t.accent
+        : (!row && pressed && !quiet ? t.accent : iconOnly ? (pressed && (!disabled || keepTint) ? t.accent : t.muted) : t.foreground))
+      .when((!row && pressed && !quiet && !bare) || (iconOnly && pressed && (!disabled || keepTint)) || focus.is_focused(), el => el.bg(t.selected))
       .hover(el => el.when(!disabled, item => item.bg(t.hover).text_color(t.foreground)))
       .on_change((value, cx) => {
         cx.stop_propagation();
@@ -3538,6 +3560,13 @@ export default class JiraPeek extends View {
   // A top/bottom strip under 26u is the board's dense reader: one 28px footer,
   // 24px rail footer, heavier gaps and no separate centred Issues row. The
   // extra height is what lets a second body line and a cut next row paint.
+  // Non-dense Split only: the rail row and the reader title share geometry.
+  // Stack and dense Split keep their own.
+  get splitTitleAligned() { return this.presentation === "split" && !this.denseSplit; }
+  // Top padding of the rail chrome block (Stack's top block too, where
+  // compactChrome is always false, so it stays 8). The Split reader title
+  // reuses it.
+  get railChromeTop() { return this.compactChrome ? 4 : 8; }
   get denseSplit() { return this.presentation === "split" && this.height < 26 * settings().ui_font_size; }
   get footerHeight() { return this.denseSplit ? 28 : this.chromeHeight; }
   // Split shows six rows (two when short); Stack keeps four.
@@ -3644,14 +3673,21 @@ export default class JiraPeek extends View {
       text.slice(1).replace(/\s([A-Z][a-z]+)/g, (_, word) => ` ${word.toLowerCase()}`);
   }
 
+  // Done-group statuses draw a hollow ring so they differ from the filled
+  // blue In progress dot; the colour and the 7px size do not change.
+  statusDot(status, t) {
+    const color = statusColor(status, t);
+    const dot = div().size(7).min_w(7).min_h(7).flex_none().rounded(3.5);
+    return statusIsDone(status) ? dot.border_2().border_color(color) : dot.bg(color);
+  }
+
   // One status treatment across rows, Card, Guard and the reader identity:
   // a small colour dot carries the state, the label stays muted prose. The
   // rail asks for its 12px index step; other surfaces keep the meta step.
   statusLabel(status, t, { placeholder = "", size = this.metaTextSize } = {}) {
     const normalized = this.statusText(status), text = normalized || placeholder;
     return h_flex().min_w(0).gap(6).items_center()
-      .when(!!normalized, el => el.child(div().size(7).min_w(7).min_h(7).flex_none().rounded(3.5)
-        .bg(statusColor(status, t))))
+      .when(!!normalized, el => el.child(this.statusDot(status, t)))
       .when(!!text, el => el.child(div().min_w(0).truncate().text_size(size)
         .text_color(t.muted).child(text)));
   }
@@ -3664,15 +3700,20 @@ export default class JiraPeek extends View {
     const stamp = `${displayDate(timestamp)} · ${time}`;
     return compact ? stamp : `Fetched ${stamp}`;
   }
-  message(title, detail, t) {
-    return v_flex().px(this.contentInset).py(16).gap(8).child(div().font_semibold().child(title))
+  // `failure` tints only the title; the footer and detail keep their tones.
+  message(title, detail, t, failure = false) {
+    return v_flex().px(this.contentInset).py(16).gap(8)
+      .child(div().font_semibold().when(failure, el => el.text_color(t.blocked ?? t.muted)).child(title))
       .when(!!detail, el => el.child(div().text_color(t.muted).line_height(1.5).child(detail)));
   }
 
   optionDivider(t) { return div().h(1).flex_none().my(4).mx(8).bg(t.border); }
 
-  keycap(key, t) {
-    return div().flex_none().px(5).py(1).min_w(20).rounded(4).border_1().border_color(t.border)
+  // Plain and Button keycaps share one height: line_height(1.5) gives
+  // 22 / 26.5 / 32.5 px at fonts 13 / 16 / 20. A container with less room
+  // passes tight to keep the older line_height(1) box of 16 / 19 / 23 px.
+  keycap(key, t, tight = false) {
+    return div().flex_none().px(5).py(1).min_w(20).rounded(4).border_1().border_color(t.border).line_height(tight ? 1 : 1.5)
       .bg(t.chrome).text_color(t.muted).font_family(this.monoFont).text_size(this.secondaryTextSize).child(key);
   }
 
@@ -3732,12 +3773,13 @@ export default class JiraPeek extends View {
     ];
     const custom = more ? this.renderHerdrBindings(t) : null;
     return v_flex().id(more ? "jira-more-shortcuts" : "jira-shortcuts").min_w(0).gap(8)
-      .children(rows.map(([key, label, spoken, plain]) => h_flex().min_w(0).gap(8).items_start().role("group")
+      .children(rows.map(([key, label, spoken, plain]) => h_flex().min_w(0).gap(8).items_center().role("group")
         .accessibility_label(`${label}: ${spoken || key}`)
         .child(div().flex_1().min_w(0).child(label))
-        .child(plain ? div().flex_none().text_size(this.secondaryTextSize).text_color(t.muted).child(key) : this.keycap(key, t))))
+        // A keycap row is padding 1 plus a 1px border per side; plain text matches it.
+        .child(plain ? div().flex_none().py(2).line_height(1.5).text_size(this.secondaryTextSize).text_color(t.muted).child(key) : this.keycap(key, t))))
       .when(!more, el => el.child(div().pt(4).text_size(this.secondaryTextSize).text_color(t.muted)
-        .child(this.focusableHost ? "Letter keys stay text in search. Enter Peek: host pane chord (⌘⌥→ on macOS)." : "Letter keys stay text in search.")))
+        .child(this.focusableHost ? "Letter keys stay text in search. Enter Peek: ⌘⌥→ on macOS." : "Letter keys stay text in search.")))
       .when(!!custom, el => el.child(custom));
   }
 
@@ -3770,12 +3812,12 @@ export default class JiraPeek extends View {
     ];
     return ({
       peek: [...issueHelp, ...optionHelp],
-      options: [...issueHelp.slice(0, 2), ...optionHelp, ...issueHelp.slice(2)],
+      options: [...issueHelp.slice(0, 3), ...optionHelp, ...issueHelp.slice(3)],
       fields: [
         ["Place fields", "Header pins compact values above the reader. Body shows full text in order. Details groups secondary fields behind a disclosure. Hidden removes a field from the reader. Linked Issues supports Body, Details or Hidden; choose Add Linked Issues without entering a field ID. Agents use the same issuelinks field record."],
         ["Choose and label", "Add a standard field ID such as priority, issuetype or duedate, or a customfield_ ID from Jira. Edit its display label and use the arrows to reorder it within its section. Comments can appear in Body or Details."],
         ["Apply or cancel", "Apply saves this connection's layout and rebuilds the reader. Back or Escape discards edits. Empty values stay out of the layout unless Show empty fields is enabled. The issue key and Open in Jira remain available."],
-        ["Ask your agent", "Copy config path gives your agent the shared JSON file. Its edits reload automatically. If it changes while you are editing here, go Back and reopen Fields."],
+        ["Ask your agent", "Copy config path gives your agent the shared JSON file. Its edits reload automatically. If it changes while you are editing here, go back and reopen Fields."],
       ],
       connection: [
         ["Choose a connection", "Set up Jira saves your connection locally. Choose existing folder loads a folder containing your private config.sh."],
@@ -4049,6 +4091,12 @@ export default class JiraPeek extends View {
     cx?.stop_propagation(); cx?.notify();
   }
 
+  // The longest label needs a 162 / 188 / 223 px card at fonts 13 / 16 / 20.
+  // One width serves the header card and the row menu, limited to the panel.
+  menuWidth() { return Math.max(184, Math.ceil(9 * settings().ui_font_size + 48)); }
+  headerMenuWidth() { return Math.max(0, Math.min(this.menuWidth(), this.width - 2 * this.surfaceInset - 26)); }
+  rowMenuWidth() { return Math.max(0, Math.min(this.menuWidth(), this.width - 16)); }
+
   openRowContextMenu(key, context, event, cx) {
     if (this.closed || !this.model.config || this.helpTopic || this.setup ||
         this.connectionSettings || this.fieldEditor || this.moreOpen) return;
@@ -4060,7 +4108,7 @@ export default class JiraPeek extends View {
     const zoom = Number(settings().zoom), scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
     const rawX = typeof event?.position?.x === "number" ? event.position.x / scale : this.surfaceInset;
     const rawY = typeof event?.position?.y === "number" ? event.position.y / scale : this.chromeHeight + 8;
-    const x = Math.max(8, Math.min(Math.max(8, this.width - 196), Math.round(rawX)));
+    const x = Math.max(8, Math.min(Math.max(8, this.width - this.rowMenuWidth() - 8), Math.round(rawX)));
     const y = Math.max(this.chromeHeight + 4, Math.min(Math.max(this.chromeHeight + 4, this.height - this.footerHeight - 220), Math.round(rawY)));
     this.rowContextMenu = { key, context, x, y };
     for (const item of this.rowContextMenuItems(key)) this.actionFocus[item.id] ||= cx.focus_handle();
@@ -4173,8 +4221,10 @@ export default class JiraPeek extends View {
     const menu = this.rowContextMenu;
     if (!menu) return null;
     const items = this.rowContextMenuItems(menu.key);
-    const card = v_flex().id("jira-row-context-menu").absolute().left(menu.x).top(menu.y)
-      .w(188).rounded(8).border_1().border_color(t.border)
+    // One element must not hold both the absolute offset and the scroll box:
+    // the scroll box clipped at the panel origin. The outer div only positions;
+    // the card only draws and scrolls.
+    const card = v_flex().id("jira-row-context-menu").w_full().rounded(8).border_1().border_color(t.border)
       .bg(t.popover || t.surface).p(4).gap(2).shadow_sm()
       .max_h(Math.max(120, this.height - menu.y - 8)).overflow_y_scrollbar()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -4191,7 +4241,7 @@ export default class JiraPeek extends View {
     return div().id("jira-row-context-backdrop").absolute().inset_0()
       .on_mouse_down("left", (_e, cx) => this.closeRowContextMenu(cx, true, true))
       .on_mouse_down("right", (_e, cx) => this.closeRowContextMenu(cx, true, true))
-      .child(card);
+      .child(div().id("jira-row-context-position").absolute().left(menu.x).top(menu.y).w(this.rowMenuWidth()).child(card));
   }
 
   render(cx) {
@@ -4331,9 +4381,9 @@ export default class JiraPeek extends View {
         .child(config ? (narrowStack ? "/ Find" : "/ Find an issue") : "Jira beside your work")));
     const footerContent = compactSurface ? null : bothFooter ? h_flex().id("jira-footer-both").flex_1().min_w(0).gap(8).items_center()
       .child(this.renderCollectionFooter(t, this.denseSplit)).child(this.renderPinnedReturn(t, this.denseSplit).flex_none())
-      : pinOnly ? this.renderPinnedReturn(t, this.denseSplit).flex_1().min_w(0)
+      : pinOnly ? this.renderPinnedReturn(t, this.denseSplit).flex_1().min_w(0).ml(-KEY_BUTTON_INSET)
         : collectionFooter ? this.renderCollectionFooter(t, this.denseSplit)
-          : pinReturn ? this.renderPinnedReturn(t, this.denseSplit).flex_1().min_w(0) : footerHint;
+          : pinReturn ? this.renderPinnedReturn(t, this.denseSplit).flex_1().min_w(0).ml(-KEY_BUTTON_INSET) : footerHint;
     // Pin/copy feedback floats over the reader's last line for 2.5 seconds. It
     // must never become a third layout band that moves the footer or shrinks
     // the reader; Dismiss still clears it immediately.
@@ -4370,7 +4420,7 @@ export default class JiraPeek extends View {
       }, t, { quiet: true, dense: compactSurface || this.denseSplit, label: "Dismiss clipboard confirmation", help: "Dismiss confirmation" })))
       .when(!!toastNote || !!toastCopy, el => el.child(v_flex().min_w(0).gap(3)
         .when(!!toastNote, el => el.child(div().text_color(t.muted).child(toastNote)))
-        .when(!!toastCopy, el => el.child(div().text_color(t.accent).child(toastCopy)))))
+        .when(!!toastCopy, el => el.child(div().text_color(this.copyValue === null ? (t.blocked ?? t.muted) : t.accent).child(toastCopy)))))
       .when(undoFilterClear, el => el.child(this.button("undo-filter-clear", "Undo", cx => this.undoFilterClear(cx), t, {
         quiet: true, dense: compactSurface || this.denseSplit, active: true,
         label: "Undo filter clear", help: "Restore previous filter and selection",
@@ -4418,7 +4468,7 @@ export default class JiraPeek extends View {
           .child(h_flex().id("jira-header-menu-row").w_full().pt(4)
             .pr(this.surfaceInset + 26).justify_end().items_start()
             .on_mouse_down("left", (_e, cx) => { this.closeHeaderMenu(cx, true, true); })
-            .child(v_flex().id("jira-header-menu").w(184).rounded(8).border_1().border_color(t.border)
+            .child(v_flex().id("jira-header-menu").w(this.headerMenuWidth()).rounded(8).border_1().border_color(t.border)
               .bg(t.popover || t.surface).p(4).gap(2).shadow_sm()
             // Short Split cannot fit the compact four-action menu above the
             // shared footer; cap it and keep every row reachable by scrolling.
@@ -4499,7 +4549,7 @@ export default class JiraPeek extends View {
     if (editor.notice) body.child(div().text_color(t.muted).child(editor.notice));
     if (editor.error) body.child(div().text_color(t.blocked).child(editor.error));
     else if (this.fieldFileError) body.child(div().text_color(t.blocked).child(this.fieldFileError));
-    else if (editor.fileText !== this.fieldFileText) body.child(div().text_color(t.blocked).child("Fields changed elsewhere. Go Back and reopen Fields before applying."));
+    else if (editor.fileText !== this.fieldFileText) body.child(div().text_color(t.blocked).child("Fields changed elsewhere. Go back and reopen Fields before applying."));
     else if (editor.context !== this.model.config?.context) body.child(div().text_color(t.blocked).child("The connection changed. Go back and reconnect before editing fields."));
     for (const section of FIELD_SECTIONS) {
       const fields = editor.fields.filter(field => field.section === section);
@@ -4707,7 +4757,7 @@ export default class JiraPeek extends View {
         .when(index < rows.length - 1, el => el.pb(8).border_b(1).border_color(t.border))
         .child(h_flex().min_w(0).gap(8).items_center().flex_wrap()
           .child(allowed ? this.button(`linked-key-${row.slot}`, row.key, cx => this.openLinked(row, context, cx), t,
-            { quiet: true, label: `${row.label}: Open ${row.key} in Jira`, help: `Open ${row.key} in Jira`, icon: "external-link" }).min_w(0).max_w(this.readerRegionWidth - this.contentInsetFor(this.readerRegionWidth) * 2 - 8)
+            { quiet: true, label: `${row.label}: Open ${row.key} in Jira`, help: `Open ${row.key} in Jira`, icon: "external-link" }).ml(-KEY_BUTTON_INSET).min_w(0).max_w(this.readerRegionWidth - this.contentInsetFor(this.readerRegionWidth) * 2 - 8)
             : div().min_w(0).child(row.key))
           .when(!!row.status, el => el.child(div().min_w(0).text_size(this.metaTextSize).text_color(t.muted).child(this.statusText(row.status)))))
         .when(!allowed, el => el.child(div().text_size(this.secondaryTextSize).text_color(t.muted).child("Outside configured projects")))
@@ -4727,7 +4777,7 @@ export default class JiraPeek extends View {
         // Stock 0.1.15's script Accordion binding drops labels and focus, so
         // use the same working Button pattern as Details/Comments instead.
         const trigger = this.button("linked-more", this.linkedAll ? "Show fewer" : `Show all ${rows.length} returned links`, cx => this.toggleLinkedAll(cx), t,
-          { quiet: true, label: `${this.linkedAll ? "Show fewer linked issues" : `Show all ${rows.length} linked issues`}; showing ${this.linkedAll ? rows.length : 5} of ${rows.length} returned` });
+          { quiet: true, label: `${this.linkedAll ? "Show fewer linked issues" : `Show all ${rows.length} linked issues`}; showing ${this.linkedAll ? rows.length : 5} of ${rows.length} returned` }).ml(-KEY_BUTTON_INSET);
         body.child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(`Showing ${this.linkedAll ? rows.length : 5} of ${rows.length} returned`))
           .child(trigger).child(this.renderLinkedRows(rows.slice(0, this.linkedAll ? 100 : 5), issue, t));
       } else body.child(this.renderLinkedRows(rows, issue, t));
@@ -4741,6 +4791,8 @@ export default class JiraPeek extends View {
         label: `${this.linkedOpen ? "Hide" : "Show"} ${description}; ${this.linkedOpen ? "expanded" : "collapsed"}`, help: `${this.linkedOpen ? "Hide" : "Show"} ${field.label}` });
     return v_flex().id("reader-field-issuelinks").min_w(0).gap(8)
       .pt(field.section === "details" ? DETAILS_FIELD_GAP : READER_SECTION_GAP).border_t(1).border_color(t.border)
+      // A collapsed Body disclosure is a row, not a section: the next rule needs the full section gap.
+      .when(field.section === "body" && !this.linkedOpen && !this.denseSplit, el => el.pb(READER_SECTION_GAP - READER_GAP))
       .child(trigger).when(this.linkedOpen, el => el.child(body));
   }
 
@@ -4748,6 +4800,7 @@ export default class JiraPeek extends View {
     const count = issue.commentsTotal ?? issue.comments?.length ?? 0;
     return v_flex().id("reader-field-comments").min_w(0).gap(8)
       .pt(section === "details" ? DETAILS_FIELD_GAP : READER_SECTION_GAP).border_t(1).border_color(t.border)
+      .when(section === "body" && !this.commentsOpen && !this.denseSplit, el => el.pb(READER_SECTION_GAP - READER_GAP))
       .child(this.button("comments-toggle", issue.commentsDeferred ? label : `${label} (${count})`, cx => this.toggleComments(cx), t, {
         row: true, flushLeft: true, trailingKeycap: "C", stateIcon: this.commentsOpen ? "chevron-down" : "chevron-right",
         active: this.commentsOpen, label: `${this.commentsOpen ? "Hide" : "Show"} ${issue.commentsDeferred ? "issue" : count} comments`,
@@ -4759,7 +4812,7 @@ export default class JiraPeek extends View {
           .child(this.button("comments-retry", "Retry", cx => {
             this.loadComments(cx, true); this.actionFocus["comments-toggle"].focus(); cx.notify();
           }, t, { label: "Retry loading comments", help: "Retry loading comments" }))
-          .child(div().flex_1().min_w(0).text_color(t.muted)
+          .child(div().flex_1().min_w(0).text_color(t.blocked ?? t.muted)
             .child(issue.commentsError === "permission_denied" ? "Jira denied access to comments." : "Could not load comments."))))
         .when(!issue.commentsDeferred && !count, section => section.child(div().text_color(t.muted).child("No comments.")))
         .when(issue.commentsTotal > (issue.comments?.length || 0), section => section.child(div().text_color(t.muted)
@@ -4868,8 +4921,11 @@ export default class JiraPeek extends View {
         },
         t, `${s?.pinnedIssueKey === selected ? "Unpin" : "Pin"} issue ${selected}`,
         s?.pinnedIssueKey === selected ? "Unpin issue (P)" : `Pin issue (P)${s?.pinnedIssueKey ? ` · replaces ${s.pinnedIssueKey}` : ""}`,
-        selectionExcluded || !this.model.source, { icon: "pin", iconOnly: true, focusLabel: `${s?.pinnedIssueKey === selected ? "Unpin" : "Pin issue"} · P` })));
-    return h_flex().id("jira-issue-actions").w_full().min_w(0).h(this.resultHeaderHeight).mr(-TRAILING_ICON_INSET).items_center().line_height(1.4)
+        selectionExcluded || !this.model.source, { icon: "pin", iconOnly: true, focusLabel: `${s?.pinnedIssueKey === selected ? "Unpin issue" : "Pin issue"} · P` })));
+    // The reader title is a stretching v_flex, so the row fills it and its
+    // negative right margin reaches the trailing icon edge. The queued row
+    // caller is an h_flex that would shrink it, so that one keeps w_full.
+    return h_flex().id("jira-issue-actions").when(queued, el => el.w_full()).min_w(0).h(this.resultHeaderHeight).mr(-TRAILING_ICON_INSET).items_center().line_height(1.4)
       .when(!!leading, el => el.child(leading.flex_none()))
       .child(h_flex().id("jira-issue-identity").flex_1().min_w(0).items_center()
         .child(h_flex().id("jira-issue-key-slot").min_w(0).h(this.resultHeaderHeight).items_center()
@@ -4939,7 +4995,7 @@ export default class JiraPeek extends View {
       .tooltip(remote ? "Search Jira with Enter" : this.model.mode ? "Filter loaded results locally" : "Filter loaded issues; Enter looks up a Jira key/URL")
       .child(svg(`${ROOT}/icons/search.svg`).id("jira-filter-icon").size(16).flex_none().text_color(t.muted))
       .child(Input.new(input).id("jira-query-input").accessibility_label(label).flex_1().min_w(0).h(this.filterHeight - 2).text_color(t.foreground))
-      .when(!remote && !input.value() && !focused, el => el.child(div().id("jira-filter-keycap").flex_none().child(this.keycap("/", t))))
+      .when(!remote && !input.value() && !focused, el => el.child(div().id("jira-filter-keycap").flex_none().mr(TRAILING_ICON_INSET).child(this.keycap("/", t))))
       .when(!!input.value(), el => el.child(this.button(remote ? "clear-search" : "clear-filter", "×", cx => {
         if (!remote) return this.clearFilter(cx);
         // Clearing the draft never clears retained results or submits a request.
@@ -5001,7 +5057,7 @@ export default class JiraPeek extends View {
     // The lookup-error row carries a normal Dismiss target, not one text line.
     const errorHeight = error ? Math.max(line, this.controlRowHeight) : 0;
     const children = 1 + (pinned ? 1 : 0) + 1 + (error ? 1 : 0);
-    return (this.compactChrome ? 8 : 16) + this.controlRowHeight + (pinned ? line : 0) + this.filterHeight + errorHeight
+    return this.railChromeTop * 2 + this.controlRowHeight + (pinned ? line : 0) + this.filterHeight + errorHeight
       + Math.max(0, children - 1) * 8 + this.railFooterHeight;
   }
   splitRailSpaceAfterChrome() {
@@ -5228,9 +5284,9 @@ export default class JiraPeek extends View {
     if (this.model.rows().length && !(failed && this.height < 20 * settings().ui_font_size)) {
       const hint = h_flex().id("card-hint").w_full().min_w(0).flex_none().mt_auto().gap(6).items_center()
         .text_size(this.secondaryTextSize).text_color(t.muted)
-        .child(this.keycap("I", t)).child(div().child("next"));
+        .child(this.keycap("I", t, dense)).child(div().child("next"));
       if (actionable && link && !this.demo) {
-        hint.child(this.keycap("Enter", t)).child(div().min_w(0).truncate().child("open in Jira"));
+        hint.child(this.keycap("Enter", t, dense)).child(div().min_w(0).truncate().child("open in Jira"));
       }
       body.child(hint);
     }
@@ -5282,7 +5338,7 @@ export default class JiraPeek extends View {
     this.refreshSelectedRow();
     if (rowOwnsActions) {
       for (const [id, label] of [["quick-copy-key", "Copy key · Y"], ["quick-copy-link", "Copy link · Shift+Y"],
-        ["quick-pin", s?.pinnedIssueKey === selected ? "Unpin · P" : "Pin issue · P"], ["quick-refresh", "Refresh · R"]])
+        ["quick-pin", s?.pinnedIssueKey === selected ? "Unpin issue · P" : "Pin issue · P"], ["quick-refresh", "Refresh · R"]])
         if (this.actionFocus[id].is_focused()) this.focusCaption = label;
     }
     if (!config) {
@@ -5344,7 +5400,8 @@ export default class JiraPeek extends View {
         else return;
         cx.stop_propagation();
       });
-    if (!compact.length && !selected) {
+    let listGrip = null;
+    if (this.collectionBodyEmpty()) {
       const collectionEmpty = this.model.mode ? this.collectionEmptyState() : null;
       const emptyTitle = collectionEmpty?.title ?? (s?.baselinePending ? "Clearing list…" : s?.cleared ? "List cleared · waiting for new issues" : s?.error ? "Terminal unavailable" : s?.query ? "No matches" : this.model.source ? "No Jira issues detected" : "No terminal selected");
       const emptyDetail = collectionEmpty?.detail ?? (s?.screenLimited ? "Too much screen context to establish a complete baseline. Use Read history or enter a key."
@@ -5359,7 +5416,7 @@ export default class JiraPeek extends View {
             : "Focus a terminal with Jira activity, or enter a Jira key.");
       const canScanEmpty = !this.model.mode && !s?.baselinePending && !s?.cleared && !s?.error && !s?.query && this.optionAvailability().scan;
       const emptyLoading = (!!this.model.mode && this.model.status === "loading") || !!s?.baselinePending;
-      const emptyBox = this.pulseLoading(this.message(emptyTitle, emptyDetail, t).flex_1().min_h(0), emptyLoading);
+      const emptyBox = this.pulseLoading(this.message(emptyTitle, emptyDetail, t, collectionEmpty?.tone === "failure").flex_1().min_h(0), emptyLoading);
       if (canScanEmpty) emptyBox.child(h_flex().items_center()
         .child(this.button("empty-scan", "Scan screen", cx => this.scan(cx, { bypass: true }), t, {
           quiet: true, label: "Scan current terminal screen for issue keys", help: "Find keys on screen",
@@ -5455,8 +5512,9 @@ export default class JiraPeek extends View {
         })
         .map(el => this.attachRowViewportContextMenu(el, scrollable, activeKeys, context))
           .child(list)
-          .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0()))
-        .when(!split, el => el.child(div().id("jira-list-resize").absolute().bottom(0).left(0).w_full().h(6).cursor_row_resize()
+          .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0())));
+      // Built here with the list, mounted last on the results surface below.
+      if (!split) listGrip = div().id("jira-list-resize").absolute().top(listHeight).left(0).w_full().h(6).cursor_row_resize()
           .accessibility_label("Resize issue list").tooltip("Drag to resize issue list")
           .flex().items_center().justify_center().hover(el => el.bg(t.hover))
           .on_hover((hovered, cx) => {
@@ -5473,7 +5531,7 @@ export default class JiraPeek extends View {
             this.listResize = { y: e.position.y, start: listHeight, height: listHeight,
               minimum: minimumListRows, moved: false };
             cx.stop_propagation(); cx.notify();
-          }))));
+          });
 
     }
 
@@ -5545,7 +5603,7 @@ export default class JiraPeek extends View {
           help: "Expand Issues (I)",
         }) : null;
       preview.child(v_flex().id("jira-reader-title").relative().w_full().min_w(0).flex_none().px(regionInset)
-        .pt(this.denseSplit ? 0 : 2).pb(this.denseSplit ? 2 : 6)
+        .pt(this.denseSplit ? 0 : this.splitTitleAligned ? this.railChromeTop : 2).pb(this.denseSplit ? 2 : 6)
         .role("group").accessibility_label(`Selected issue ${selected}${listVisible && rows.includes(selected) ? `, ${rows.indexOf(selected) + 1} of ${rows.length} matching results` : ""}`)
         // A dense strip folds the way back into the title row instead of
         // centring a separate Issues band above the key.
@@ -5555,8 +5613,9 @@ export default class JiraPeek extends View {
         .when(!scrollReader, el => el.child(freshness))
         // The key/status row is an eyebrow above the summary, not a second
         // panel header. An inset hairline separates it without a full-width
-        // rule; the accent ring takes over while the reader owns focus.
-        .when(!this.readerFocusVisible(), el => el.child(div().id("jira-reader-title-divider")
+        // rule; the accent ring takes over while the reader owns focus. A
+        // selected list row already paints its own edge, so it skips the rule.
+        .when(!this.readerFocusVisible() && !rowOwnsActions, el => el.child(div().id("jira-reader-title-divider")
           .absolute().left(regionInset).right(regionInset).bottom(0).h(1).bg(t.border))));
       if (issueStatus) preview.child(issueStatus);
       const reader = v_flex().id(`reader-${this.epoch}-${this.model.source}-${selected}`).flex_1().min_h(0)
@@ -5565,7 +5624,7 @@ export default class JiraPeek extends View {
         .when(singleScroll, el => el.flex_none().min_h(120))
         .px(regionInset - 1).pt(this.denseSplit ? 4 : 8)
         .pb(this.denseSplit ? 16 : READER_SECTION_GAP + READER_BOTTOM_GAP)
-        .gap(this.denseSplit ? 6 : 12)
+        .gap(this.denseSplit ? 6 : READER_GAP)
         .role("pane").accessibility_label(`Issue reader for ${selected}`)
         .track_focus(this.readerHandle).tab_index(0)
         .border_1().border_color(this.readerFocusVisible() ? t.accent : "#00000000")
@@ -5647,13 +5706,16 @@ export default class JiraPeek extends View {
         .when(singleScroll, el => el.flex_none().h_auto()).child(preview)
         .when(selectionExcluded, el => el.child(v_flex().id("jira-select-result").absolute().inset_0().bg(t.background).px(regionInset).py(16).gap(8)
           .child(div().font_semibold().child(rows.length ? "Select a result to read or copy" : "No matches"))
-          .child(div().text_color(t.muted).child("This issue is outside the current filter. Select a matching result or clear the filter."))
+          .child(div().text_color(t.muted).line_height(1.5).child("This issue is outside the current filter. Select a matching result or clear the filter."))
           .child(this.button("results-clear-filter", "Clear filter", cx => {
             if (this.issueContextCurrent(context)) this.clearFilter(cx);
           }, t, { label: "Clear filter", help: "Show all loaded issues" }))));
       if (!split) results.child(readerArea);
     } else if (rows.length) results.child(this.message("Select an issue to read", this.model.mode ? "Choose a loaded result to read its details." : "New issues stay unread while Paused. Select an issue, or resume Follow (F).", t).flex_1());
     else results.child(div().flex_1());
+    // The resize strip is the last child of the relative results surface, so it
+    // sits below the list edge and above nothing that is clickable.
+    if (listGrip) results.child(listGrip);
     if (split) {
       // Rail and reader are siblings; each keeps its own scrollbar. The reader
       // centres a capped measure with a flex wrapper instead of auto margins.
@@ -5678,7 +5740,7 @@ export default class JiraPeek extends View {
       root.child(columns);
     } else root.child(results);
     if (s?.error && (rows.length || selected)) root.child(div().flex_none().px(12).py(5).text_color(t.blocked).child(s.error));
-    if (this.fieldFileError || this.preferenceError) root.child(div().flex_none().px(10).py(5).text_color(t.blocked).child(this.fieldFileError || this.preferenceError));
+    if (this.fieldFileError || this.preferenceError) root.child(div().flex_none().px(12).py(5).text_color(t.blocked).child(this.fieldFileError || this.preferenceError));
     return root;
   }
 }

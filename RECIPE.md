@@ -55,7 +55,7 @@ Long keys truncate with their full identity in the Open tooltip.
 Rows stay top-aligned and keep the same key clipping when selection changes.
 Balanced vertical padding separates tickets without shrinking the
 32px action targets. Rows and the filter grow with host typography; the viewport
-defaults to complete rows. Drag its bottom border to resize smoothly up to four
+defaults to complete rows. Drag the handle just below the list to resize smoothly up to four
 rows, without snapping during drag or release. The choice lasts for the panel
 session. Short panels scroll together when needed. This follows the compact
 spacing and semantic grouping in

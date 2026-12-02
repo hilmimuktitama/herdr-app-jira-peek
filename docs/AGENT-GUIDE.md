@@ -299,6 +299,8 @@ use the 12px secondary step at u = 13; the meta line and freshness use the 11px
 meta step. Status is a 7px colour dot plus a muted sentence-case label
 (`In progress`, `In review`, `To do`, `Done`), not coloured text. The label
 keeps the muted text colour, and the dot never uses a hardcoded board ember.
+Done, closed and resolved draw the dot as a 2px ring in the same colour; every
+other group stays filled. `statusIsDone` in `model.js` is the shared test.
 `In progress` uses the host's `info` role, falling back to `accent` then
 `working`; review and testing use `working`, falling back to `info` then
 `accent`; done, closed and resolved use `success`, falling back to `done`;
@@ -306,14 +308,16 @@ blocked and held use `blocked`; anything else stays muted. The local filter
 leads with a search glyph and a boxed `/` keycap while empty and idle; focus or
 text hides it, and the remote Search field keeps the glyph without the keycap.
 Reader disclosures trail boxed `C`, `D` and `L` keycaps before the state
-chevron. Automatic list sizing uses complete rows and ends on a row boundary,
+chevron. Flush disclosure rows and the reader action row have no `w_full`; a
+stretching parent fills them and a -6 right margin aligns their last icon.
+Automatic list sizing uses complete rows and ends on a row boundary,
 with a four-row Stack budget (plus an 18px next-row peek when `count > page`,
 excluded from page size) and a six-row Split budget (two in short Split
 chrome). The Stack and Split list, row and scroll containers hide horizontal
 overflow and set `min-width: 0`, so a horizontal scrollbar can never paint
 inside the row budget; four complete rows plus the border fit at 530×660 and
 360×624. Manual resizing is Stack-only and follows the pointer without snapping.
-Paging counts fully visible rows. Drag Stack's six-pixel bottom strip to choose
+Paging counts fully visible rows. Drag Stack's six-pixel strip just below the list (the last child of `issue-list`, at `top(listHeight)`) to choose
 a height between one and four rows; its grip rests at `t.border` and highlights
 with `t.accent` on hover or drag. A matching fixed pin reserves at least two
 rows. The choice lasts for the panel session, including filtering and

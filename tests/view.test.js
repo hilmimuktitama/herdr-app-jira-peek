@@ -349,6 +349,26 @@ test("a hovered-row clipboard failure remains visible under another selected iss
   assert.ok(childText(h.render().get("jira-peek")).includes("Could not copy to the clipboard."));
 });
 
+test("the copy toast paints failures in the blocked tone and successes in the accent", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.host.theme.blocked = "#f7768e";
+  const toastColour = text => {
+    const node = descendants(h.render().get("jira-peek-toast")).find(n => childText(n).join("") === text && n.properties.text_color);
+    assert.ok(node, `${text} is painted in the toast`);
+    return node.properties.text_color[0];
+  };
+  h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
+  h.view.copy("DEMO-1038", h.cx, "Issue key copied", "DEMO-1038", null);
+  assert.equal(h.view.copyValue, null);
+  assert.equal(toastColour("Could not copy to the clipboard."), h.host.theme.blocked);
+  delete h.host.theme.blocked;
+  assert.equal(toastColour("Could not copy to the clipboard."), h.host.theme.muted, "blocked falls back to muted");
+  h.host.theme.blocked = "#f7768e";
+  h.cx.write_to_clipboard = () => {};
+  h.view.copy("fictional text", h.cx, "Quote copied", "fictional text", null);
+  assert.equal(toastColour("Quote copied"), h.host.theme.accent);
+});
+
 test("a queued row action rejects unavailable rows, source changes and auxiliary screens visibly", () => {
   for (const change of [h => h.view.input.edit("unmatched-fictional-filter"), h => h.view.model.useSource("fictional-other"),
     h => h.view.openOptions(h.cx)]) {
@@ -994,8 +1014,10 @@ test("status labels keep one muted sentence case and let a colour dot carry the 
   assert.deepEqual(descendants(nodes.get(`issue-${other}`)).find(node => node.properties.size?.[0] === 7).properties.bg,
     ["#fabd2f"], "In review uses the working role, not progress");
   const done = nodes.get("issue-DEMO-1026");
-  assert.deepEqual(descendants(done).find(node => node.properties.size?.[0] === 7).properties.bg,
+  const doneDot = descendants(done).find(node => node.properties.size?.[0] === 7);
+  assert.deepEqual(doneDot.properties.border_color,
     ["#9ece6a"], "Done follows success rather than the older done role");
+  assert.equal(doneDot.properties.bg, undefined, "Done is a ring, not a fill");
   const todo = nodes.get("issue-DEMO-1019");
   assert.deepEqual(descendants(todo).find(node => node.properties.size?.[0] === 7).properties.bg,
     [h.host.theme.muted], "To do stays quiet and muted");
@@ -2443,6 +2465,28 @@ test("Linked Issues uses the same field record, custom labels and shared placeme
   }
 });
 
+test("collapsed Body disclosures add the section gap minus the reader gap, and nothing else does", () => {
+  const h = harness(); linkedFixture(h); addLinked(h);
+  h.view.width = 400; h.view.height = 800;
+  const pb = id => h.render().get(id).properties.pb;
+  const ids = ["reader-field-comments", "reader-field-issuelinks"];
+  assert.equal(h.view.presentation, "stack");
+  h.view.commentsOpen = false; h.view.linkedOpen = false;
+  for (const id of ids) assert.deepEqual(pb(id), [4], `${id} collapsed in Body (16 section gap - 12 reader gap)`);
+  h.view.commentsOpen = true; h.view.linkedOpen = true;
+  for (const id of ids) assert.equal(pb(id), undefined, `${id} expanded keeps no extra padding`);
+  h.view.commentsOpen = false; h.view.linkedOpen = false;
+  h.view.width = 800; h.view.height = 300;
+  assert.equal(h.view.denseSplit, true);
+  for (const id of ids) assert.equal(pb(id), undefined, `${id} in dense Split keeps no extra padding`);
+  h.view.height = 800;
+  h.view.openFields(h.cx);
+  for (const id of ["comments", "issuelinks"]) h.render().get(`field-place-${id}-details`).events.on_click({}, h.cx);
+  h.render().get("fields-apply").events.on_click({}, h.cx);
+  h.view.detailsOpen = true;
+  for (const id of ids) assert.equal(pb(id), undefined, `${id} collapsed in Details keeps no extra padding`);
+});
+
 test("native reader disclosures share a trailing SVG chevron with the content gutter, and unmount content", () => {
   const h = harness(); linkedFixture(h); addLinked(h);
   let nodes = h.render();
@@ -2457,7 +2501,10 @@ test("native reader disclosures share a trailing SVG chevron with the content gu
     const trigger = nodes.get(id), row = trigger.childNodes[0];
     assert.equal(trigger.properties.px[0], 8, id + " keeps its right inset");
     assert.equal(trigger.properties.pl, undefined, id + " starts on the reader gutter");
-    assert.deepEqual(trigger.properties.mx, [-8], id + " breathes symmetrically into the gutter");
+    assert.deepEqual(trigger.properties.ml, [-8], id + " breathes into the left gutter");
+    assert.deepEqual(trigger.properties.mr, [-6], id + " reaches the shared trailing icon edge");
+    assert.equal(trigger.properties.mx, undefined, id + " no longer uses a symmetric margin");
+    assert.equal(trigger.properties.w_full, undefined, id + " is filled by its stretching parent, not w_full");
     assert.notEqual(row.childNodes[0].properties.asset, `mods/jira-peek/icons/${chevron}.svg`, id + " has no leading chevron");
     assert.equal(row.childNodes.at(-1).properties.asset, `mods/jira-peek/icons/${chevron}.svg`, id + " keeps its state chevron trailing");
     const cap = row.childNodes.at(-2);
@@ -2480,6 +2527,22 @@ test("reader disclosure flush rows leave other row actions inset", () => {
   const fields = h.render().get("fields");
   assert.equal(fields.properties.px[0], 8, "Options rows keep their horizontal inset");
   assert.equal(fields.properties.pl, undefined, "Options rows do not opt into flush alignment");
+});
+
+test("linked key and Show all buttons cancel their 5px button inset with a negative left margin", () => {
+  const h = harness(); const { records } = linkedFixture(h); addLinked(h);
+  let nodes = h.render();
+  const width = h.view.readerRegionWidth - h.view.contentInsetFor(h.view.readerRegionWidth) * 2 - 8;
+  for (const id of ["linked-key-0", "linked-more"]) {
+    assert.deepEqual(nodes.get(id).properties.ml, [-5], `${id} sets a -5 left margin (4px padding plus 1px border)`);
+  }
+  assert.deepEqual(nodes.get("linked-key-0").properties.max_w, [width], "the key button still cannot overflow");
+  records[1].key = "OTHER-7";
+  nodes = h.render();
+  assert.equal(nodes.has("linked-key-1"), false);
+  const plain = descendants(nodes.get("reader-field-issuelinks")).find(node => childText(node).join("") === "OTHER-7" && !node.properties.nativeType);
+  assert.ok(plain, "the outside-project key is plain text");
+  assert.equal(plain.properties.ml, undefined, "plain keys have no button inset to cancel");
 });
 
 test("linked key opens validated Jira URL without changing parent state and rejects stale memberships", () => {
@@ -3184,6 +3247,8 @@ test("the idle filter shows a search icon and a boxed slash keycap", () => {
   const keycap = nodes.get("jira-filter-keycap");
   assert.ok(keycap, "an idle empty field advertises the / key");
   assert.deepEqual(childText(keycap), ["/"]);
+  assert.deepEqual(keycap.properties.mr, [6], "the keycap clears the field's right border");
+  assert.equal(nodes.get("search").properties.mr, undefined, "only the keycap carries the inset");
   assert.ok(descendants(keycap).some(node => node.properties.border_1), "the slash is a boxed keycap");
   assert.deepEqual(descendants(keycap).find(node => node.properties.border_1).properties.font_family, [h.view.monoFont]);
 
@@ -3525,7 +3590,7 @@ test("a slow issue immediately shows its known title without borrowing another i
   assert.equal(readerText(h).includes(summary), true);
   assert.equal(nodes.get("quick-refresh").properties.disabled[0], true);
   assert.deepEqual(childText(nodes.get("jira-freshness")), ["Loading issue…"]);
-  assert.equal(readerText(h).join("\n").includes("Returning from a product should restore catalog filters and the reading position."), false);
+  assert.equal(readerText(h).join("\n").includes("Returning from a product should restore filters and position."), false);
 });
 
 test("known loading titles keep their final slot, respect layouts and leave link copying available", () => {
@@ -3793,7 +3858,7 @@ test("loading and failure feedback stay below the issue actions and preserve the
       assert.equal(nodes.has("jira-issue-status"), false);
       assert.deepEqual(childText(nodes.get("jira-freshness")), ["Refreshing the issue…"]);
     }
-    assert.ok(readerText(h).join("\n").includes("Returning from a product should restore catalog filters and the reading position."));
+    assert.ok(readerText(h).join("\n").includes("Returning from a product should restore filters and position."));
     assert.equal(nodes.get("quick-refresh").properties.disabled[0], phase === "loading");
     assert.ok(nodes.has("quick-copy-key")); assert.ok(nodes.has("quick-copy-link"));
   }
@@ -4430,6 +4495,7 @@ test("a settled collection and a pin share the Stack footer when it fits", () =>
   const footer = descendants(nodes.get("jira-footer-both"));
   assert.ok(footer.includes(nodes.get("discovery-status")));
   assert.ok(footer.includes(nodes.get("pinned-return")));
+  assert.equal(nodes.get("pinned-return").properties.ml, undefined, "beside the count the return keeps its own inset");
   assert.ok(nodes.has("shortcuts"));
   h.view.width = 360;
   assert.ok(h.render().has("jira-footer-both"), "360 still fits a short key, count and ? Keys");
@@ -4439,12 +4505,17 @@ test("a settled collection and a pin share the Stack footer when it fits", () =>
   assert.equal(nodes.has("jira-footer-both"), false, "a long key keeps the count out of 360");
   assert.ok(nodes.has("pinned-return"), "the pin return wins when both do not fit");
   assert.equal(nodes.has("discovery-status"), false);
+  assert.deepEqual(nodes.get("pinned-return").properties.ml, [-5], "a lone return text sits on the footer gutter");
   assert.ok(nodes.has("shortcuts"));
   h.view.width = 270;
   nodes = h.render();
   assert.equal(nodes.has("jira-footer-both"), false);
   assert.equal(nodes.has("discovery-status"), false, "the pin return wins when both do not fit");
   assert.ok(nodes.has("pinned-return"));
+  const pin = nodes.get("pinned-return");
+  assert.deepEqual(pin.properties.justify_start, [], "Return to KEY starts at the leading edge");
+  assert.deepEqual(pin.properties.ml, [-5], "a lone return cancels the quiet button's 4 px padding and 1 px border");
+  assert.equal(pin.childNodes[0].properties.w_full, undefined, "the label keeps its own width");
   assert.ok(nodes.has("shortcuts"));
 });
 
@@ -5762,6 +5833,259 @@ test("Help explains every Options row under its exact visible label from either 
   }
 });
 
+test("flush disclosure rows have no w_full and other row buttons keep it, also in the disabled focus wrapper", () => {
+  const h = harness(); const t = h.host.theme;
+  for (const id of ["flush", "plain"]) h.view.actionFocus[id] = h.cx.focus_handle();
+  const flush = h.view.button("flush", "Flush", () => {}, t, { row: true, flushLeft: true });
+  const plain = h.view.button("plain", "Plain", () => {}, t, { row: true });
+  assert.equal(flush.properties.w_full, undefined);
+  assert.deepEqual(flush.properties.ml, [-8]);
+  assert.deepEqual(flush.properties.mr, [-6]);
+  assert.ok(plain.properties.w_full, "normal rows keep w_full");
+  assert.equal(plain.properties.ml, undefined);
+  h.view.actionFocus.flush.focus();
+  const wrapped = h.view.button("flush", "Flush", () => {}, t, { row: true, flushLeft: true, disabled: true });
+  assert.deepEqual(wrapped.properties.ml, [-8], "the focus wrapper takes the flush margins");
+  assert.deepEqual(wrapped.properties.mr, [-6]);
+  assert.ok(wrapped.childNodes[0].properties.w_full, "the button fills the wrapper");
+  assert.equal(wrapped.childNodes[0].properties.ml, undefined);
+});
+
+test("reader action row has no w_full, and the queued row caller keeps it", () => {
+  const h = harness();
+  h.view.search(h.cx);
+  h.render();
+  const actions = h.view.renderIssueActions(h.host.theme, false);
+  assert.equal(actions.properties.w_full, undefined, "the stretching reader title fills it");
+  assert.deepEqual(actions.properties.mr, [-6]);
+  const title = h.render().get("jira-reader-title");
+  assert.ok(title.properties.w_full && title.properties.items_center === undefined, "the reader title stretches its children");
+  assert.ok(h.view.renderIssueActions(h.host.theme, true).properties.w_full, "an h_flex parent needs w_full");
+});
+
+test("keycaps share the 1.5 line height and tight containers keep the 1 line height", () => {
+  const h = harness(); const t = h.host.theme;
+  assert.deepEqual(h.view.keycap("K", t).properties.line_height, [1.5]);
+  assert.deepEqual(h.view.keycap("K", t, true).properties.line_height, [1]);
+  h.view.search(h.cx); h.view.model.current.pinnedIssueKey = "DEMO-1";
+  const capOf = () => descendants(h.view.renderPinnedReturn(t, h.view.denseSplit)).find(node => childText(node).join("") === "K" && node.properties.border_1);
+  // Footer heights 40 / 40 / 44 hold a 36 px button only at font 13.
+  for (const [font, expected] of [[13, 1.5], [16, 1], [20, 1]]) {
+    h.host.settings.ui_font_size = font; h.view.width = 400; h.view.height = 700;
+    assert.deepEqual(capOf().properties.line_height, [expected], `non-dense footer at ${font}`);
+  }
+  for (const font of [13, 16, 20]) {
+    h.host.settings.ui_font_size = font; h.view.width = 60 * font; h.view.height = 24 * font;
+    assert.equal(h.view.denseSplit, true);
+    assert.deepEqual(capOf().properties.line_height, [1], `dense footer at ${font}`);
+  }
+  h.host.settings.ui_font_size = 13;
+  const focusable = harness(true);
+  const hostRow = descendants(focusable.view.renderShortcuts(focusable.host.theme, false))
+    .find(node => node.properties?.py?.[0] === 2 && childText(node).join("") !== "");
+  assert.ok(hostRow, "the plain Help value is rendered");
+  assert.deepEqual(hostRow.properties.line_height, [1.5], "plain Help values match keycap height");
+});
+
+test("Card hint keycaps use 1.5 above the dense limit and 1 below it", () => {
+  for (const [font, height, expected] of [[13, 250, 1.5], [13, 230, 1], [16, 320, 1.5], [16, 280, 1], [20, 400, 1.5], [20, 350, 1]]) {
+    const h = harness(); h.view.demo = false; h.host.settings.ui_font_size = font; h.view.width = 22 * font; h.view.height = height;
+    assert.equal(h.view.presentation, "card", `${font}/${height}`);
+    const cap = descendants(h.render().get("card-hint")).find(node => childText(node).join("") === "I" && node.properties.border_1);
+    assert.deepEqual(cap.properties.line_height, [expected], `${font}/${height}`);
+  }
+});
+
+test("menus share one font-scaled width, limited to the panel, with a stable header right edge", () => {
+  const h = harness();
+  for (const [font, width] of [[13, 184], [16, 192], [20, 228]]) {
+    h.host.settings.ui_font_size = font; h.view.width = 800; h.view.height = 600;
+    assert.equal(h.view.menuWidth(), width, `menu at ${font}`);
+    assert.ok(h.view.menuWidth() >= [162, 188, 223][[13, 16, 20].indexOf(font)], "the label fits");
+    assert.equal(h.view.headerMenuWidth(), width);
+    assert.equal(h.view.rowMenuWidth(), width);
+  }
+  h.host.settings.ui_font_size = 20; h.view.width = 240;
+  assert.equal(h.view.headerMenuWidth(), 240 - 2 * h.view.surfaceInset - 26, "header card stays inside the gutters");
+  assert.equal(h.view.rowMenuWidth(), 224, "row menu is limited to width - 16");
+  h.view.width = 300;
+  assert.equal(h.view.headerMenuWidth(), 228, "a wide enough panel keeps the full card");
+  h.view.width = 200;
+  assert.equal(h.view.rowMenuWidth(), 184, "limited to width - 16");
+  // Header card: fixed width, right edge anchored by the row padding.
+  for (const font of [13, 16, 20]) {
+    h.host.settings.ui_font_size = font; h.view.width = 700; h.view.height = 700; h.view.demo = false;
+    h.view.openHeaderMenu(h.cx);
+    const nodes = h.render();
+    assert.deepEqual(nodes.get("jira-header-menu").properties.w, [h.view.headerMenuWidth()]);
+    assert.equal(nodes.get("jira-header-menu").properties.min_w, undefined);
+    assert.deepEqual(nodes.get("jira-header-menu-row").properties.pr, [h.view.surfaceInset + 26], "the right edge does not move");
+    h.view.closeHeaderMenu(h.cx, false);
+  }
+  // Row menu: same width and the clamp keeps an 8px edge margin.
+  for (const font of [13, 16, 20]) {
+    const r = harness(); r.view.demo = false; r.view.pump = () => {}; r.view.issuesExpanded = true;
+    r.host.settings.ui_font_size = font; r.view.width = 700; r.view.height = 700;
+    const nodes = r.render();
+    const edge = { position: { x: 5000, y: 120 } };
+    nodes.get("row-hover-DEMO-1038").mouseDown.right(edge, r.cx);
+    const menu = r.view.rowContextMenu, w = r.view.rowMenuWidth();
+    assert.equal(menu.x, 700 - w - 8, `right-edge clamp at ${font}`);
+    const after = r.render(), place = after.get("jira-row-context-position"), card = after.get("jira-row-context-menu");
+    assert.deepEqual(place.properties.w, [w], "the positioned element keeps the menu width");
+    assert.deepEqual(place.properties.left, [menu.x]); assert.deepEqual(place.properties.top, [menu.y]);
+    assert.ok(place.properties.absolute);
+    assert.deepEqual(place.childNodes, [card], "the card is the only child of the positioned element");
+    for (const name of ["overflow_y_scrollbar", "overflow_scroll", "max_h"]) assert.equal(place.properties[name], undefined, `positioned: no ${name}`);
+    for (const name of ["absolute", "left", "top", "right", "bottom"]) assert.equal(card.properties[name], undefined, `card: no ${name}`);
+    assert.ok(card.properties.overflow_y_scrollbar, "the card scrolls");
+    assert.ok(card.properties.w_full, "the card fills the positioned width");
+    assert.deepEqual(card.properties.max_h, [Math.max(120, r.view.height - menu.y - 8)], "max_h uses the menu's y");
+    assert.equal(typeof card.mouseDown.left, "function", "left presses stop on the card");
+    assert.equal(typeof card.mouseDown.right, "function", "right presses stop on the card");
+    assert.deepEqual(place.mouseDown, {}, "the positioned element handles no presses");
+    assert.ok(descendants(after.get("jira-row-context-backdrop")).includes(card));
+  }
+});
+
+test("non-dense Split gives the rail and reader rows equal min_h and h values and one top padding; dense Split and Stack are unchanged", () => {
+  const parentOf = (nodes, child) => descendants(nodes.get("jira-peek")).find(node => node.childNodes?.includes(child));
+  for (const font of [13, 16, 20]) {
+    for (const [label, height, dense] of [["normal", 41 * font, false], ["compact", 30 * font, false], ["dense", 24 * font, true]]) {
+      const h = harness(); h.view.demo = false; h.host.settings.ui_font_size = font;
+      h.view.width = 60 * font; h.view.height = height; h.view.issuesExpanded = true;
+      assert.equal(h.view.presentation, "split"); assert.equal(h.view.denseSplit, dense);
+      assert.equal(h.view.compactChrome, label !== "normal");
+      const nodes = h.render();
+      const nav = nodes.get("jira-navigation"), rail = parentOf(nodes, nav), title = nodes.get("jira-reader-title");
+      const actions = nodes.get("jira-issue-actions");
+      const tag = `${label} at ${font}`;
+      assert.deepEqual(rail.properties.py, [h.view.compactChrome ? 4 : 8], tag);
+      if (dense) {
+        assert.equal(nav.properties.min_h, undefined, tag + " keeps its rail row");
+        assert.deepEqual(title.properties.pt, [0], tag + " keeps its title padding");
+        continue;
+      }
+      assert.deepEqual(nav.properties.min_h, [h.view.resultHeaderHeight], tag);
+      assert.deepEqual(actions.properties.h, [h.view.resultHeaderHeight], tag);
+      assert.deepEqual(title.properties.pt, rail.properties.py, tag + " shares one top padding");
+      assert.deepEqual(title.properties.pb, [6], tag + " keeps the focus ring clear of the hairline");
+      // This compares declared min_h with h; it proves equal inputs, not the painted centre.
+      assert.equal(rail.properties.py[0] + nav.properties.min_h[0] / 2, title.properties.pt[0] + actions.properties.h[0] / 2, tag + ": both sides declare the same top padding and row height");
+    }
+    const stack = harness(); stack.view.demo = false; stack.host.settings.ui_font_size = font;
+    stack.view.width = 30 * font; stack.view.height = 45 * font; stack.view.issuesExpanded = false;
+    assert.equal(stack.view.presentation, "stack");
+    const stackNodes = stack.render();
+    if (stackNodes.has("jira-reader-title")) assert.deepEqual(stackNodes.get("jira-reader-title").properties.pt, [2], "Stack keeps pt 2");
+    assert.ok(stackNodes.has("jira-navigation"), `Stack mounts its navigation row at ${font}`);
+    assert.equal(stackNodes.get("jira-navigation").properties.min_h, undefined, `Stack navigation row keeps its height at ${font}`);
+    assert.deepEqual(parentOf(stackNodes, stackNodes.get("jira-navigation")).properties.py, [8], `Stack keeps py 8 at ${font}`);
+  }
+});
+
+test("the resize strip is the last child of the list surface, just below the list, in every Stack state", () => {
+  const stackHarness = () => {
+    const h = harness(); h.view.model.merge(Array.from({ length: 12 }, (_, i) => `DEMO-${3000 + i}`));
+    h.view.width = 400; h.view.height = 700; h.view.search(h.cx);
+    return h;
+  };
+  const check = (h, tag) => {
+    const nodes = h.render(), list = nodes.get("issue-list"), grip = nodes.get("jira-list-resize");
+    assert.ok(grip, tag);
+    assert.equal(list.childNodes.at(-1), grip, `${tag}: last child of issue-list`);
+    assert.equal(descendants(nodes.get("jira-compact-results")).includes(grip), false, `${tag}: not inside the clipped list`);
+    assert.deepEqual(grip.properties.top, [nodes.get("jira-compact-results").properties.h[0]], `${tag}: top equals the list height`);
+    assert.equal(list.childNodes[0], nodes.get("jira-compact-results"), `${tag}: the list starts at y 0 of the surface`);
+    assert.equal(grip.properties.bottom, undefined, tag);
+    assert.deepEqual(grip.properties.h, [6]);
+    assert.equal(grip.properties.accessibility_label[0], "Resize issue list");
+    assert.ok(grip.events.on_mouse_down);
+    return { nodes, grip };
+  };
+  const h = stackHarness();
+  assert.ok(h.view.model.current.selected);
+  check(h, "reader selected");
+  // A live drag moves the strip with the dragged height.
+  const { nodes, grip } = check(h, "before drag");
+  const before = grip.properties.top[0];
+  grip.events.on_mouse_down({ position: { x: 200, y: 200 } }, h.cx);
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 200, y: 200 + h.view.issueRowHeight } }, h.cx);
+  const during = check(h, "during drag");
+  assert.equal(during.grip.properties.top[0], h.view.listResize.height);
+  assert.notEqual(during.grip.properties.top[0], before);
+  nodes.get("jira-peek").events.on_mouse_up({}, h.cx);
+  // Filtered-out selection keeps the strip.
+  const f = stackHarness(); const selected = f.view.model.current.selected;
+  f.view.model.filter(f.view.model.rows().find(key => key !== selected));
+  if (f.view.model.rows().includes(selected)) f.view.model.filter("DEMO-3011");
+  assert.equal(f.view.model.rows().includes(selected), false);
+  check(f, "filtered-out selection");
+  // No selection: the space below the list holds only the message, not a control.
+  const n = stackHarness(); n.view.model.current.selected = null;
+  const noSel = check(n, "no selection");
+  // singleScroll: short panel.
+  const single = stackHarness(); single.view.height = 360;
+  check(single, "singleScroll");
+  for (const [label, setup] of [
+    ["collapsed list", x => { x.view.issuesExpanded = false; }],
+    ["empty list", x => { x.view.model.current.keys = []; }],
+    ["Split", x => { x.view.width = 800; x.view.height = 500; }],
+    ["Card", x => { x.view.width = 300; x.view.height = 250; }],
+    ["Guard", x => { x.view.width = 200; x.view.height = 150; }],
+  ]) {
+    const x = stackHarness(); setup(x);
+    assert.equal(x.render().has("jira-list-resize"), false, `no strip in ${label}`);
+  }
+});
+
+test("Options Help puts More shortcuts in the unlabelled intro, before Settings", () => {
+  const h = harness();
+  openOptions(h); openHelp(h);
+  assert.equal(h.view.helpTopic, "options");
+  const content = h.render().get("jira-peek-help-content-options");
+  const entries = content.childNodes.map(node => childText(node)[0]);
+  const expected = ["Keyboard", "Select and copy text", "More shortcuts", "Issue actions", "Copy issue as Markdown", "Pin issue",
+    "Return to pin", "Terminal", "Keep this terminal", "Scan screen", "Read history", "Clear list", "Settings", "Auto-refresh issue",
+    "Fields", "Connection", "Reading", "Issues", "Open in Jira", "Following / Paused", "Keyboard browsing", "Window sizes",
+    "Keyboard scrolling", "Workspace sources"];
+  assert.deepEqual(entries.filter(text => text !== undefined), expected);
+  assert.equal(entries[0], "Keyboard");
+  assert.ok(entries.indexOf("More shortcuts") < entries.indexOf("Issue actions"), "More shortcuts joins the intro");
+  assert.ok(entries.indexOf("More shortcuts") < entries.indexOf("Settings"), "More shortcuts is not below Settings");
+  assert.ok(entries.indexOf("Auto-refresh issue") === entries.indexOf("Settings") + 1);
+  assert.deepEqual(h.view.helpSections("peek").slice(0, 3).map(([title]) => title),
+    ["Keyboard", "Select and copy text", "More shortcuts"], "the peek topic keeps its order");
+});
+
+test("Done-group status dots are hollow rings and every other group stays filled", () => {
+  const h = harness();
+  Object.assign(h.host.theme, { info: "#7aa2f7", success: "#9ece6a", working: "#fabd2f", done: "#c0caf5", blocked: "#f7768e" });
+  const dotOf = status => {
+    const dots = descendants(h.view.statusLabel(status, h.host.theme)).filter(node => node.properties?.size?.[0] === 7);
+    assert.equal(dots.length, 1, status);
+    return dots[0];
+  };
+  for (const status of ["Done", "Closed", "Resolved"]) {
+    const dot = dotOf(status);
+    assert.ok(dot, status);
+    assert.deepEqual(dot.properties.size, [7]);
+    assert.ok(Object.hasOwn(dot.properties, "border_2"), `${status} draws a 2px border`);
+    assert.deepEqual(dot.properties.border_color, ["#9ece6a"], `${status} keeps the success colour`);
+    assert.equal(dot.properties.bg, undefined, `${status} has no fill`);
+  }
+  for (const [status, color] of [["In progress", "#7aa2f7"], ["In review", "#fabd2f"], ["Blocked", "#f7768e"], ["To do", h.host.theme.muted]]) {
+    const dot = dotOf(status);
+    assert.deepEqual(dot.properties.size, [7]);
+    assert.deepEqual(dot.properties.bg, [color], status);
+    assert.equal(Object.hasOwn(dot.properties, "border_2"), false, `${status} has no ring`);
+    assert.equal(dot.properties.border_color, undefined);
+  }
+  // Legacy theme: done keeps its older role as the ring colour.
+  for (const key of ["success", "info"]) delete h.host.theme[key];
+  assert.deepEqual(dotOf("Done").properties.border_color, ["#c0caf5"]);
+});
+
 test("Help opens collapsed, reveals only the chosen explanation and can close it again", () => {
   const h = harness(); openHelp(h);
   const bodies = () => [...h.render().keys()].filter(id => id.startsWith("help-section-") && id.endsWith("-body"));
@@ -6153,6 +6477,7 @@ test("P pins the viewed issue directly and K retains the query and unrelated unr
   h.dispatch("y"); assert.equal(h.host.clipboard.at(-1), target);
   h.view.toggleIssues(h.cx); assert.equal(h.view.input.value(), "unmatched-return-query");
   assert.ok(h.render().has("pinned-return"));
+  assert.deepEqual(h.render().get("pinned-return").properties.ml, [-5], "a return with no collection footer is alone");
   click(h, "pinned-return"); assert.equal(h.view.readerHandle.is_focused(), true);
   assert.deepEqual(h.render().get("jira-control-hint").properties.h, [40]);
 });
@@ -7158,6 +7483,47 @@ test("selected collection row renders refreshed status while reader keeps its ow
 });
 
 
+test("the demo description matches the real projection of a paragraph, heading and three-item list", () => {
+  // projection.rs: paragraph "text\n\n"; heading "text\n────────\n\n"; listItem "• text\n"; bulletList adds "\n\n".
+  // The reader trims the trailing newlines, so the demo omits the three the projection ends with.
+  const projected = ["Returning from a product should restore filters and position.\n\n",
+    "Acceptance criteria\n────────\n\n",
+    ["Keep the selected category and price range.", "Restore the previous scroll position.", "Support browser Back and the catalog link."]
+      .map(item => `• ${item}\n`).join("") + "\n\n"].join("");
+  assert.equal(harness().view.model.details.get("DEMO-1042").description, projected.trimEnd());
+});
+
+test("the demo's disabled source icons tint only the active source; live panels and other disabled toggles are unchanged", () => {
+  const demo = harness(); assert.equal(demo.view.demo, true);
+  // The shared theme lacks these roles; define them so every comparison is a real colour.
+  Object.assign(demo.host.theme, { dim: "#555566", selected: "#223344" });
+  const theme = demo.host.theme, nodes = demo.render();
+  const active = nodes.get("source-terminal");
+  assert.equal(active.properties.disabled[0], true, "the active source stays disabled in the demo");
+  assert.equal(active.properties.pressed[0], true, "the pressed state stays exposed");
+  assert.equal(active.properties.tab_stop[0], false, "a disabled source is not a tab stop");
+  assert.deepEqual(active.properties.text_color, [theme.accent], "the active source keeps the accent");
+  assert.deepEqual(active.properties.bg, [theme.selected], "the active source keeps the pressed fill");
+  assert.equal(active.properties.cursor_pointer, undefined);
+  for (const id of ["source-mine", "source-text"]) {
+    const idle = nodes.get(id);
+    assert.equal(idle.properties.disabled[0], true, id);
+    assert.equal(idle.properties.pressed[0], false, id);
+    assert.deepEqual(idle.properties.text_color, [theme.dim], `${id} stays dim`);
+    assert.equal(idle.properties.bg, undefined, `${id} has no fill`);
+  }
+  const live = harness(); live.view.demo = false; live.view.pump = () => {};
+  Object.assign(live.host.theme, { dim: "#555566", selected: "#223344" });
+  const liveActive = live.render().get("source-terminal");
+  assert.equal(liveActive.properties.disabled[0], false);
+  assert.deepEqual(liveActive.properties.text_color, [live.host.theme.accent]);
+  assert.deepEqual(liveActive.properties.bg, [live.host.theme.selected]);
+  const other = demo.view.toggle("source-terminal", "", true, () => {}, demo.host.theme, "Terminal", "Terminal", true,
+    { icon: "terminal", iconOnly: true, quiet: true }).childNodes[0];
+  assert.deepEqual(other.properties.text_color, [theme.dim], "another pressed, disabled icon toggle has no tint");
+  assert.equal(other.properties.bg, undefined);
+});
+
 test("source commands preserve drafts, saved views and auxiliary screen guards", () => {
   const h = harness(); h.view.demo = false; h.view.pump = () => {};
   const terminal = h.view.model;
@@ -7249,6 +7615,36 @@ test("Search status, cancel and pagination stay in the shared footer", () => {
   assert.ok(nodes.has("discovery-status"));
 });
 
+
+test("the idle Search footer hides its title only while the empty body shows it", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  h.view.switchWorkspace("text", h.cx);
+  const m = h.view.model, title = "Search Jira to get started";
+  assert.equal(m.status, "idle");
+  h.view.handle.focus();
+  let nodes = h.render();
+  assert.ok(childText(nodes.get("issue-list")).includes(title), "the empty body shows the title");
+  let status = nodes.get("discovery-status");
+  assert.deepEqual(status.childNodes, [" "], "the footer paints one space, not the visible title, so the target keeps its line height");
+  assert.ok(status.properties.tooltip[0].includes(title), "the tooltip keeps the title");
+  assert.ok(status.properties.accessibility_label[0].includes(title), "the label keeps the title");
+  assert.deepEqual(status.properties.role, ["status"]);
+  const hint = nodes.get("jira-control-hint");
+  assert.deepEqual(hint.childNodes, [nodes.get("discovery-footer"), nodes.get("shortcuts")], "? Keys stays after the footer slot");
+  assert.ok(descendants(nodes.get("discovery-footer")).includes(status));
+  assert.deepEqual(childText(nodes.get("shortcuts")), ["? Keys"]);
+  assert.ok(status.properties.flex_1, "the status slot still fills the row");
+  // A focus caption stays visible in the same slot.
+  h.view.actionFocus["source-text"].focus();
+  assert.deepEqual(childText(h.render().get("discovery-status")), ["Search Jira"], "an icon focus caption stays visible");
+  h.view.handle.focus();
+  // Retained keys put the list in the body, so the footer keeps its title.
+  m.current.keys = ["DEMO-701"]; m.metadata.set("DEMO-701", { key: "DEMO-701", summary: "Fictional orchard" });
+  nodes = h.render();
+  assert.equal(m.compactSlots().length, 1, "a retained row replaces the empty body");
+  assert.equal(childText(nodes.get("issue-list")).includes(title), false);
+  assert.deepEqual(childText(nodes.get("discovery-status")), [title], "the footer is the only place for the title");
+});
 
 test("render defers source and toolbar work, rechecks current state, and leaves idle ticks quiet", () => {
   const h = harness(); terminalFixture(h);
@@ -7471,6 +7867,34 @@ test("Search empty states distinguish idle, loading, complete, partial and faile
     assert.ok(text().includes(title), status);
     assert.equal(text().some(line => line.startsWith("No issues found")), false);
   }
+});
+
+test("Search empty-state titles take the blocked tone only for real failures", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  h.host.theme.blocked = "#f7768e";
+  h.view.switchWorkspace("text", h.cx);
+  const m = h.view.model, blocked = h.host.theme.blocked;
+  const titleColour = title => {
+    const node = descendants(h.render().get("issue-list")).find(n => childText(n).join("") === title && n.properties.font_semibold);
+    assert.ok(node, `${title} is painted as an empty-state title`);
+    return node.properties.text_color?.[0];
+  };
+  for (const [status, title, failed] of [
+    ["idle", "Search Jira to get started", false], ["loading", "Searching Jira…", false],
+    ["canceled", "Search canceled", false], ["discovery_unsupported", "Search unavailable", false],
+    ["invalid_request", "Check your search", false],
+    ["request_failed", "Search failed", true], ["permission_denied", "Access denied", true],
+    ["rate_limited", "Rate limited · retry later", true],
+    ["fictional_backend_error", "Search failed", true]]) {
+    m.status = status;
+    assert.equal(titleColour(title), failed ? blocked : undefined, status);
+  }
+  m.status = "ready"; m.submitted = "orchard";
+  assert.equal(titleColour("No issues found for “orchard”"), undefined, "no results is not a failure");
+  delete h.host.theme.blocked; m.status = "request_failed";
+  assert.equal(titleColour("Search failed"), h.host.theme.muted, "blocked falls back to muted");
+  h.host.theme.blocked = blocked; m.status = "permission_denied";
+  assert.equal(h.render().get("discovery-status").properties.text_color, undefined, "the footer keeps its own tone");
 });
 
 test("collection footer keeps errors concise and exposes their full details despite icon focus", () => {
@@ -7723,10 +8147,22 @@ test("Stack paints a fixed next-row peek only when more results remain", () => {
   assert.equal(h.view.issueListHeight(count + 1), h.view.listHeightPx);
 });
 
-test("the reader eyebrow uses an inset hairline and hides it under focus", () => {
+test("Stack with a selected list row owns its edge and paints no eyebrow divider", () => {
   const h = harness(); h.host.theme.border = "#333333";
   h.view.search(h.cx);
+  const nodes = h.render();
+  assert.equal(h.view.presentation, "stack");
+  assert.ok(nodes.has("jira-compact-results"), "the list is visible");
+  assert.equal(nodes.has("jira-reader-title-divider"), false, "the selected row already paints the edge");
+  assert.ok(nodes.get("jira-reader-title"), "the title block stays");
+});
+
+test("the reader eyebrow uses an inset hairline and hides it under focus", () => {
+  const h = harness(); h.host.theme.border = "#333333";
+  h.view.width = 800; h.view.height = 600;
+  h.view.search(h.cx);
   let nodes = h.render();
+  assert.equal(h.view.presentation, "split", "the reader owns its actions in Split");
   const title = nodes.get("jira-reader-title");
   assert.deepEqual(title.properties.pb, [6], "the eyebrow keeps a tight bottom inset");
   assert.equal(title.properties.border_b, undefined, "no full-width rule under the eyebrow");
@@ -7739,6 +8175,65 @@ test("the reader eyebrow uses an inset hairline and hides it under focus", () =>
   h.view.readerHandle.focus();
   nodes = h.render();
   assert.equal(nodes.has("jira-reader-title-divider"), false, "focus lets the accent ring own the edge");
+});
+
+test("small polish: failure tones, sentence case, pin captions, muted chevron and notice inset", () => {
+  const h = harness(true); h.host.theme.blocked = "#f7768e"; h.render();
+  const textNode = (root, text) => descendants(root).find(n => childText(n).join("") === text && n.properties.text_color);
+  // Comments failure uses the blocked tone, falling back to muted.
+  const issue = h.view.model.details.get("DEMO-1042");
+  issue.comments = []; issue.commentsTotal = 0; issue.commentsDeferred = true; issue.commentsError = "permission_denied";
+  h.view.commentsOpen = true;
+  const denied = () => textNode(h.render().get("reader-field-comments"), "Jira denied access to comments.");
+  assert.deepEqual(denied().properties.text_color, [h.host.theme.blocked]);
+  delete h.host.theme.blocked;
+  assert.deepEqual(denied().properties.text_color, [h.host.theme.muted]);
+  h.host.theme.blocked = "#f7768e";
+  // Disclosure state chevrons stay muted.
+  const chevron = descendants(h.render().get("details-toggle")).find(n => n.properties.asset?.endsWith("chevron-right.svg"));
+  assert.deepEqual(chevron.properties.text_color, [h.host.theme.muted]);
+  // Fields error copy uses sentence case.
+  h.view.openFields(h.cx); h.view.fieldFileText = "changed elsewhere";
+  const fieldsText = childText(h.render().get("jira-peek")).join(" ");
+  assert.ok(fieldsText.includes("Go back and reopen Fields"), "sentence case in the Fields notice");
+  assert.equal(fieldsText.includes("Go Back"), false);
+  h.view.closeFields(h.cx, true);
+  // Panel notices share the 12 px inset.
+  h.view.fieldFileError = "Fictional layout notice";
+  assert.deepEqual(textNode(h.render().get("jira-peek"), "Fictional layout notice").properties.px, [12]);
+  h.view.fieldFileError = "";
+  // A pinned issue says "Unpin issue" in both focus captions.
+  for (const expanded of [true, false]) {
+    h.view.issuesExpanded = expanded;
+    for (const [pinned, caption] of [[true, "Unpin issue · P"], [false, "Pin issue · P"]]) {
+      h.view.model.current.pinnedIssueKey = pinned ? "DEMO-1042" : null;
+      h.view.actionFocus["quick-pin"].focus();
+      assert.deepEqual(childText(h.render().get("jira-focus-caption")), [caption], `${expanded ? "row" : "reader"} ${pinned}`);
+      h.cx.focus_handle().focus();
+    }
+  }
+});
+
+test("a selected row that has not yet re-rendered still gets its pin caption from the panel frame", () => {
+  // The retained row entity repaints on the native wake, after the panel frame.
+  // Without that repaint, only the panel's own caption loop can name the action.
+  const h = harness(true, true);
+  h.view.issuesExpanded = true;
+  for (const [pinned, caption] of [[false, "Pin issue · P"], [true, "Unpin issue · P"]]) {
+    h.view.model.current.pinnedIssueKey = pinned ? "DEMO-1042" : null;
+    h.render(false); h.render(false); // the second frame replays the cached row
+    h.view.actionFocus["quick-pin"].focus();
+    assert.deepEqual(childText(h.render(false).get("jira-focus-caption")), [caption], `pinned ${pinned}`);
+    h.cx.focus_handle().focus();
+  }
+});
+
+test("a selection outside the filter keeps a readable line height", () => {
+  const h = harness(); h.view.demo = false; h.view.model.pinned = true;
+  h.view.search(h.cx); h.view.input.edit("no fictional match");
+  const note = descendants(h.render().get("jira-select-result")).find(n =>
+    childText(n).join("").startsWith("This issue is outside the current filter"));
+  assert.deepEqual(note.properties.line_height, [1.5]);
 });
 
 test("trailing icon clusters share one right-edge inset", () => {
@@ -7771,6 +8266,14 @@ test("the host pane chord is plain text, not a boxed keycap", () => {
   assert.equal(trailing.properties.border_1, undefined, "a descriptive chord is not a literal key");
   assert.deepEqual(childText(trailing), ["Host pane chord"]);
   assert.deepEqual(trailing.properties.text_color, [h.host.theme.muted]);
+  assert.deepEqual(row.properties.items_center, [], "rows centre label and value");
+  assert.equal(row.properties.items_start, undefined);
+  assert.deepEqual(trailing.properties.py, [2], "padding 1 plus the 1px keycap border on each side");
+  const keycapRow = descendants(nodes.get("jira-shortcuts")).find(node => node.properties.role?.[0] === "group" &&
+    node.childNodes.at(-1)?.properties.border_1);
+  assert.deepEqual(keycapRow.childNodes.at(-1).properties.py, [1], "the boxed keycap keeps its padding");
+  const hint = childText(nodes.get("jira-shortcuts")).join("");
+  assert.ok(hint.includes("Letter keys stay text in search. Enter Peek: ⌘⌥→ on macOS."));
 });
 
 test("Setup keeps one header row with Back, Test & save and Help", () => {

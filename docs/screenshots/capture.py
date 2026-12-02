@@ -46,6 +46,25 @@ MENU_EVIDENCE = (
     {"width": 480, "height": 660},
     {"width": 530, "height": 660},
 )
+# Pointer-free row context menu evidence. The fixture opens the menu in code at
+# a position far from the panel origin (a menu clipped at its own width from the
+# left edge would otherwise look whole at x=0), then the pixels are read.
+ROW_MENU_EVIDENCE = (
+    {"font": 13, "width": 360, "height": 660, "x": 126, "y": 256},
+    {"font": 20, "width": 562, "height": 660, "x": 197, "y": 302},
+)
+# Frames whose loading text or refresh glyph the panel animates (pulseLoading,
+# button spin). The fixture renders exactly these frames static in the
+# disposable copy so the byte-equal settle loop applies unchanged to all frames.
+# Their pixels say nothing about the animation itself.
+ANIMATED_FRAMES = (
+    "search-loading.png", "my-work-refreshing.png", "app-refreshing.png",
+    "app-loading.png", "app-refreshing-large.png",
+)
+ANIMATION_FROZEN_NOTE = ("Loading text and refresh glyph animation was frozen in the disposable "
+                         "fixture copy for these frames only; they are not evidence of the animation.")
+# Checks that need the native pointer; --no-pointer skips exactly these.
+POINTER_CHECKS = ("header More menu (native pointer press, outside press, Escape)",)
 KEYBOARD_WRAPPER = '''
 import Panel from "./panel.js";
 import {appHome,props,readTextFile,writeTextFile} from "herdr";
@@ -391,6 +410,40 @@ TITLE_HEADERS = {
 }
 
 
+def animated_frame_name(layout_name):
+    """Map a capture layout name such as peek-loading to its frame file name."""
+    for name, target in capture_targets(Path(".")):
+        if name == layout_name:
+            return target.name
+    return None
+
+
+def settled_frame(take, attempts=8, pause=.15, sleep=time.sleep):
+    """Return the first frame whose bytes equal the previous one, else raise."""
+    previous = None
+    for _ in range(attempts):
+        current = take()
+        if current == previous:
+            return current
+        previous = current
+        sleep(pause)
+    raise RuntimeError("Native demo frame did not settle; refusing to publish it")
+
+
+def menu_card_width_expression(panel_source):
+    """JS expression for the card width in the fixture evidence; exactly one source.
+
+    Prefer the panel's headerMenuWidth() method (evaluated at render time). Only when
+    it does not exist, use the numeric `.w(N)` literal. Raise when neither exists."""
+    if re.search(r"^\s+headerMenuWidth\s*\(\s*\)\s*\{", panel_source, re.M):
+        return "this.headerMenuWidth()"
+    match = re.search(r'\.id\("jira-header-menu"\)\.w\((\d+)\)', panel_source)
+    if match:
+        return match.group(1)
+    raise RuntimeError("The header menu width is neither a headerMenuWidth() method nor a numeric "
+                       "literal in main.js; the fixture cannot record the real card width")
+
+
 def capture_targets(output_dir=None):
     """Keep the public gallery small; explicit QA output retains every view."""
     captures = [
@@ -472,6 +525,24 @@ def menu_layout(item):
                     "fixtureMenuEvidence": True,
                     "fixtureUiFontSize": 13,
                     "menuWidth": item["width"], "menuHeight": item["height"]}},
+            }],
+        }],
+    }
+
+
+def row_menu_layout(item):
+    """An exact-size Stack panel whose fixture opens the row menu in code."""
+    name = "peek-row-menu-" + str(item["font"])
+    return name, {
+        "id": name + "-root", "type": "row", "theme": "graphite",
+        "children": [{
+            "id": name + "-column", "type": "column", "size": {"px": item["width"]},
+            "children": [{
+                "id": name + "-panel", "type": "block", "size": {"px": item["height"]},
+                "content": {"mod": "jira-peek", "props": {
+                    "demo": True, "captureScreen": "menu", "fixtureUiFontSize": item["font"],
+                    "fixtureRowMenu": {"x": item["x"], "y": item["y"],
+                                       "width": item["width"], "height": item["height"]}}},
             }],
         }],
     }
@@ -718,10 +789,18 @@ def find_more_right(pixels, panel_top, more_center, scale, chrome):
     return max(seen) if seen else None
 
 
+def menu_card_fill(colors):
+    """The card paints on `popover || surface` (main.js); fall back to the panel background."""
+    background = color_rgb(colors["background"])
+    fill = colors.get("card") or colors.get("popover") or colors.get("surface")
+    return color_rgb(fill, background) if fill else background
+
+
 def find_menu_card(pixels, panel_top, expected, scale):
     """Locate the painted card by its border, starting from the recorded contract."""
     width, height, pixel = pixels
-    border = color_rgb(expected["colors"]["border"], color_rgb(expected["colors"]["background"]))
+    # The translucent border composites over the card's own fill.
+    border = color_rgb(expected["colors"]["border"], menu_card_fill(expected["colors"]))
     right_guess = int(round(expected["cardRight"] * scale))
     top_guess = int(round(panel_top + expected["cardTop"] * scale))
     bottom_limit = min(height, top_guess + int(round(240 * scale)))
@@ -753,6 +832,171 @@ def find_menu_card(pixels, panel_top, expected, scale):
         return None
     return {"left": left_border, "right": right_border, "top": top,
             "width": right_border - left_border}
+
+
+def menu_close_check(open_card, card_after):
+    """A close check passes only when an open card was seen just before and none is seen after."""
+    return bool(open_card is not None and card_after is None), {
+        "openBefore": open_card is not None, "card": card_after}
+
+
+def row_menu_card_problems(pixels, evidence, item):
+    """Read the row menu card from the frame; return (problems, measured).
+
+    Needs all four borders at the evidence position, the painted width equal to
+    rowMenuWidth() (5 physical px) and the bottom inside the panel. No card, no
+    evidence or no panel is a problem, never a pass."""
+    width, height, pixel = pixels
+    try:
+        menu, colors = evidence["menu"], evidence["colors"]
+        chrome = color_rgb(colors["chrome"])
+        border = color_rgb(colors["border"], menu_card_fill(colors))
+        menu_x, menu_y, menu_w = float(menu["x"]), float(menu["y"]), float(evidence["rowMenuWidth"])
+    except (KeyError, TypeError, ValueError, RuntimeError) as error:
+        return ["row menu evidence is incomplete: " + repr(error)], {}
+    if not menu_w > 0:
+        return ["rowMenuWidth() is not positive"], {}
+    panel_top = next((y for y in range(min(height, 240)) if close_color(pixel(5, y), chrome)), None)
+    if panel_top is None:
+        return ["the painted panel header was not found"], {}
+    edge = panel_top + 2
+    panel_right = next((x for x in range(width) if not close_color(pixel(x, edge), chrome)), width)
+    scale = round(panel_right / item["width"] * 4) / 4
+    if not 1 <= scale <= 3 or abs(panel_right - scale * item["width"]) > 2:
+        return [f"unexpected panel width {panel_right}px for {item['width']}pt"], {}
+    corner, window = int(round(8 * scale)), int(round(6 * scale))
+    segment = int(round(48 * scale))
+    exp_left, exp_top = int(round(menu_x * scale)), panel_top + int(round(menu_y * scale))
+    exp_width = int(round(menu_w * scale))
+    panel_bottom = min(height, panel_top + int(round(item["height"] * scale)))
+
+    def is_border(x, y):
+        return 0 <= x < width and 0 <= y < height and close_color(pixel(x, y), border)
+
+    def column(x, start=exp_top + corner):
+        return sum(is_border(x, y) for y in range(start, start + segment)) / segment
+
+    def row(y, left, right):
+        return sum(is_border(x, y) for x in range(left, right)) / max(1, right - left)
+
+    left_hits = [x for x in range(exp_left - window, exp_left + window + 1) if column(x) >= .9]
+    right_hits = [x for x in range(exp_left + exp_width - window, exp_left + exp_width + window + 1)
+                  if column(x) >= .9]
+    problems, measured = [], {"scale": scale, "panelTop": panel_top, "expectedLeft": exp_left,
+                              "expectedTop": exp_top, "expectedWidth": exp_width}
+    if not left_hits:
+        problems.append("left border missing at the expected position")
+    if not right_hits:
+        problems.append("right border missing at the expected position (clipped?)")
+    if problems:
+        return problems, measured
+    left, right = min(left_hits), max(right_hits)
+    span = (left + corner, right - corner)
+    top_hits = [y for y in range(exp_top - window, exp_top + window + 1) if row(y, *span) >= .9]
+    if not top_hits:
+        return ["top border missing at the expected position"], measured
+    top = min(top_hits)
+    # A bottom border is a thin line; the focused row's highlight can match the
+    # border colour for a whole row but is far thicker.
+    bottom, y = None, top + segment
+    while y < panel_bottom:
+        if row(y, *span) >= .9:
+            run = y
+            while run < panel_bottom and row(run, *span) >= .9:
+                run += 1
+            if run - y <= int(round(3 * scale)):
+                bottom = run - 1
+                break
+            y = run
+        y += 1
+    measured.update(left=left, right=right, top=top, bottom=bottom, width=right - left,
+                    panelBottom=panel_bottom)
+    if abs(left - exp_left) > 4:
+        problems.append(f"left {left} != expected {exp_left}")
+    if abs(top - exp_top) > 4:
+        problems.append(f"top {top} != expected {exp_top}")
+    if abs((right - left) - exp_width) > 5:
+        problems.append(f"painted width {right - left} != rowMenuWidth() {exp_width}")
+    if bottom is None:
+        problems.append("bottom border missing inside the panel (clipped?)")
+    elif bottom > panel_bottom:
+        problems.append(f"bottom {bottom} is below the panel bottom {panel_bottom}")
+    return problems, measured
+
+
+def row_menu_evidence_problems(evidence, item):
+    """Return why the in-app row menu evidence is not acceptable; empty means pass."""
+    problems = []
+    if not evidence.get("ok"):
+        problems.append(evidence.get("error") or "in-app row menu assertions failed")
+    for axis in ("width", "height"):
+        value = evidence.get(axis)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or abs(value - item[axis]) > 1:
+            problems.append(f"measured {axis} {value!r} != {item[axis]}")
+    if evidence.get("presentation") != "stack":
+        problems.append(f"presentation {evidence.get('presentation')!r} != 'stack'")
+    if evidence.get("uiFont") != item["font"]:
+        problems.append(f"font {evidence.get('uiFont')!r} != {item['font']}")
+    if evidence.get("listVisible") is not True:
+        problems.append("the issue list is not visible")
+    menu = evidence.get("menu") or {}
+    for axis in ("x", "y"):
+        value = menu.get(axis)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or abs(value - item[axis]) > 1:
+            problems.append(f"menu {axis} {value!r} != {item[axis]} (the product moved it)")
+    if not evidence.get("painted"):
+        problems.append("the captured render did not paint the row menu")
+    if evidence.get("renderError"):
+        problems.append("render error: " + str(evidence["renderError"]))
+    return problems
+
+
+def capture_row_menus(app, env, home, output_dir, base):
+    """Open the row menu in code, keep one settled frame per font, read its card pixels."""
+    results, failures = {}, []
+    for item in ROW_MENU_EVIDENCE:
+        name, _ = row_menu_layout(item)
+        result = {"font": item["font"], "size": {"width": item["width"], "height": item["height"]},
+                  "frame": str(output_dir / f"row-menu-{item['font']}.png")}
+        problems = []
+        path = home / f"row-menu-evidence-{item['font']}.json"
+        try:
+            path.unlink(missing_ok=True)
+            subprocess.run([app, "do", "layout.switch", json.dumps({"name": name})],
+                           env=env, capture_output=True, text=True, timeout=5, check=True)
+            evidence = None
+            for _ in range(300):
+                if path.exists():
+                    evidence = json.loads(path.read_text())
+                    break
+                time.sleep(.1)
+            if evidence is None:
+                raise RuntimeError("Native row menu evidence did not complete")
+            result["evidence"] = evidence
+            problems += row_menu_evidence_problems(evidence, item)
+            status = app_status(app, env)
+            if status.get("errors"):
+                problems.append("native errors: " + json.dumps(status["errors"]))
+            if status.get("overlays"):
+                problems.append("overlay obscures the row menu frame: " + json.dumps(status["overlays"]))
+            capture_mode_frame(app, env, Path(result["frame"]), base)
+            result["captured"] = True
+            converted = base / "row-menu-frame.bmp"
+            subprocess.run(["sips", "-s", "format", "bmp", result["frame"], "--out", str(converted)],
+                           capture_output=True, timeout=20, check=True)
+            found, measured = row_menu_card_problems(bmp_pixels(converted), evidence, item)
+            problems += found
+            result["card"] = measured
+        except Exception as error:
+            problems.append(str(error))
+        result["ok"] = not problems
+        if problems:
+            result["problems"] = problems
+            failures.append(f"row-menu-{item['font']}")
+        results[str(item["font"])] = result
+        print(f"Row menu: font {item['font']} {item['width']}x{item['height']} "
+              + ("PASS" if result["ok"] else "FAIL: " + "; ".join(problems)), flush=True)
+    return results, failures
 
 
 def capture_menu_pixels(app, env, process, tool, home, base, item, evidence, output_dir):
@@ -862,10 +1106,11 @@ def capture_menu_pixels(app, env, process, tool, home, base, item, evidence, out
         check("cardWidth", abs(card["width"] - evidence["cardWidth"] * scale) <= 5,
               {"painted": card["width"], "expected": evidence["cardWidth"] * scale})
 
+    open_before_outside = card
     press(outside_screen, "outsidePress")
     closed_frame = base / "menu-closed-outside.png"
     _, outside_card = card_for(closed_frame)
-    check("outsidePressCloses", outside_card is None, {"card": outside_card})
+    check("outsidePressCloses", *menu_close_check(open_before_outside, outside_card))
 
     press(more_screen, "morePressAgain")
     _, reopened = card_for(base / "menu-reopened.png")
@@ -876,9 +1121,55 @@ def capture_menu_pixels(app, env, process, tool, home, base, item, evidence, out
     run_tool("park", neutral_screen[0], neutral_screen[1])
     time.sleep(.8)
     _, escaped_card = card_for(base / "menu-closed-escape.png")
-    check("escapeCloses", escaped_card is None, {"card": escaped_card})
+    check("escapeCloses", *menu_close_check(reopened, escaped_card))
     result["ok"] = all(item["pass"] for item in checks)
     return result
+
+
+def menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base):
+    """Run the pointer menu evidence, or record that --no-pointer skipped it."""
+    if no_pointer:
+        return {"status": "not run", "reason": "--no-pointer"}, []
+    return capture_menu_evidence(app, env, process, home, output_dir, base)
+
+
+MENU_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers",
+                     "row context menus")
+
+
+def finalize_verification(verification, evidence_failures, no_pointer, animation_frozen=()):
+    """Set ok/complete/skippedChecks. `ok` is true only when the run recorded ok:true and
+    no evidence failed (a missing value is not ok). `complete` is the only full-pass signal:
+    it needs ok, no failures, no skipped check and no reduced diagnostic."""
+    skipped = (list(POINTER_CHECKS) if no_pointer else []) + list(verification.get("omittedChecks") or [])
+    ok = verification.get("ok") is True and not evidence_failures
+    verification["ok"] = ok
+    if evidence_failures:
+        verification["modeFailures"] = evidence_failures
+    verification["complete"] = ok and not skipped and verification.get("nativeAcceptance") is not False
+    verification["skippedChecks"] = skipped
+    if animation_frozen:
+        verification["animationFrozen"] = {"frames": sorted(animation_frozen), "note": ANIMATION_FROZEN_NOTE}
+    return verification
+
+
+def menu_only_verification(verification, menu_failures):
+    """--menu-check runs only the menu evidence, so it is ok at most, never complete."""
+    verification.update(ok=not menu_failures, complete=False, skippedChecks=list(MENU_ONLY_SKIPPED))
+    return verification
+
+
+def flag_conflicts(args):
+    """Return a message when --no-pointer is combined with something it contradicts."""
+    if not getattr(args, "no_pointer", False):
+        return None
+    if args.menu_check:
+        return "--no-pointer contradicts --menu-check (which runs only pointer evidence)"
+    if args.keyboard_entry:
+        return "--no-pointer contradicts --keyboard-entry (which posts a native key event)"
+    if args.output_dir is None:
+        return "--no-pointer applies to QA runs and requires --output-dir"
+    return None
 
 
 def capture_menu_evidence(app, env, process, home, output_dir, base):
@@ -1178,17 +1469,23 @@ def main():
     parser.add_argument("--app-binary", type=Path, help="Desktop executable; defaults to the installed macOS bundle, otherwise herdr-app on PATH")
     parser.add_argument("--output-dir", type=Path, help="Write QA frames and evidence here instead of the four documentation images")
     parser.add_argument("--keyboard-entry", action="store_true", help="Check pane.go entry and PID-targeted Escape in the isolated fictional host (macOS only)")
+    parser.add_argument("--no-pointer", action="store_true", help="With --output-dir, skip only the pointer-driven header menu evidence. Partial evidence (complete:false), never a release gate")
     args = parser.parse_args()
+    conflict = flag_conflicts(args)
+    if conflict:
+        parser.error(conflict)
     if args.keyboard_entry:
         result = keyboard_entry(args.app_binary, args.output_dir)
         if not result.get("ok"):
             raise SystemExit(1)
         return
-    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check)
+    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer)
 
 
-def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False):
+def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False):
     """Native app frames only; never use the person's app home or core socket."""
+    if no_pointer and (menu_only or output_dir is None):
+        raise SystemExit("--no-pointer needs --output-dir and cannot be combined with --menu-check")
     if review and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-frames-")
     if menu_only and output_dir is None:
@@ -1316,6 +1613,7 @@ else: print(json.dumps({"data":{"items":[{"input":key,"ok":True,"data":issue(key
         # This shim exists only in the disposable fictional fixture copy.
         panel_source_sha256 = hashlib.sha256((mod / "panel.js").read_bytes()).hexdigest()
         panel_source = (mod / "panel.js").read_text()
+        menu_card_width_logical = menu_card_width_expression(panel_source)
         settings_import = "theme, settings, props,"
         if settings_import not in panel_source:
             raise RuntimeError("The font fixture must be updated for the current panel imports")
@@ -1350,6 +1648,16 @@ import {DiscoveryModel,placedFields,stackTitleVisible} from "./model.js";
 import {exec,props,terminals,appHome,readTextFile,writeTextFile,run,setShared,shared,theme,settings as hostSettings} from "herdr";
 export default class NativeCheck extends Panel {
   adoptSource(...args) { if (!props()?.noTerminal) return super.adoptSource(...args); }
+  // Disposable copy only. Since 0.18.0 the panel animates loading text
+  // (pulseLoading) and refresh glyphs (button option spin); a byte-equal settle
+  // loop can never pass on those frames. For the frames named in
+  // ANIMATED_FRAMES only, render them static. Published mod code is unchanged
+  // and every other frame keeps the real animation path.
+  pulseLoading(el, ...args) { return props()?.freezeAnimation ? el : super.pulseLoading(el, ...args); }
+  button(id, title, action, t, options = {}) {
+    return super.button(id, title, action, t,
+      props()?.freezeAnimation && options.spin ? {...options, spin: false} : options);
+  }
   renderFields(...args) { this.fixtureRenderedEditor=this.fieldEditor; return super.renderFields(...args); }
   invalidate(cx) {
     this.fixtureInvalidation = {reason:this.fixtureInvalidationReason || "request-context-or-authentication",
@@ -1599,17 +1907,60 @@ export default class NativeCheck extends Panel {
       const color=value=>String(value);
       const evidence={
         width:this.width,height:this.height,presentation:this.presentation,
-        chromeHeight:chrome,surfaceInset:inset,cardWidth:184,
+        chromeHeight:chrome,surfaceInset:inset,cardWidth:Number(__MENU_CARD_WIDTH__),
         // These are the builder's intended paint bounds. The native pixel read
         // compares them with the frame; it does not treat them as proof alone.
         cardRight:this.width - (inset + 26),cardTop:chrome + 4,
         moreCenter:{x:this.width - (inset + 26) - 16,y:chrome / 2},
+        // The card paints on `t.popover || t.surface` (main.js header menu);
+        // the border blends over that fill, not over the panel background.
         colors:{border:color(t.border),chrome:color(t.chrome),
-          background:color(t.background),surface:color(t.surface)},
+          background:color(t.background),surface:color(t.surface),
+          card:(t.popover || t.surface) == null ? null : color(t.popover || t.surface)},
         menuClosed:!this.headerMenuOpen,requested,
       };
+      if(!(evidence.cardWidth>0)) throw new Error("header menu width unavailable");
       await writeTextFile(appHome()+"/menu-evidence-"+requested.width+".json",
         JSON.stringify(evidence),null);
+    });
+  }
+  // QA-only: record that the render which painted the frame drew the row menu.
+  renderRowContextMenu(...args) {
+    const out=super.renderRowContextMenu(...args), menu=this.rowContextMenu;
+    this.fixtureRowMenuPainted=out && menu ? {key:menu.key,x:menu.x,y:menu.y} : null;
+    return out;
+  }
+  // Opens the row menu through the product's own openRowContextMenu from a task
+  // (never from render/layout). It only sets state; nothing is clicked, so no
+  // clipboard write, URL opening or refresh can run.
+  rowMenuEvidence(cx) {
+    const fixture=props()?.fixtureRowMenu;
+    if(!fixture) return;
+    const requested={width:Number(fixture.width),height:Number(fixture.height)};
+    // The task context may not mint focus handles; create the menu's handles
+    // here, with the same ids the product's open path would use.
+    for(const item of this.rowContextMenuItems("DEMO-1")) this.actionFocus[item.id] ||= cx.focus_handle();
+    cx.spawn(async cx => {
+      for(let i=0;i<200;i++) {
+        if(Math.abs(this.width-requested.width)<1 && Math.abs(this.height-requested.height)<1 &&
+            this.model.config && this.fixtureModeSurface && this.model.rows().length) break;
+        await cx.sleep(50);
+      }
+      await cx.sleep(500);
+      const key=this.model.rows()[0], zoom=Number(hostSettings().zoom), scale=Number.isFinite(zoom) && zoom>0 ? zoom : 1;
+      // The product divides the pointer position by the zoom; pass it multiplied.
+      this.openRowContextMenu(key,this.issueContext(),{position:{x:fixture.x*scale,y:fixture.y*scale}},cx);
+      await cx.sleep(800);
+      const t=theme(), menu=this.rowContextMenu;
+      const evidence={ok:!!menu && !this.fixtureRenderFailure,key,requested:{x:fixture.x,y:fixture.y,...requested},
+        menu:menu ? {key:menu.key,x:menu.x,y:menu.y} : null,painted:this.fixtureRowMenuPainted || null,
+        rowMenuWidth:this.rowMenuWidth(),width:this.width,height:this.height,presentation:this.presentation,
+        uiFont:Number(props()?.fixtureUiFontSize),zoom:scale,listVisible:!!this.issuesExpanded,
+        rows:this.model.rows().length,chromeHeight:this.chromeHeight,
+        colors:{border:String(t.border),chrome:String(t.chrome),background:String(t.background),
+          surface:String(t.surface),card:(t.popover || t.surface) == null ? null : String(t.popover || t.surface)},
+        renderError:this.fixtureRenderFailure || null};
+      await writeTextFile(appHome()+"/row-menu-evidence-"+props()?.fixtureUiFontSize+".json",JSON.stringify(evidence),null);
     });
   }
   renderGuard(...args) { this.fixtureModeSurface="guard"; return super.renderGuard(...args); }
@@ -1862,6 +2213,7 @@ export default class NativeCheck extends Panel {
     this.modeEvidence(cx);
     this.titleHeadersEvidence(cx);
     this.menuEvidence(cx);
+    this.rowMenuEvidence(cx);
     if (!props()?.integration) return;
     cx.spawn(async cx => {
       let waitStep = 0;
@@ -2293,7 +2645,7 @@ export default class NativeCheck extends Panel {
     });
   }
 }
-''')
+'''.replace("__MENU_CARD_WIDTH__", str(menu_card_width_logical)))
         if diagnostic_without_focus:
             wrapper = mod / "main.js"
             source = wrapper.read_text()
@@ -2328,6 +2680,7 @@ export default class Context extends View {
             if name in ("peek-search-idle", "peek-search-loading", "peek-search-empty", "peek-search-failure", "peek-my-work-refreshing", "peek-my-work-failure", "peek-search", "peek-search-reader", "peek-my-work", "peek-my-work-reader", "peek-options", "peek-help", "peek-excluded", "peek-lookup", "peek-sticky", "peek-refreshing", "peek-loading", "peek-paused", "peek-refreshing-large"):
                 panel_props["captureScreen"] = name.removeprefix("peek-")
             if name == "peek-refreshing-large": panel_props["fixtureUiFontSize"] = 20
+            if animated_frame_name(name) in ANIMATED_FRAMES: panel_props["freezeAnimation"] = True
             if name in ("peek-browse", "peek-short"):
                 panel_props["captureScreen"] = "browse"
             if name.startswith("peek-alignment"):
@@ -2413,6 +2766,9 @@ export default class Context extends View {
             for item in MENU_EVIDENCE:
                 name, layout = menu_layout(item)
                 (home / f"layouts/{name}.json").write_text(json.dumps(layout))
+            for item in ROW_MENU_EVIDENCE:
+                name, layout = row_menu_layout(item)
+                (home / f"layouts/{name}.json").write_text(json.dumps(layout))
         log = (base / "app.log").open("w")
         process = subprocess.Popen([app], env=env, stdout=log, stderr=log)
         try:
@@ -2436,8 +2792,8 @@ export default class Context extends View {
                 verification = {"panelRevision": panel_revision or "working-tree",
                                 "herdr_app": app_version,
                                 "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
-                                "host": identity, "menus": menus,
-                                "ok": not menu_failures}
+                                "host": identity, "menus": menus}
+                menu_only_verification(verification, menu_failures)
                 (output_dir / "menu-verification.json").write_text(json.dumps(verification, indent=2) + "\n")
                 if menu_failures:
                     raise RuntimeError("Native header-menu evidence failed: " + ", ".join(menu_failures))
@@ -2561,38 +2917,38 @@ export default class Context extends View {
                 # Size callbacks can invalidate a second native frame after a
                 # layout switch. Publish only a settled fictional frame.
                 frame = base / "capture-frame.png"
-                previous = None
-                for _ in range(8):
+
+                def take():
                     subprocess.run([app, "shot", str(frame)], env=env, check=True, stdout=subprocess.DEVNULL, timeout=5)
-                    current = frame.read_bytes()
-                    if current == previous:
-                        target.write_bytes(current)
-                        break
-                    previous = current
-                    time.sleep(.15)
-                else:
-                    raise RuntimeError("Native demo frame did not settle; refusing to publish it")
+                    return frame.read_bytes()
+                target.write_bytes(settled_frame(take))
                 print("Captured native fictional demo: " + target.name)
             modes, mode_failures, title_headers, menus, menu_failures = {}, [], None, {}, []
+            row_menus, row_menu_failures = {}, []
             if output_dir:
                 modes, mode_failures = capture_mode_evidence(app, env, home, output_dir, base)
                 title_headers = capture_title_headers(app, env, home, output_dir, base)
-                menus, menu_failures = capture_menu_evidence(app, env, process, home, output_dir, base)
+                row_menus, row_menu_failures = capture_row_menus(app, env, home, output_dir, base)
+                menus, menu_failures = menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base)
             verify_host_identity(app, env, identity)
             evidence_failures = list(mode_failures) + [f"menu-{width}" for width in menu_failures]
+            evidence_failures += row_menu_failures
             if title_headers is not None and not title_headers.get("ok"):
                 evidence_failures.append("title-headers")
             if output_dir:
                 verification = {**result, "panelRevision": panel_revision or "working-tree", "bridge": bridge_identity or "shell", "herdr_app": app_version,
                                 "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
                                 "host": identity, "modes": modes, "titleHeaders": title_headers,
-                                "menus": menus}
-                if evidence_failures:
-                    verification["ok"] = False
-                    verification["modeFailures"] = evidence_failures
+                                "menus": menus, "rowMenus": row_menus}
+                finalize_verification(verification, evidence_failures, no_pointer,
+                                      [target.name for _, target in capture_targets(output_dir)
+                                       if target.name in ANIMATED_FRAMES])
                 (output_dir / "verification.json").write_text(json.dumps(verification, indent=2) + "\n")
             if evidence_failures:
                 raise RuntimeError("Native mode evidence failed: " + ", ".join(evidence_failures))
+            if no_pointer:
+                print("PARTIAL evidence (--no-pointer): header More menu pointer checks NOT run; "
+                      "verification.json has complete:false. Not a release gate.", flush=True)
             if review:
                 (home / "fixture-response.json").write_text(json.dumps({"mode":"success", "rich":True}))
                 review_mod = home / "mods/capture-review"
