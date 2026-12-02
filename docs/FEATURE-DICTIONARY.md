@@ -194,7 +194,9 @@ Terminal's empty-list state ("No Jira issues detected"), an inline **Scan
 screen** button appears when terminal scanning is available. Row actions
 preserve the preview, query and unread state; copying does not scroll or
 request details. Explicit row actions focus the results list, including the
-persistent unpin. Keyboard-focused controls remain visible.
+persistent unpin. Keyboard-focused controls remain visible. The list's
+keyboard-focus ring is a non-layout overlay: clicking a row from the filter,
+or the focus pulse ending, never shifts, resizes or re-truncates rows.
 The header More actions menu exposes JP-007 without adding a match counter,
 changing the filter's ×, moving rows, narrowing the filter or altering the list
 height, even when a large `+N new` badge is present.

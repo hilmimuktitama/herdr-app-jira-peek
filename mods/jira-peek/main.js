@@ -5499,8 +5499,9 @@ export default class JiraPeek extends View {
       results.child(v_flex().id("jira-compact-results").relative().w_full().min_w(0).flex_none().h(listHeight).min_h(0).overflow_x_hidden()
         // The resting list has no frame at all, so the selected row's accent
         // edge sits flush on the panel. Keyboard focus paints the one-pixel
-        // accent ring around the whole list.
-        .when(this.regionChromeVisible() && this.handle.is_focused(), el => el.border_1().border_color(t.accent))
+        // accent ring around the whole list as an overlay: a layout border
+        // would inset and re-truncate every row when a click moves focus from
+        // the filter into the list, and again when the focus pulse ends.
         .role("list_box").accessibility_label("Matching issues")
         .when(!!sticky, el => el.child(renderRow(sticky, true)))
         .child(v_flex().id("jira-issue-scroll-viewport").relative().w_full().flex_1().min_h(0).overflow_x_hidden()
@@ -5512,7 +5513,9 @@ export default class JiraPeek extends View {
         })
         .map(el => this.attachRowViewportContextMenu(el, scrollable, activeKeys, context))
           .child(list)
-          .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0())));
+          .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0()))
+        .when(this.regionChromeVisible() && this.handle.is_focused(), el => el.child(div().id("jira-list-focus-ring")
+          .absolute().inset_0().border_1().border_color(t.accent))));
       // Built here with the list, mounted last on the results surface below.
       if (!split) listGrip = div().id("jira-list-resize").absolute().top(listHeight).left(0).w_full().h(6).cursor_row_resize()
           .accessibility_label("Resize issue list").tooltip("Drag to resize issue list")

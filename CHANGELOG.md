@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.18.2 experimental — 2026-12-02
+
+- Stop the issue list from jumping when you click another issue while a filter
+  is active. The list's keyboard-focus ring now draws over the rows instead of
+  taking layout space, so rows no longer shift, narrow or re-truncate their
+  titles when the ring appears or fades.
+
 ## 0.18.1 experimental — 2026-12-02
 
 - Fix the right-click row menu. In 0.18.0 most of it was cut off; it now shows

@@ -1095,10 +1095,15 @@ test("the resting list frame is quiet while keyboard focus keeps the accent ring
   const other = h.view.model.rows().find(key => key !== h.view.model.current.selected);
   assert.deepEqual(nodes.get(`issue-${other}`).properties.border_color,
     [h.host.theme.border], "row hairlines still separate results");
+  assert.equal(nodes.get("jira-list-focus-ring"), undefined, "the resting list paints no ring");
   h.view.handle.focus();
   nodes = h.render();
-  assert.deepEqual(nodes.get("jira-compact-results").properties.border_color, [h.host.theme.accent],
+  const ring = nodes.get("jira-list-focus-ring");
+  assert.deepEqual(ring.properties.border_color, [h.host.theme.accent],
     "keyboard focus still paints the accent ring");
+  assert.ok(ring.properties.absolute && ring.properties.inset_0, "the ring overlays the rows");
+  assert.equal(nodes.get("jira-compact-results").properties.border_1, undefined,
+    "focus never adds a layout border that would shift and re-truncate rows");
 });
 
 test("Split and Stack readers keep 12px of bottom breathing room above the footer", () => {
