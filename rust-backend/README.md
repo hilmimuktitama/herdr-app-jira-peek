@@ -52,8 +52,9 @@ machine’s home/worktree directories. It writes `.release-runtime/` and uses th
 An optional `--output /absolute/path` prepares assets for later review/upload;
 copy all three platform files into `.release-runtime` for an offline install.
 Build notices include the resolved dependency license texts. Doctor stays offline
-and does not compile or download. The Rust crate's independent `0.1.0` version
-and bridge protocol `1` are recorded alongside the mod release version.
+and does not compile or download. From 0.20.0 on, `scripts/release.py` keeps
+the Rust crate version equal to the release version. The crate version and
+bridge protocol `1` are recorded alongside the mod release version.
 
 Version 0.12.0 adds Rust lifecycle commands; 0.11.0 and earlier executables
 do not contain them. A

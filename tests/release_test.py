@@ -24,6 +24,9 @@ class ReleaseTests(unittest.TestCase):
         (self.root / "mods/jira-peek").mkdir(parents=True)
         for name in release.MANIFESTS:
             (self.root / name).write_text('{"version":"0.1.0","name":"Fictional package"}\n')
+        (self.root / "rust-backend").mkdir()
+        (self.root / release.CARGO_TOML).write_text('[package]\nname = "jira-peek-bridge"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nfictional = { version = "9.9.9" }\n')
+        (self.root / release.CARGO_LOCK).write_text('[[package]]\nname = "fictional"\nversion = "9.9.9"\n\n[[package]]\nname = "jira-peek-bridge"\nversion = "0.1.0"\ndependencies = [\n "fictional",\n]\n')
         (self.root / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n- A fictional fix.\n\n## 0.1.0 experimental — 2026-11-01\n\n- Initial version.\n")
         subprocess.run(["git", "init", "--quiet", str(self.root)], check=True, capture_output=True)
 
@@ -36,6 +39,28 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("- A fictional fix.", (self.root / "CHANGELOG.md").read_text())
         result = subprocess.run(["git", "show-ref"], cwd=self.root, capture_output=True)
         self.assertEqual(result.returncode, 1)
+
+    def test_prepare_bumps_cargo_version_and_check_requires_it(self):
+        release.prepare(self.root, "0.1.1")
+        toml = (self.root / release.CARGO_TOML).read_text()
+        lock = (self.root / release.CARGO_LOCK).read_text()
+        self.assertIn('version = "0.1.1"\nedition', toml)
+        self.assertIn('fictional = { version = "9.9.9" }', toml)
+        self.assertIn('name = "fictional"\nversion = "9.9.9"', lock)
+        self.assertIn('name = "jira-peek-bridge"\nversion = "0.1.1"', lock)
+        self.assertEqual(release.cargo_versions(self.root), ("0.1.1", "0.1.1"))
+        for name, old, new in ((release.CARGO_TOML, 'version = "0.1.1"\nedition', 'version = "0.1.0"\nedition'),
+                               (release.CARGO_LOCK, 'version = "0.1.1"', 'version = "0.1.0"')):
+            path = self.root / name
+            good = path.read_text()
+            path.write_text(good.replace(old, new))
+            with self.assertRaisesRegex(ValueError, "Cargo"):
+                release.check(self.root)
+            path.write_text(good)
+        release.check(self.root)
+
+    def test_repository_crate_version_matches_release_version(self):
+        self.assertEqual(release.cargo_versions(release.ROOT), (release.check(release.ROOT),) * 2)
 
     def test_consistency_gate_rejects_wrong_tag_version_and_notes(self):
         release.check(self.root, "v0.1.0")

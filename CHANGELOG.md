@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `jira-peek-bridge --build-info` reports the release version instead of the
+  crate placeholder `0.1.0`. `release.py --version` keeps `Cargo.toml` and
+  `Cargo.lock` in step, and `release.py --check` fails on a mismatch. The
+  runtime manifest format is unchanged; only the `buildInfo.version` value
+  differs.
 - The Rust parity harness stops up front with one clear message when the
   bridge was not built with `--features fixture-http`, instead of about 17
   confusing failures.

@@ -11,6 +11,20 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MANIFESTS = ("package.json", "mods/jira-peek/mod.json")
+CARGO_TOML = "rust-backend/Cargo.toml"
+CARGO_LOCK = "rust-backend/Cargo.lock"
+CRATE = "jira-peek-bridge"
+TOML_VERSION = re.compile(r'^(\[package\].*?^version = ")([^"]*)(")', re.M | re.S)
+LOCK_VERSION = re.compile(r'(^name = "' + re.escape(CRATE) + r'"\nversion = ")([^"]*)(")', re.M)
+
+
+def cargo_versions(root):
+    """Return the crate version from Cargo.toml and from the Cargo.lock package entry."""
+    toml = TOML_VERSION.search((root / CARGO_TOML).read_text())
+    lock = LOCK_VERSION.search((root / CARGO_LOCK).read_text())
+    if not toml or not lock:
+        raise ValueError("Could not read the " + CRATE + " version from Cargo.toml and Cargo.lock")
+    return toml.group(2), lock.group(2)
 
 
 def check(root, tag=None):
@@ -21,6 +35,8 @@ def check(root, tag=None):
     headings = re.findall(r"^## (\d+\.\d+\.\d+)(?:\s|$)", (root / "CHANGELOG.md").read_text(), re.M)
     if not headings or headings[0] != version or headings.count(version) != 1:
         raise ValueError("The newest changelog release must match the package version exactly once")
+    if cargo_versions(root) != (version, version):
+        raise ValueError("Cargo.toml and Cargo.lock must carry the release version (--build-info reports it)")
     if tag is not None and tag != "v" + version:
         raise ValueError("Release tag must match v" + version)
     return version
@@ -52,6 +68,9 @@ def prepare(root, version):
         data = json.loads(path.read_text())
         data["version"] = version
         payloads[path] = json.dumps(data, indent=2) + "\n"
+    for name, pattern in ((CARGO_TOML, TOML_VERSION), (CARGO_LOCK, LOCK_VERSION)):
+        payloads[root / name] = pattern.sub(lambda m: m.group(1) + version + m.group(3),
+                                            (root / name).read_text(), count=1)
     payloads[changelog] = updated
     for path, content in payloads.items():
         path.write_text(content)
@@ -110,7 +129,7 @@ def main():
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="Check versions and release notes (the default)")
     actions.add_argument("--preflight", action="store_true", help="Check the clean tree and unused tag, then print the manual commands")
-    actions.add_argument("--version", help="Bump both manifests and promote Unreleased notes")
+    actions.add_argument("--version", help="Bump both manifests and the bridge crate version, then promote Unreleased notes")
     parser.add_argument("--tag", help="Also require this exact tag to match the version")
     args = parser.parse_args()
     try:

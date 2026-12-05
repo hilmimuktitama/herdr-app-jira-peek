@@ -1256,7 +1256,8 @@ inspection; availability checks never perform recovery.
 ### JP-039 — Release identity and publication scope
 
 Preserve mod ID `jira-peek`, installation owner `herdr-jira-peek` and runtime
-paths; package/mod versions agree. Preparing or committing a release does not
+paths; package, mod and `jira-peek-bridge` crate versions agree, so
+`--build-info` reports the release version. Preparing or committing a release does not
 authorize pushing, tagging, changing visibility, publishing or catalog submission.
 Keep existing tags/releases intact. Follow [RELEASING.md](../RELEASING.md),
 experimental notices and the closed-intake [project policy](../CONTRIBUTING.md).

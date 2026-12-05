@@ -136,7 +136,9 @@ python3 scripts/release.py --version 0.5.5
 python3 scripts/release.py --check --tag v0.5.5
 ```
 
-The helper changes manifests and notes only. Update current version labels and
+The helper changes the manifests, the `jira-peek-bridge` crate version in
+`rust-backend/Cargo.toml` and `Cargo.lock`, and the notes only. `--check`
+fails if the crate version differs from the release version. Update current version labels and
 source links, then repeat the checks above. Use patches for compatible fixes
 and minors for new features or breaking changes during 0.x; explain migrations.
 Never move a published tag to fix a mistake: publish a new version.
