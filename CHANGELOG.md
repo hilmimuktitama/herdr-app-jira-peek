@@ -2,11 +2,15 @@
 
 ## Unreleased
 
-- Options now ends with a quiet footer showing the installed Jira Peek version
-  and a **What’s new** link to that version's release notes.
-- Retire the `KEY_RE` setting completely. It is still accepted in an old
-  `config.sh`, but its value is ignored and no longer fails validation. The
+## 0.20.0 experimental — 2026-12-06
+
+- Options ends with a quiet footer that shows the installed Jira Peek version
+  and a **What’s new** link to the release notes for that version.
+- The `KEY_RE` setting is retired completely. An old `config.sh` that still sets
+  it is accepted, but the value is ignored and no longer fails validation. The
   bridge no longer contains project-owned C code.
+
+Compatibility: herdr-app 0.1.10 is still the minimum.
 
 ## 0.19.0 experimental — 2026-12-05
 
