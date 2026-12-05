@@ -663,8 +663,13 @@ saves cannot be discarded.
 
 Options and general Help are sibling screens. `options` can open Options from
 Help; `help` can open Help from Options. Either screen's `back` returns directly
-to the retained issue view and filter. The UI labels this return a **Back arrow**;
-the panel-wide **×** appears only on the main view.
+to the retained issue view and filter. The UI labels this return a **Back
+arrow**; the panel-wide **×** appears only on the main view.
+
+A muted footer at the end of Options shows the installed `Jira Peek <version>`
+(from the installed `mod.json`) with a **What’s new** link to that version's
+GitHub release notes. It is hidden when the version cannot be read or is not a
+plain `x.y.z[-suffix]` string.
 
 Follow, pin, current issue/filter, scroll and disclosures are session state;
 they are not replayed from the settings file. Terminal and My work filter loaded

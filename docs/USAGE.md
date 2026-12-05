@@ -315,6 +315,9 @@ commands select a source while Peek owns focus; they do not open a hidden panel.
 They preserve drafts and views, and leave auxiliary screens untouched. Existing
 `jira-peek.search` continues to focus the local results filter.
 
+The bottom of **Options** shows the installed Jira Peek version and a **What’s
+new** link that opens that version's release notes in your browser.
+
 Options, Fields and Connection use a consistent header Back arrow with a named
 destination on hover/focus. Fields keeps Apply in the header; Back/Escape discards
 the draft. Connection returns to the screen that opened it.

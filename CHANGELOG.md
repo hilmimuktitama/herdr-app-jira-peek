@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Options now ends with a quiet footer showing the installed Jira Peek version
+  and a **What’s new** link to that version's release notes.
 - Retire the `KEY_RE` setting completely. It is still accepted in an old
   `config.sh`, but its value is ignored and no longer fails validation. The
   bridge no longer contains project-owned C code.

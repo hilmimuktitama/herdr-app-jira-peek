@@ -9081,3 +9081,77 @@ test("right-click context menu on issue rows targets row key without changing se
   assert.equal(legacy.view.attachRowContextMenu({ plain: true }, "DEMO-1038", legacy.view.issueContext()).plain, true);
   assert.equal(legacy.view.attachRowViewportContextMenu({ plain: true }, [{ key: "DEMO-1038" }], new Set(["DEMO-1038"]), legacy.view.issueContext()).plain, true);
 });
+
+const MANIFEST = "/fictional/herdr-app/mods/jira-peek/mod.json";
+const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+async function optionsWithManifest(text, { demo = false } = {}) {
+  const h = harness(); h.view.demo = demo; h.view.model.pinned = true;
+  await tick(); // init's own (failed) read settles first; Options then retries
+  if (text !== undefined) h.host.files.set(MANIFEST, text);
+  openOptions(h); await tick();
+  return h;
+}
+
+test("Options footer shows the installed version and opens that release's notes", async () => {
+  const h = await optionsWithManifest(JSON.stringify({ name: "Jira Peek", version: "7.8.9" }));
+  const nodes = h.render();
+  assert.deepEqual(childText(nodes.get("jira-peek-version")).join(""), "Jira Peek 7.8.9What’s new ↗");
+  assert.equal(childText(nodes.get("whats-new")).join(""), "What’s new ↗");
+  assert.equal(h.view.actionFocus["whats-new"].is_focused(), false, "the footer link never takes default focus");
+  click(h, "whats-new");
+  assert.deepEqual(h.host.urls, ["https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v7.8.9"]);
+  // A prerelease suffix is allowed and stays in the tag.
+  const pre = await optionsWithManifest(JSON.stringify({ version: "1.2.3-rc.1" }));
+  click(pre, "whats-new");
+  assert.deepEqual(pre.host.urls, ["https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v1.2.3-rc.1"]);
+});
+
+test("Options footer is hidden when the installed version is missing or invalid", async () => {
+  const bad = [undefined, "", "not json", "{}", JSON.stringify({ version: 7 }), JSON.stringify({ version: "1.2" }),
+    JSON.stringify({ version: "v1.2.3" }), JSON.stringify({ version: "1.2.3/../../x" }), JSON.stringify({ version: "1.2.3 " }),
+    JSON.stringify({ version: "1.2.3?x=1" }), JSON.stringify({ version: "1.2.3-" + "a".repeat(40) })];
+  for (const text of bad) {
+    const h = await optionsWithManifest(text);
+    const nodes = h.render();
+    assert.equal(nodes.has("jira-peek-version"), false, String(text));
+    assert.equal(nodes.has("whats-new"), false, String(text));
+    assert.equal(h.view.releaseNotesAvailable(), false);
+    assert.deepEqual(h.host.urls, []);
+  }
+  const failing = harness(); failing.view.demo = false; failing.view.model.pinned = true;
+  failing.host.readFile = async () => { throw new Error("fictional read failure"); };
+  await tick(); openOptions(failing); await tick();
+  assert.equal(failing.render().has("whats-new"), false);
+});
+
+test("Options footer reads the manifest once and retries only after a failed read", async () => {
+  const h = await optionsWithManifest(JSON.stringify({ version: "3.2.1" }));
+  let count = 0; h.host.readFile = async path => { if (path === MANIFEST) count++; return h.host.files.get(path) ?? null; };
+  click(h, "options-back"); openOptions(h); await tick();
+  assert.equal(count, 0, "a cached version is not read again");
+  const miss = await optionsWithManifest(undefined);
+  assert.equal(miss.render().has("whats-new"), false);
+  miss.host.files.set(MANIFEST, JSON.stringify({ version: "3.2.2" }));
+  click(miss, "options-back"); openOptions(miss); await tick();
+  assert.ok(miss.render().has("whats-new"), "the next Options open retries the read");
+});
+
+test("Options footer link joins arrow and Tab order after Help and stays inert in the demo", async () => {
+  const h = await optionsWithManifest(JSON.stringify({ version: "0.19.0" }));
+  const nodes = h.render();
+  assert.equal(nodes.get("whats-new").properties.tab_stop?.[0], true);
+  assert.deepEqual(nodes.get("whats-new").properties.track_focus, [h.view.actionFocus["whats-new"]]);
+  assert.equal(Object.hasOwn(h.view.optionAvailability(), "whats-new"), false, "the link is not an Options row with a Help topic");
+  h.view.actionFocus.help.focus();
+  assert.equal(h.dispatch("down"), true);
+  assert.equal(h.view.actionFocus["whats-new"].is_focused(), true);
+  assert.equal(h.dispatch("down"), true);
+  assert.equal(h.view.actionFocus["whats-new"].is_focused(), false, "arrows wrap past the footer link");
+
+  const demo = await optionsWithManifest(JSON.stringify({ version: "0.19.0" }), { demo: true });
+  const link = demo.render().get("whats-new");
+  assert.ok(childText(demo.render().get("jira-peek-version")).join("").startsWith("Jira Peek 0.19.0"));
+  assert.equal(link.properties.disabled[0], true);
+  assert.equal(demo.view.openReleaseNotes(demo.cx), false);
+  assert.deepEqual(demo.host.urls, []);
+});

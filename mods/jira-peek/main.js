@@ -7,6 +7,9 @@ import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, parse
 import { seedDemo } from "./demo.js";
 
 const ROOT = "mods/jira-peek";
+// Release notes for the installed version. Only a strict semver-like string reaches the URL.
+const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/;
+const RELEASE_NOTES_URL = "https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v";
 // The list shows at most four rows; allow two more for native overdraw.
 const MAX_RESULT_ACTION_ROWS = 6;
 const MAX_LIST_ROWS = 4;
@@ -223,7 +226,7 @@ export default class JiraPeek extends View {
     this.actionFocus = Object.fromEntries([
       "source-terminal", "source-mine", "source-text", "discovery-submit", "discovery-cancel", "discovery-more", "discovery-retry", "clear-search",
       "pin", "follow", "unseen", "reader-focus", "more", "scan", "history", "live-refresh",
-      "quick-pin", "pinned-return",
+      "quick-pin", "pinned-return", "whats-new",
       "connection", "clear-cache", "clear-list", "menu-options", "choose-config", "reconnect", "refresh", "retry-refresh", "open",
       "copy-key", "copy-link", "copy-issue", "copy-quote", "quick-copy-key", "quick-copy-link", "quick-refresh", "clear-filter", "results-clear-filter", "comments-toggle", "comments-retry", "details-toggle", "dismiss-note", "undo-filter-clear", "empty-scan", "dismiss-lookup", "setup-open", "setup-back", "setup-save",
       "setup-token-link", "setup-scoped", "setup-retry", "settings-back", "settings-choose", "settings-reconnect",
@@ -279,6 +282,8 @@ export default class JiraPeek extends View {
     });
     this.input.on("blur", (_e, cx) => { this.typing = false; this.clearFocus = null; this.previewFocus = null; cx.notify(); });
     this.demo = !this.linkPreview && options?.demo === true;
+    // Non-blocking: Options renders the footer once this resolves. Opening Options retries a failed read.
+    this.loadInstalledVersion(cx);
     if (checking) this.loading = false;
     else if (this.demo) { seedDemo(this.model); this.loadFieldLayout(); }
     else this.connect(cx);
@@ -1188,7 +1193,8 @@ export default class JiraPeek extends View {
     if (this.moreOpen) {
       if (modified) return false;
       if (key === "arrowup" || key === "up" || key === "arrowdown" || key === "down") {
-        const availability = this.optionAvailability(), order = Object.keys(availability);
+        // The version footer link follows the Options rows but is not a row with its own Help topic.
+        const availability = { ...this.optionAvailability(), "whats-new": this.releaseNotesAvailable() }, order = Object.keys(availability);
         const current = order.findIndex(id => this.actionFocus[id]?.is_focused());
         const direction = key === "arrowup" || key === "up" ? -1 : 1;
         const start = current < 0 ? (direction > 0 ? -1 : 0) : current;
@@ -1992,7 +1998,32 @@ export default class JiraPeek extends View {
     this.releaseReaderTextFocus();
     if (!this.helpTopic && !this.moreOpen) this.rememberMainFocus();
     this.helpTopic = null; this.moreOpen = true;
+    this.loadInstalledVersion(cx);
     this.focusOptionsStart(this.optionAvailability()); cx.notify();
+  }
+
+  // The installed manifest is what the host loaded, so it names the running
+  // version. Read at panel start; after a failed read, opening Options retries.
+  loadInstalledVersion(cx) {
+    if (this.installedVersion || this.versionLoading || this.checking) return;
+    this.versionLoading = true;
+    (async () => {
+      let version = null;
+      try {
+        const manifest = JSON.parse(await readTextFile(`${appHome()}/${ROOT}/mod.json`) || "{}");
+        if (typeof manifest.version === "string" && VERSION_RE.test(manifest.version)) version = manifest.version;
+      } catch { /* the footer stays hidden */ }
+      this.versionLoading = false;
+      if (this.closed || !version) return;
+      this.installedVersion = version; cx.notify();
+    })();
+  }
+
+  releaseNotesAvailable() { return !!this.installedVersion && !this.demo; }
+
+  openReleaseNotes(cx) {
+    if (!this.releaseNotesAvailable()) return false;
+    cx.open_url(`${RELEASE_NOTES_URL}${this.installedVersion}`); this.interact(); return true;
   }
 
   closeOptions(cx, stopPropagation = true) {
@@ -4013,7 +4044,16 @@ export default class JiraPeek extends View {
       .child(this.optionDivider(t))
       .child(this.button("help", "Help", cx => this.openHelp(cx), t, {
         row: true, icon: "help", trailing: "?", help: "Help (?)",
-      })));
+      }))
+      .when(!!this.installedVersion, el => el.child(this.optionDivider(t))
+        .child(h_flex().id("jira-peek-version").w_full().min_w(0).flex_none().px(8).gap(8).items_center()
+          .text_size(this.metaTextSize).text_color(t.muted)
+          .child(div().min_w(0).flex_1().truncate().child(`Jira Peek ${this.installedVersion}`))
+          .child(this.button("whats-new", "What’s new ↗", cx => this.openReleaseNotes(cx), t, {
+            quiet: true, dense: true, disabled: !this.releaseNotesAvailable(),
+            label: `What’s new in Jira Peek ${this.installedVersion}; opens the release notes in your browser`,
+            help: "Open the release notes in your browser",
+          }).flex_none().text_size(this.metaTextSize).when(!this.demo, link => link.text_color(t.muted))))));
   }
 
   syncDisclosures() {

@@ -650,7 +650,18 @@ keep the panel unchanged.
 Options and general Help are sibling screens; the **Back arrow** returns directly to
 the retained reader/filter. Options carries the stable action inventory: Copy
 issue as Markdown, Keep this terminal, Scan screen, Read history, Clear list,
-Auto-refresh issue, Fields, Connection and Help. Clear list is also directly
+Auto-refresh issue, Fields, Connection and Help. Below Help, behind a divider,
+a quiet version footer reads `Jira Peek <version>` with a **What’s new ↗** link
+(Options only, at the end of the scroll content, never sticky). The version comes
+from the installed `mod.json`, read locally and without blocking at panel start
+and cached; a failed read retries when Options opens. Only a strict `x.y.z[-suffix]`
+string is accepted, otherwise the whole footer is hidden. The link calls the same
+`cx.open_url` path as Open in Jira, with the fixed URL
+`https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v<version>`.
+It uses the `whats-new` focus handle, follows Help in Tab and Up/Down order
+without taking default focus, is not an Options row with its own Help topic, and
+is visible but disabled in demo mode. The label truncates before the link, which
+never shrinks. Clear list is also directly
 available from the header More actions menu (JP-007); other reader/list actions
 and their shortcuts remain in the reader and rows. That menu aligns its trailing
 edge with the ellipsis, sits 4px below the header, is `menuWidth()` wide (184, 192
