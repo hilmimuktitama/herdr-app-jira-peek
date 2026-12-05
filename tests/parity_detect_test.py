@@ -3,12 +3,10 @@ import importlib.util
 import json
 from pathlib import Path
 import stat
-import sys
 import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parents[1] / "rust-backend" / "tests"
-sys.path.insert(0, str(HERE))
 SPEC = importlib.util.spec_from_file_location("parity_test", HERE / "parity_test.py")
 parity = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(parity)
