@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check release metadata, run a publication preflight, or prepare a version locally."""
+"""Check release metadata, run a publication preflight, draft release notes, or prepare a version locally."""
 import argparse
 from datetime import date
 import json
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -14,6 +15,10 @@ MANIFESTS = ("package.json", "mods/jira-peek/mod.json")
 CARGO_TOML = "rust-backend/Cargo.toml"
 CARGO_LOCK = "rust-backend/Cargo.lock"
 CRATE = "jira-peek-bridge"
+NOTES_TEMPLATE = "scripts/release-notes-template.md"
+# Exact herdr-app minimum (the desktop UI/mod host). Not herdr-core's `hc`.
+HERDR_APP_MINIMUM = "0.1.10"
+DEFAULT_REPOSITORY = "hilmimuktitama/herdr-app-jira-peek"  # public; used without a GitHub origin remote
 TOML_VERSION = re.compile(r'^(\[package\].*?^version = ")([^"]*)(")', re.M | re.S)
 LOCK_VERSION = re.compile(r'(^name = "' + re.escape(CRATE) + r'"\nversion = ")([^"]*)(")', re.M)
 
@@ -77,6 +82,45 @@ def prepare(root, version):
     check(root, "v" + version)
 
 
+def changelog_section(root, version):
+    if not VERSION.fullmatch(version):
+        raise ValueError("Release notes need a numbered version such as 0.5.5")
+    text = (root / "CHANGELOG.md").read_text()
+    heading = re.search(r"^## " + re.escape(version) + r"(?:[ \t][^\n]*)?$", text, re.M)
+    if not heading:
+        raise ValueError("CHANGELOG.md has no section for " + version)
+    rest = text[heading.end():]
+    following = re.search(r"^## ", rest, re.M)
+    body = (rest[:following.start()] if following else rest).strip()
+    if not body:
+        raise ValueError("CHANGELOG.md has no notes for " + version)
+    released = re.search(r"\d{4}-\d{2}-\d{2}", heading.group(0))
+    return body, released.group(0) if released else "DATE"
+
+
+def draft_notes(root, version, repository=None):
+    """Render draft release notes from the changelog section and the shared template."""
+    body, released = changelog_section(root, version)
+    values = {"VERSION": version, "TAG": "v" + version, "DATE": released, "CHANGELOG": body,
+              "HERDR_APP_MINIMUM": HERDR_APP_MINIMUM, "REPOSITORY": repository or DEFAULT_REPOSITORY}
+    text = (root / NOTES_TEMPLATE).read_text()
+    for key, value in values.items():
+        text = text.replace("{{" + key + "}}", value)
+    return text
+
+
+def write_notes(root, version, output):
+    output = Path(output).resolve()
+    if output == root or root in output.parents:
+        raise ValueError("Write draft notes outside the repository tree so they are never committed by accident")
+    if output.exists():
+        raise ValueError("Refusing to overwrite " + str(output) + "; it may hold edited notes")
+    text = draft_notes(root, version, remote_repository(root))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(text)
+    return output
+
+
 def git(root, *args):
     result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
     if result.returncode:
@@ -130,6 +174,9 @@ def main():
     actions.add_argument("--check", action="store_true", help="Check versions and release notes (the default)")
     actions.add_argument("--preflight", action="store_true", help="Check the clean tree and unused tag, then print the manual commands")
     actions.add_argument("--version", help="Bump both manifests and the bridge crate version, then promote Unreleased notes")
+    actions.add_argument("--notes", nargs="?", const="", metavar="VERSION",
+                         help="Write draft GitHub release notes for VERSION (default: current version); never publishes")
+    parser.add_argument("--output", type=Path, help="With --notes: draft path outside the repo (default: system temp folder)")
     parser.add_argument("--tag", help="Also require this exact tag to match the version")
     args = parser.parse_args()
     try:
@@ -138,6 +185,15 @@ def main():
                 raise ValueError("--tag is only supported when checking a release")
             prepare(ROOT, args.version)
             print("Prepared " + args.version + " locally. Review the diff and follow RELEASING.md.")
+        elif args.notes is not None:
+            if args.tag:
+                raise ValueError("--tag is not supported with --notes")
+            version = args.notes or check(ROOT)
+            output = args.output or Path(tempfile.gettempdir()) / ("jira-peek-release-notes-" + version + ".md")
+            print("Wrote draft notes: " + str(write_notes(ROOT, version, output)))
+            print("Edit them before publishing; nothing was published.")
+        elif args.output:
+            raise ValueError("--output is only supported with --notes")
         elif args.preflight:
             if not args.tag:
                 raise ValueError("--preflight requires --tag")

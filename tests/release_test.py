@@ -62,6 +62,51 @@ class ReleaseTests(unittest.TestCase):
     def test_repository_crate_version_matches_release_version(self):
         self.assertEqual(release.cargo_versions(release.ROOT), (release.check(release.ROOT),) * 2)
 
+    def test_draft_notes_use_changelog_section_and_template(self):
+        (self.root / "scripts").mkdir()
+        (self.root / release.NOTES_TEMPLATE).write_text(
+            "{{TAG}} {{VERSION}} {{DATE}} herdr-app {{HERDR_APP_MINIMUM}} {{REPOSITORY}}\n{{CHANGELOG}}\n")
+        text = release.draft_notes(self.root, "0.1.0", "fictional/repo")
+        self.assertIn("v0.1.0 0.1.0 2026-11-01 herdr-app 0.1.10 fictional/repo", text)
+        self.assertIn("- Initial version.", text)
+        self.assertNotIn("{{", text)
+        with self.assertRaisesRegex(ValueError, "no section"):
+            release.draft_notes(self.root, "0.9.9")
+        for bad in ("Unreleased", "../0.1.0", "0.1"):
+            with self.assertRaisesRegex(ValueError, "numbered version"):
+                release.draft_notes(self.root, bad)
+
+    def test_write_notes_refuses_repo_paths_and_overwrite(self):
+        (self.root / "scripts").mkdir()
+        (self.root / release.NOTES_TEMPLATE).write_text("{{CHANGELOG}}\n")
+        with self.assertRaisesRegex(ValueError, "outside the repository"):
+            release.write_notes(self.root, "0.1.0", self.root / "notes.md")
+        output = self.root.parent / (self.root.name + "-notes.md")
+        self.addCleanup(lambda: output.unlink(missing_ok=True))
+        self.assertEqual(release.write_notes(self.root, "0.1.0", output), output)
+        with self.assertRaisesRegex(ValueError, "overwrite"):
+            release.write_notes(self.root, "0.1.0", output)
+
+    def test_real_template_renders_current_release(self):
+        version = release.check(release.ROOT)
+        text = release.draft_notes(release.ROOT, version, "fictional/repo")
+        base = "https://github.com/fictional/repo/blob/v" + version + "/"
+        for needle in ("Jira Peek " + version + " is an experimental, AI-assisted release. Use with caution.",
+                       "## TODO: short headline", "## Install or update", "## Verification and limitations",
+                       "**herdr-app 0.1.10 or newer**", "**herdr-core**'s `hc` on PATH",
+                       "manage update --check", "TODO (maintainer): write the verification paragraph",
+                       "TODO (maintainer): write \"Still unverified natively",
+                       "closed for now", "Edit before publishing",
+                       base + "CHANGELOG.md", base + "docs/USAGE.md", base + "docs/FEATURE-DICTIONARY.md",
+                       base + "README.md#install", base + "docs/MAINTENANCE.md",
+                       base + "README.md#known-limitations", base + "CONTRIBUTING.md", base + "SECURITY.md"):
+            self.assertIn(needle, text)
+        self.assertIn(release.changelog_section(release.ROOT, version)[0], text)
+        self.assertNotIn("{{", text)
+        self.assertNotIn("1.10.0", text)
+        self.assertNotIn("@", text)
+        self.assertEqual(text.count("https://github.com/"), text.count("https://github.com/fictional/repo/blob/v" + version))
+
     def test_consistency_gate_rejects_wrong_tag_version_and_notes(self):
         release.check(self.root, "v0.1.0")
         with self.assertRaisesRegex(ValueError, "tag"):

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `release.py --notes` writes draft GitHub release notes outside the
+  repository from the CHANGELOG section and the shared release template. The
+  maintainer edits the draft; the command never publishes.
 - `jira-peek-bridge --build-info` reports the release version instead of the
   crate placeholder `0.1.0`. `release.py --version` keeps `Cargo.toml` and
   `Cargo.lock` in step, and `release.py --check` fails on a mismatch. The

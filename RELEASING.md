@@ -138,10 +138,24 @@ python3 scripts/release.py --check --tag v0.5.5
 
 The helper changes the manifests, the `jira-peek-bridge` crate version in
 `rust-backend/Cargo.toml` and `Cargo.lock`, and the notes only. `--check`
-fails if the crate version differs from the release version. Update current version labels and
-source links, then repeat the checks above. Use patches for compatible fixes
-and minors for new features or breaking changes during 0.x; explain migrations.
-Never move a published tag to fix a mistake: publish a new version.
+fails if the crate version differs from the release version. Update current
+version labels and source links, then repeat the checks above. Use patches for
+compatible fixes and minors for new features or breaking changes during 0.x;
+explain migrations. Never move a published tag to fix a mistake: publish a new
+version.
+
+Draft the GitHub release notes after the checks pass:
+
+```sh
+python3 scripts/release.py --notes [VERSION] [--output PATH]
+```
+
+It fills [the shared template](scripts/release-notes-template.md) with the
+CHANGELOG section for that version. The default output is
+`jira-peek-release-notes-VERSION.md` in the system temp folder. It never writes
+inside the repository, never overwrites a file and never publishes. Write the
+headline and resolve every TODO line with the checks you actually ran before you
+paste the text into the draft pre-release.
 
 The updater selects numbered `vMAJOR.MINOR.PATCH` tags, including pre-releases;
 suffixed tags and branch tips are excluded. Version-only checks cannot identify
