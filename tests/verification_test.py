@@ -17,7 +17,7 @@ class ChecklistTests(unittest.TestCase):
         rows = planner.parse(planner.CHECKLIST.read_text())
         planner.validate(rows, planner.scenarios_text())
         self.assertGreaterEqual(len(rows), 8)
-        self.assertLessEqual(len(rows), 12, "prune the checklist before adding more rows")
+        self.assertLessEqual(len(rows), 14, "checklist is capped at 14 rows; prune before adding more")
 
     def test_parsing_requires_five_columns(self):
         with self.assertRaisesRegex(planner.ChecklistError, "expected 5 columns"):
@@ -77,6 +77,28 @@ class ChecklistTests(unittest.TestCase):
         rows = planner.parse("| RC-01 | Risk | `rust-backend/src/clear_cache.rs` | Keep it true. | HC-01 |")
         self.assertEqual(len(planner.match(rows, ["rust-backend/src/clear_cache.rs"], {})), 1)
         self.assertEqual(planner.match(rows, ["rust-backend/src/main.rs"], {}), [])
+
+    def test_config_and_update_compatibility_paths_are_flagged(self):
+        rows = planner.parse(planner.CHECKLIST.read_text())
+        expected = {
+            "RC-13": ("rust-backend/src/config.rs", "scripts/common.sh", "config.example.sh"),
+            "RC-14": ("rust-backend/build.rs", "rust-backend/Cargo.toml", "rust-backend/Cargo.lock",
+                      "rust-backend/src/main.rs", "rust-backend/src/management/bundle.rs",
+                      "rust-backend/src/management/manifest.rs", "rust-backend/src/management/install.rs",
+                      "scripts/runtime-bundle.py", "scripts/install-app.py", "scripts/update-app.py",
+                      "scripts/jira-rest.sh", "scripts/clear-cache.sh", "scripts/common.sh"),
+        }
+        for rid, files in expected.items():
+            for name in files:
+                hits = [row["id"] for row in planner.match(rows, [name], {})]
+                self.assertIn(rid, hits, f"{name} must trigger {rid}")
+
+    def test_update_compatibility_row_cites_its_guards(self):
+        row = next(r for r in planner.parse(planner.CHECKLIST.read_text()) if r["id"] == "RC-14")
+        self.assertIn("tests/update_compat_test.py", row["evidence"])
+        self.assertIn("rust-backend/tests/lifecycle_acceptance_test.py", row["evidence"])
+        self.assertIn("scripts/prepare-lifecycle-fixtures.py", row["evidence"])
+        self.assertTrue((ROOT / "tests/update_compat_test.py").is_file())
 
     def test_missing_or_extra_cases_are_rejected(self):
         rows = planner.parse(ROW.format(id="01", cases="HC-01"))

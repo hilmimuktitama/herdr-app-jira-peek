@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `verify-plan.py` now flags changes to config validation (RC-13) and to
+  update-critical build and runtime files (RC-14), and points to the update
+  compatibility test and the lifecycle suite.
 - A new test fails when a release drops a file that installed updaters still
   read from the new source tree, such as the intentionally empty
   `rust-backend/build.rs`, the Cargo files, the legacy runtime scripts,
