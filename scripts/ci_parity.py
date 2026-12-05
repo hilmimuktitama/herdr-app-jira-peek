@@ -19,13 +19,18 @@ TESTS = ROOT / "rust-backend/tests"
 BINARY = ROOT / "rust-backend/target/release/jira-peek-bridge"
 
 
-def load_ids():
+def load_module():
     sys.path.insert(0, str(TESTS))
     spec = importlib.util.spec_from_file_location("parity_test", TESTS / "parity_test.py")
     if not spec or not spec.loader:
         raise RuntimeError("cannot load parity_test.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+def load_ids():
+    module = load_module()
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromTestCase(module.RustParity)
 
@@ -80,6 +85,10 @@ def main():
             print(f"shard {index}: {len(group)} tests")
             print("\n".join(group))
         return 0
+    binary = Path(os.environ.get("JIRA_PEEK_RUST_BINARY", BINARY))
+    error = load_module().fixture_build_error(binary)
+    if error:
+        parser.exit(1, error + "\n")
     return run(groups)
 
 

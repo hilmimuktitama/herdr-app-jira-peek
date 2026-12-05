@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The Rust parity harness stops up front with one clear message when the
+  bridge was not built with `--features fixture-http`, instead of about 17
+  confusing failures.
+
 ## 0.20.0 experimental — 2026-12-06
 
 - Options ends with a quiet footer that shows the installed Jira Peek version

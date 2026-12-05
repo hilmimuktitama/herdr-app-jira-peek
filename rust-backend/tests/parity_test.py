@@ -20,7 +20,26 @@ spec=importlib.util.spec_from_file_location("shell_contract",ROOT/"tests/bridge_
 shell=importlib.util.module_from_spec(spec); spec.loader.exec_module(shell)
 BINARY=Path(os.environ.get("JIRA_PEEK_RUST_BINARY",ROOT/"rust-backend/target/release/jira-peek-bridge"))
 
+def fixture_build_error(binary=None):
+    """Return one actionable message unless the binary has the fixture-http feature."""
+    binary=Path(binary or BINARY)
+    hint=("parity needs a fixture build: cargo build --release --manifest-path "
+          "rust-backend/Cargo.toml --features fixture-http (binary at %s)"%binary)
+    env={k:v for k,v in os.environ.items() if not k.startswith("JIRA_PEEK_")}
+    try:
+        out=subprocess.run([str(binary),"--build-info"],env=env,capture_output=True,text=True,timeout=10,check=True).stdout
+        info=json.loads(out)
+    except (OSError,subprocess.SubprocessError,ValueError) as error:
+        return "%s; cannot read --build-info (%s)"%(hint,type(error).__name__)
+    if not isinstance(info,dict) or info.get("fixtureTransport") is not True: return hint
+    return None
+
 class RustParity(shell.BridgeTests):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        error=fixture_build_error()
+        if error: raise RuntimeError(error)
     def setUp(self):
         super().setUp()
         self.bridge=self.root/"rust-wrapper.sh"
