@@ -1,0 +1,270 @@
+"""Guard the source-tree files that already-installed updaters need.
+
+An installed updater downloads the NEW release's source tree and builds it
+in-process, using the OLD updater's own logic. Deleting or renaming a file
+below therefore breaks updates for users on older releases, and nothing else
+would notice:
+
+* Rust updaters (v0.12.0 and later) stage every name in their embedded
+  inventory (manifest.rs RUNTIME, MOD, ICONS and fixed extras; install.rs
+  copies each through source_path) and fail when one is missing. They also
+  read mods/jira-peek/mod.json and package.json (version identity) and copy
+  config.example.sh (install.rs).
+* Rust updaters compute `source_digest` over Cargo.toml, Cargo.lock, build.rs
+  and src/**, and require src/main.rs (management/bundle.rs). That is why
+  rust-backend/build.rs stays as an intentionally empty file.
+* The Python-era installer (v0.11.0) copies MOD_FILES, ICON_FILES, RUNTIME,
+  LICENSE and docs/AGENT-GUIDE.md, compares package.json with mod.json and
+  writes config.example.sh. It also runs install-app.py and loads
+  runtime-bundle.py from the new tag.
+
+Each generation's file set is frozen, with a reason per file, in
+tests/fixtures/update_compat.json so a shallow checkout without tags still
+enforces it. The snapshot is derived from the historical sources of each tag
+and cross-checked against them when tags exist. After a release that changes
+any list, regenerate with: python3 tests/update_compat_test.py --regenerate
+"""
+import ast
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = ROOT / "tests/fixtures/update_compat.json"
+MANIFEST = "rust-backend/src/management/manifest.rs"
+INSTALL_RS = "rust-backend/src/management/install.rs"
+BUNDLE_RS = "rust-backend/src/management/bundle.rs"
+BUNDLE_PY = "scripts/runtime-bundle.py"
+INSTALLER = "scripts/install-app.py"
+FIRST_RUST_TAG = (0, 12, 0)
+PYTHON_TAG = "v0.11.0"
+DIGEST_INPUTS = ("rust-backend/Cargo.toml", "rust-backend/Cargo.lock",
+                 "rust-backend/build.rs", "rust-backend/src/main.rs")
+DIGEST_REASON = "source_digest input required by Rust and Python bundle code"
+RUST_FIXED = {
+    "mods/jira-peek/mod.json": "install.rs reads the new version from mod.json",
+    "package.json": "install.rs compares the package version with mod.json",
+    "config.example.sh": "install.rs copies it into the user's config directory",
+    "rust-backend/src/main.rs": "bundle.rs requires it before computing source_digest",
+}
+RUST_TEXT_MARKERS = {
+    "mods/jira-peek/mod.json": "mods/jira-peek/mod.json",
+    "package.json": "package.json",
+    "config.example.sh": "config.example.sh",
+}
+PYTHON_FIXED = {
+    "package.json": "v0.11 installer compares package.json with mod.json",
+    "config.example.sh": "v0.11 installer writes config.example.sh from the source tree",
+    "LICENSE": "v0.11 installer copies LICENSE",
+    "docs/AGENT-GUIDE.md": "v0.11 installer copies it as AGENTS.md",
+    INSTALLER: "v0.11 updater runs install-app.py from the new tag",
+    BUNDLE_PY: "v0.11 updater loads runtime-bundle.py from the new tag",
+}
+PYTHON_TEXT_MARKERS = ("package.json", "config.example.sh", "LICENSE", "docs/AGENT-GUIDE.md")
+
+
+def rust_list(text, name):
+    block = re.search(rf"pub const {name}:\s*&\[&str\]\s*=\s*&\[(.*?)\];", text, re.S)
+    return re.findall(r'"([^"]+)"', block.group(1)) if block else []
+
+
+def runtime_list(text):
+    return rust_list(text, "RUNTIME")
+
+
+def inventory_extras(text):
+    """Fixed names in manifest.rs inventory(); generated runtime assets are excluded."""
+    start = text.find("pub fn inventory")
+    body = text[start:text.find("collect", start)] if start >= 0 else ""
+    names = re.findall(r'"([^"]*)"', body)
+    return [n for n in names if n and "{" not in n and n != "AGENTS.md"
+            and not n.startswith("runtime/")]
+
+
+def rust_files(manifest):
+    """Source-tree paths a Rust updater stages, mirroring management/source.rs source_path."""
+    files = {}
+    for name in rust_list(manifest, "MOD"):
+        files[f"mods/jira-peek/{name}"] = "manifest.rs MOD: staged into the bundle"
+    for name in rust_list(manifest, "ICONS"):
+        files[f"mods/jira-peek/icons/{name}.svg"] = "manifest.rs ICONS: staged into the bundle"
+    for name in runtime_list(manifest):
+        files[f"scripts/{name}"] = "manifest.rs RUNTIME: staged into runtime/"
+    files["docs/AGENT-GUIDE.md"] = "inventory(): staged as AGENTS.md"
+    for name in inventory_extras(manifest):
+        files[name] = "manifest.rs inventory(): staged into the bundle"
+    return files
+
+
+def python_files(text):
+    """Source-tree paths the v0.11 Python installer copies, read from its own constants."""
+    wanted = {"RUNTIME", "MOD_FILES", "WORKSPACE_ICON_FILES", "ICON_FILES"}
+    nodes = [n for n in ast.parse(text).body
+             if isinstance(n, ast.Assign) and len(n.targets) == 1
+             and isinstance(n.targets[0], ast.Name) and n.targets[0].id in wanted]
+    namespace = {}
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), "install-app.py", "exec"), namespace)
+    files = {}
+    for name in namespace["MOD_FILES"]:
+        files[f"mods/jira-peek/{name}"] = "v0.11 MOD_FILES: copied by the installer"
+    for name in sorted(namespace["ICON_FILES"]):
+        files[f"mods/jira-peek/{name}"] = "v0.11 ICON_FILES: copied by the installer"
+    for name in namespace["RUNTIME"]:
+        files[f"scripts/{name}"] = "v0.11 RUNTIME: copied into runtime/"
+    return files
+
+
+def git(*args):
+    try:
+        result = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def version_key(tag):
+    return tuple(int(part) for part in tag[1:].split("."))
+
+
+def rust_tags():
+    out = git("for-each-ref", "refs/tags", "--format=%(refname:short)") or ""
+    tags = [tag for tag in out.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
+    return sorted((tag for tag in tags if version_key(tag) >= FIRST_RUST_TAG), key=version_key)
+
+
+def tag_rust_files(tag):
+    text = git("show", f"{tag}:{MANIFEST}")
+    if text is None or not runtime_list(text):
+        return None
+    files = rust_files(text)
+    files.update({name: DIGEST_REASON for name in DIGEST_INPUTS})
+    files.update(RUST_FIXED)
+    return files
+
+
+def tag_python_files(tag=PYTHON_TAG):
+    text = git("show", f"{tag}:{INSTALLER}")
+    if text is None:
+        return None
+    files = python_files(text)
+    files.update({name: DIGEST_REASON for name in DIGEST_INPUTS})
+    files.update(PYTHON_FIXED)
+    return files
+
+
+def build_snapshot():
+    groups = {}
+    for tag in rust_tags():
+        files = tag_rust_files(tag)
+        if files:
+            groups.setdefault(tuple(sorted(files.items())), []).append(tag)
+    generations = [{"updater": "rust", "tags": tags, "files": dict(items)}
+                   for items, tags in groups.items()]
+    python = tag_python_files()
+    if python:
+        generations.append({"updater": "python", "tags": [PYTHON_TAG], "files": python})
+    return {"note": "Generated by: python3 tests/update_compat_test.py --regenerate",
+            "generations": generations}
+
+
+def load_snapshot():
+    return json.loads(SNAPSHOT.read_text())
+
+
+def frozen_files(snapshot):
+    return sorted({name for gen in snapshot["generations"] for name in gen["files"]})
+
+
+class UpdateCompatTests(unittest.TestCase):
+    def read(self, relative):
+        path = ROOT / relative
+        if not path.is_file():
+            self.fail(f"{relative} is missing; installed updaters need it to build or digest this tree")
+        return path.read_text()
+
+    def test_frozen_files_exist(self):
+        """Every file an older updater reads must exist in this source tree."""
+        missing = sorted({name for name in frozen_files(load_snapshot())
+                          if not (ROOT / name).is_file()})
+        self.assertEqual([], missing,
+                         "installed updaters would fail on the new release: " + ", ".join(missing))
+
+    def test_snapshot_covers_expected_files(self):
+        """The snapshot itself must not be emptied or trimmed."""
+        snapshot = load_snapshot()
+        self.assertEqual({"rust", "python"}, {gen["updater"] for gen in snapshot["generations"]})
+        names = set(frozen_files(snapshot))
+        required = {*DIGEST_INPUTS, *RUST_FIXED, *PYTHON_FIXED, "LICENSE", "docs/AGENT-GUIDE.md",
+                    "docs/PANEL-INTEGRATION.md", "mods/jira-peek/main.js", "mods/jira-peek/model.js",
+                    "mods/jira-peek/demo.js", "mods/jira-peek/fields.schema.json",
+                    "scripts/update-app.py", "scripts/common.sh"}
+        self.assertEqual([], sorted(required - names))
+        self.assertTrue(any(n.startswith("mods/jira-peek/icons/") and n.endswith(".svg") for n in names))
+        for gen in snapshot["generations"]:
+            self.assertTrue(gen["tags"] and gen["files"])
+            self.assertTrue(all(gen["files"].values()), "every frozen file needs a reason")
+
+    def test_current_runtime_list_keeps_legacy_scripts(self):
+        """The current RUNTIME list may grow but must keep every legacy script."""
+        current = runtime_list(self.read(MANIFEST))
+        legacy = [n.removeprefix("scripts/") for n in frozen_files(load_snapshot())
+                  if n.startswith("scripts/")]
+        missing = [name for name in legacy if name not in current]
+        self.assertEqual([], missing, "current RUNTIME dropped legacy scripts: " + ", ".join(missing))
+        absent = [name for name in current if not (ROOT / "scripts" / name).is_file()]
+        self.assertEqual([], absent, "current RUNTIME names a missing script: " + ", ".join(absent))
+        install = self.read(INSTALL_RS)
+        self.assertIn("manifest::inventory", install, "install.rs no longer stages manifest inventory")
+        self.assertIn("source_path(root, name)", install, "install.rs no longer copies via source_path")
+
+    def test_source_digest_inputs_stay_required(self):
+        """Both source_digest implementations must still require the digest inputs."""
+        bundle_rs = self.read(BUNDLE_RS)
+        bundle_py = self.read(BUNDLE_PY)
+        for name in DIGEST_INPUTS:
+            relative = name.removeprefix("rust-backend/")
+            self.assertIn(f'"{relative}"', bundle_rs, f"bundle.rs no longer reads {relative}")
+            self.assertIn(f'"{relative}"', bundle_py, f"runtime-bundle.py no longer reads {relative}")
+
+    def test_snapshot_matches_tags_when_available(self):
+        """With tags present, every released file set must be in the snapshot."""
+        tags = rust_tags()
+        if not tags:
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        generations = load_snapshot()["generations"]
+        rust = [gen for gen in generations if gen["updater"] == "rust"]
+        frozen = {tag: gen["files"] for gen in rust for tag in gen["tags"]}
+        known = [gen["files"] for gen in rust]
+        for tag in tags:
+            files = tag_rust_files(tag)
+            if files is None:
+                continue
+            if tag in frozen:
+                self.assertEqual(files, frozen[tag], f"{tag} file set differs from the snapshot")
+            else:
+                # A new release may reuse a frozen set; a new set must be frozen.
+                self.assertIn(files, known, f"{tag} has a new file set; "
+                              "run python3 tests/update_compat_test.py --regenerate")
+            text = git("show", f"{tag}:{INSTALL_RS}") or ""
+            for name, marker in RUST_TEXT_MARKERS.items():
+                self.assertIn(marker, text, f"{tag} install.rs no longer references {name}")
+        python = next(gen for gen in generations if gen["updater"] == "python")
+        if git("cat-file", "-e", f"{PYTHON_TAG}:{INSTALLER}") is None:
+            return
+        self.assertEqual(tag_python_files(), python["files"], f"{PYTHON_TAG} differs from the snapshot")
+        text = git("show", f"{PYTHON_TAG}:{INSTALLER}") or ""
+        for marker in PYTHON_TEXT_MARKERS:
+            self.assertIn(marker, text, f"{PYTHON_TAG} installer no longer references {marker}")
+
+
+if __name__ == "__main__":
+    if "--regenerate" in sys.argv:
+        if not rust_tags():
+            raise SystemExit("jira-peek: no release tags available; fetch tags first")
+        SNAPSHOT.write_text(json.dumps(build_snapshot(), indent=2) + "\n")
+        print(f"wrote {SNAPSHOT.relative_to(ROOT)}")
+    else:
+        unittest.main()

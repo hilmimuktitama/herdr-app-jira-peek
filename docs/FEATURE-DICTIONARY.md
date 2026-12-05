@@ -1222,6 +1222,16 @@ two regular generated Herdr files are ignored in a current source checkout.
 Explicitly restoring an older release restores its original
 runtime requirements. Installed legacy backup validation is separate from
 source-profile recognition.
+Installed updaters build the new release's source tree, so every release keeps
+each file that an older updater reads. That is `rust-backend/build.rs`
+(intentionally empty; `source_digest` requires it), `Cargo.toml`, `Cargo.lock`,
+`src/main.rs`, `package.json`, `config.example.sh`, `LICENSE`, the mod files and
+icons, `docs/AGENT-GUIDE.md`, `docs/PANEL-INTEGRATION.md` and every script in
+the RUNTIME lists of 0.11.0 and 0.12.0 and later (including
+`scripts/install-app.py` and `scripts/runtime-bundle.py`).
+`tests/update_compat_test.py` guards this from frozen per-tag lists in
+`tests/fixtures/update_compat.json`; regenerate them with
+`python3 tests/update_compat_test.py --regenerate`.
 
 ### JP-038 — Update integration, partial completion and rollback
 

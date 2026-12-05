@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A new test fails when a release drops a file that installed updaters still
+  read from the new source tree, such as the intentionally empty
+  `rust-backend/build.rs`, the Cargo files, the legacy runtime scripts,
+  `scripts/install-app.py` and `scripts/runtime-bundle.py`. The file lists are
+  frozen from the 0.11.0 and 0.12.0+ release sources.
 - `release.py --notes` writes draft GitHub release notes outside the
   repository from the CHANGELOG section and the shared release template. The
   maintainer edits the draft; the command never publishes.

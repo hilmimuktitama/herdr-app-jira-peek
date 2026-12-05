@@ -41,7 +41,8 @@ def stages(full, fixtures=None):
     plan = [
         ("Reliability checklist", [PYTHON, "scripts/verify-plan.py", "--check"]),
         ("Reliability plan", [PYTHON, "scripts/verify-plan.py", "--diff", base_revision()]),
-        ("Verifier tests", [PYTHON, "-B", "-m", "unittest", "-q", "tests.verification_test"]),
+        ("Verifier tests", [PYTHON, "-B", "-m", "unittest", "-q", "tests.verification_test",
+                                  "tests.update_compat_test"]),
         ("Release metadata", [PYTHON, "scripts/release.py", "--check"]),
         ("Whitespace", ["git", "diff", "--check", "HEAD"]),
     ]
