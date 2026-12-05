@@ -86,6 +86,9 @@ changes retain their own notifications.
 Repeated identical errors do not redraw. Source switches still notify even when
 both screens are empty. Keep the 100ms row-action/focus recovery timer; its idle
 ticks do not notify.
+Coupled contract: herdr-app 0.1.19+ `terminalRows` was evaluated on 0.1.20 and not
+adopted, because view-local rows drop soft-wrap continuity when the pane view is
+narrower than the terminal; Scan screen and Read history keep `hc read`.
 
 ### JP-002 — Screen-key settling
 
@@ -147,7 +150,15 @@ while other tabs receive focus. When `herdr.agents()` or `panes()` reports a
 matching running program and branch or tab name, the chip shows
 `<program> · <branch-or-tab>` with a live status dot (`working`, `blocked`,
 `done`, `idle`) and focuses that pane on click (`pane.focus`); otherwise it
-falls back to **Keeping this terminal** without focusing. Remote sources still
+falls back to **Keeping this terminal** without focusing. When the matching agent
+entry carries a finite numeric `since` (epoch ms of its last state change;
+**herdr-app 0.1.19** and newer, null on older or remote cores, absent on 0.1.18),
+the chip appends a compact age such as `done · 4m` (`<1m`, then `m`, `h`, `d`),
+computed at render time. While an age shows, one pending 60-second timer
+re-renders the chip; render re-arms it, and it is not armed while the window is
+inactive or hidden, and it is cancelled on close. Without `since` the chip is
+unchanged. Guard, Card, compact Split and panels narrower than 28u omit the age.
+Remote sources still
 use local Jira credentials and requests. Evict older sessions within the
 12-source bound.
 
@@ -627,6 +638,13 @@ terminal has nowhere to go, and other exit paths keep their no-op for an invalid
 origin. Older hosts keep the click-first path and expose no pane-entry hint.
 Stock reader scrolling still needs a wheel/trackpad.
 
+On hosts that report the mouse `back` button, pressing it anywhere in the panel
+runs the `back` command, but only when Back would act (an auxiliary screen is open
+or a My work/Search mode is showing) and no link preview owns input. Otherwise the
+press is ignored. `forward` is not bound (no forward history). Hosts that reject
+the button name
+keep the panel unchanged.
+
 ### JP-015 — Options, Help and form navigation
 
 Options and general Help are sibling screens; the **Back arrow** returns directly to
@@ -699,7 +717,9 @@ Preserve surviving session state through hide/show; stock hosts may reset reader
 scroll. On **herdr-app 0.1.12 or newer**, pane navigation can enter the attached
 panel without toggling visibility; leaving follows JP-014. A generated button
 follows visibility, appears beside Changes, preserves custom controls/handlers
-and stops toolbar dragging. Do not use `mod.open` to reopen an attached panel.
+and stops toolbar dragging. The toggle works on both the stock `tabs` toolbar and
+the `sheet-tabs` toolbar of the herdr-app 0.1.19+ default layout (it looks up the
+block with `findNode` there). Do not use `mod.open` to reopen an attached panel.
 
 ### JP-018 — Personal layout attachment and repair
 
@@ -707,6 +727,11 @@ and stops toolbar dragging. Do not use `mod.open` to reopen an attached panel.
 layouts, keys and personal edits. Reuse an existing Peek block's actual ID and
 width; refuse duplicate IDs, conflicting files and unsupported structures.
 Compatible personal tabs clones retain controls, imports and supporting files.
+A toolbar is `tabs` or `sheet-tabs` (by mod name, ID `tabs` or `cloned_from`);
+one of two anchor profiles is chosen by exact single matches and anything else
+is refused. A new block goes before a trailing `sheet-right-margin` in
+`work-body`. Layout root keys such as `title` and `options` round-trip. The
+Rust and Python planners must stay identical.
 Diagnosis is read-only and distinguishes validated bundle, prepared files, active
 selection and visible rendering. It reports managed, personal or missing
 configuration; a generated personal copy with preserved edits is not treated as
@@ -927,7 +952,11 @@ without actual panel interaction pauses only that panel, retaining the shared
 saved opt-in. Passive scans, reloads and automatic work do not renew activity.
 An inactive window neither consumes idle time nor pauses refresh: keep the lease
 without advancing the live-attempt clock, then refresh once on return if the
-issue is stale. Hosts without window activity keep the previous timer behavior.
+issue is stale. A window the host reports as not presented (`window().visible`
+false: minimized, hidden, covered or on another Space) pauses the same way; a null
+window or a missing `visible` field never pauses. Hosts without window activity
+keep the previous timer behavior. The passive scan interval (JP-001/002) is not
+paused by visibility.
 Resume from Options is local; turning active refresh Off changes the shared
 preference. Entering Peek does not pause Follow; the first browse key pauses it.
 Hide/reopen and reconnect retain local pause; another panel's On
@@ -1030,6 +1059,8 @@ Batch metadata and issue details share the native picker projection, including
 privacy filtering and character bounds. Batch output is size-checked before
 crossing the host process boundary. Use Open in Jira for full content. Do not
 replace the complete bounded reader description with a short preview helper.
+The reader shows this text as proportional prose with its paragraphs, line
+breaks and indentation kept (see JP-042); it is not a code block.
 Copy issue as Markdown reuses this projection, omits empty non-comment values,
 keeps loaded comments only, reports the Comments state, and adds the separate
 262,144-character (Unicode code point) bound for the whole payload including
@@ -1099,7 +1130,15 @@ as Markdown.
 
 Reader text is escaped into a plain-text HTML document and rendered as
 selectable, non-scrolling text; issue content never becomes Markdown, active
-links, images or markup. State identity is scoped to connection epoch, source,
+links, images or markup. It is laid out as proportional prose, never `<pre>`
+(herdr-app 0.1.19+ draws `<pre>` as a grey monospace code block): blank-line
+separated blocks are joined by `<br><br>` inside one `<div>` (`<p>` adds
+margins), single newlines become `<br>`, tabs expand to 4-column
+stops, and indentation or runs of 2+ spaces alternate `&nbsp;` with a normal
+space so they stay visible and can wrap; single spaces stay normal. A native
+Cmd+C copies those `&nbsp;` as U+00A0 and cannot be normalized, so `&nbsp;` is
+limited to indentation and multi-space runs. Copy quote converts U+00A0 to a
+space; Copy issue as Markdown is built from model data and is unaffected. State identity is scoped to connection epoch, source,
 issue and field; comment identity also includes its position and a content
 digest, so a new issue cannot reuse the previous issue's parsed text and
 reordered or duplicate comments cannot share an element. Same-issue refresh may
@@ -1416,10 +1455,12 @@ and expiry requires explicit retry. Old connection epochs cannot impose a cooldo
 
 ### JP-044 — Source reader and Back
 
-All sources reuse JP-010–017 and JP-041–042 reader controls. Remote Back retains
+All sources reuse JP-010–017 and JP-041–042 reader controls. The mouse back button
+follows the same Back path (JP-014). Remote Back retains
 query, rows and selection, returns focus to results and reuses the retained native
-list scroll handle. Exact pixel restoration is host-dependent: the stock host
-exposes no scroll-offset getter. Source switching preserves Terminal's session.
+list scroll handle. Exact pixel restoration is host-dependent: the offset is
+readable (`ScrollPosition.offset()`), but the stock `ScrollHandle` has no offset
+setter, so it cannot be restored. Source switching preserves Terminal's session.
 TTL-zero drops the departing body on workspace switch while retaining its metadata.
 Terminal-only actions are disabled for collections. Nested auxiliary screens
 retain the current source and search draft.

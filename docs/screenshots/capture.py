@@ -57,6 +57,18 @@ ROW_MENU_EVIDENCE = (
 # button spin). The fixture renders exactly these frames static in the
 # disposable copy so the byte-equal settle loop applies unchanged to all frames.
 # Their pixels say nothing about the animation itself.
+def layout_nodes(node):
+    """Yield a layout node and all nested descendants. The herdr-app 0.1.20
+    stock layout nests `main` inside `sheet`, so lookups cannot be top-level."""
+    yield node
+    for child in node.get("children", []):
+        yield from layout_nodes(child)
+
+
+def find_layout_node(layout, node_id):
+    return next(node for node in layout_nodes(layout) if node.get("id") == node_id)
+
+
 ANIMATED_FRAMES = (
     "search-loading.png", "my-work-refreshing.png", "app-refreshing.png",
     "app-loading.png", "app-refreshing-large.png",
@@ -1297,7 +1309,7 @@ def keyboard_entry(binary=None, output_dir=None):
                 verify_host_identity(app, env, identity)
                 created = run_command(env, app, "do", "space.new", json.dumps({
                     "name": "Fictional keyboard entry", "folder": str(base),
-                    "argv": [sys.executable, str(OUT / "input-receiver.py")]}), check=True, timeout=10)
+                    "argv": [sys.executable, str(OUT / "input-receiver.py"), str(home)]}), check=True, timeout=10)
                 space = json.loads(created.stdout)
                 time.sleep(1)
                 listing = json.loads(run_command(env, app, "ls", check=True).stdout)
@@ -2841,7 +2853,7 @@ export default class Context extends View {
             transcript_text = "#!/bin/sh\nprintf 'ABC-1 fictional history\\n'\ni=0\nwhile [ \"$i\" -lt 120 ]; do printf 'fictional filler line\\n'; i=$((i+1)); done\nprintf 'ABC-2 fictional visible issue\\n'\n"
             # A raw receiver can print controlled fictional arrivals in every
             # fixture mode. Any received keys are recorded, never executed.
-            transcript_text += f"exec {shlex.quote(sys.executable)} {shlex.quote(str(OUT / 'input-receiver.py'))}\n"
+            transcript_text += f"exec {shlex.quote(sys.executable)} {shlex.quote(str(OUT / 'input-receiver.py'))} {shlex.quote(str(home))}\n"
             transcript.write_text(transcript_text)
             created = subprocess.run([core, "run", "--bg", "--no-parent", "--no-notify", "--name", "fictional-source", "--cwd", str(base), "/bin/sh", str(transcript)], env=env, capture_output=True, text=True, timeout=10, check=True)
             address = json.loads(created.stdout)["address"]
@@ -2987,10 +2999,8 @@ export default class Context extends View {
                 spec.loader.exec_module(installer)
                 installer.attach(installer.attachment_plan(home, "main"), home)
                 toolbar_layout = json.loads((home / "layouts/main-jira-peek.json").read_text())
-                work = next(node for node in toolbar_layout["children"] if node["id"] == "work")
-                body = next(node for node in work["children"] if node["id"] == "work-body")
-                next(node for node in body["children"] if node["id"] == "main")["content"] = {"terminal":address}
-                panel = next(node for node in body["children"] if node["id"] == "jira-peek")
+                find_layout_node(toolbar_layout, "main")["content"] = {"terminal":address}
+                panel = find_layout_node(toolbar_layout, "jira-peek")
                 panel.update(hidden=True, content={"mod":"jira-peek", "props":{"review":True,"many":True,"source":address}})
                 (home / "layouts/peek-review-toolbar.json").write_text(json.dumps(toolbar_layout))
                 # Preserve host actions such as terminal paste while adding
@@ -3008,7 +3018,7 @@ export default class Context extends View {
                 # normal context even though the displayed terminal is standalone.
                 # Both terminals must only record input, including after return.
                 subprocess.run([app, "do", "space.new", json.dumps({"name":"Fictional keyboard review",
-                                "folder":str(base), "argv":[sys.executable, str(OUT / "input-receiver.py")]})],
+                                "folder":str(base), "argv":[sys.executable, str(OUT / "input-receiver.py"), str(home)]})],
                                env=env, capture_output=True, timeout=5, check=True)
                 subprocess.run([app, "do", "layout.switch", '{"name":"peek-review"}'], env=env, capture_output=True, timeout=5, check=True)
                 print("Isolated review app home: " + str(home), flush=True)

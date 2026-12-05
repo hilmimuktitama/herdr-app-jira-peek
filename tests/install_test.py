@@ -969,6 +969,65 @@ class AttachmentTests(unittest.TestCase):
         self.install(update=True, attach_layout='main')
         self.assertEqual((self.home / 'mods/tabs-jira-peek/main.js').read_text(), toolbar)
 
+    def sheet(self, mod='sheet-tabs', cloned_from=None):
+        # Minimal synthetic stand-in for the 0.1.19+ default layout and its sheet toolbar.
+        (self.home / 'layouts').mkdir(exist_ok=True)
+        directory = self.home / 'mods' / mod
+        directory.mkdir(parents=True)
+        self.toolbar = (ROOT / 'tests/fixtures/sheet-tabs.js').read_text()
+        (directory / 'main.js').write_text(self.toolbar)
+        (directory / 'sidebar.js').write_text((ROOT / 'tests/fixtures/sheet-sidebar.js').read_text())
+        metadata = {'place': 'none', 'title': 'Sheet tabs'}
+        if cloned_from:
+            metadata['cloned_from'] = {'name': cloned_from, 'version': '0.1.19'}
+        (directory / 'mod.json').write_text(json.dumps(metadata))
+        self.layout_text = (ROOT / 'tests/fixtures/sheet-layout.json').read_text()
+        if mod != 'sheet-tabs':
+            self.layout_text = self.layout_text.replace('"mod": "sheet-tabs"', '"mod": "%s"' % mod)
+        (self.home / 'layouts/main.json').write_text(self.layout_text)
+        (self.home / 'keys.json').write_text('{"global":{"f2":"fictional-action"}}')
+
+    def test_sheet_tabs_default_is_attached_inside_the_right_margin(self):
+        self.sheet()
+        self.install(attach_layout='main')
+        layout = json.loads((self.home / 'layouts/main-jira-peek.json').read_text())
+        source = json.loads(self.layout_text)
+        self.assertEqual(list(layout), list(source))
+        self.assertEqual((layout['title'], layout['options']), (source['title'], source['options']))
+        self.assertEqual(layout['children'][1]['children'][0]['content']['mod'], 'main-tabs-jira-peek')
+        ids = [child['id'] for child in layout['children'][1]['children'][1]['children']]
+        self.assertEqual(ids, ['sheet-left-margin', 'sheet', 'jira-peek', 'sheet-right-margin'])
+        toolbar = (self.home / 'mods/main-tabs-jira-peek/main.js').read_text()
+        self.assertIn('findNode(root, "jira-peek")', toolbar)
+        self.assertNotIn(' find(', toolbar)
+        self.assertIn('import { h_flex, Toggle } from "gpui-base";', toolbar)
+        self.assertTrue((self.home / 'mods/main-tabs-jira-peek/sidebar.js').is_file())
+        self.assertEqual((self.home / 'mods/sheet-tabs/main.js').read_text(), self.toolbar)
+        self.assertEqual((self.home / 'layouts/main.json').read_text(), self.layout_text)
+        generated = [self.home / 'layouts/main-jira-peek.json', self.home / 'mods/main-tabs-jira-peek/main.js',
+                     self.home / 'mods/main-tabs-jira-peek/sidebar.js', self.home / 'mods/main-tabs-jira-peek/mod.json']
+        before = [path.read_bytes() for path in generated]
+        self.install(update=True, attach_layout='main')
+        self.assertEqual([path.read_bytes() for path in generated], before)
+
+    def test_sheet_tabs_clone_is_recognized_and_unknown_toolbars_fail_closed(self):
+        self.sheet(mod='worktree-sheet', cloned_from='sheet-tabs')
+        self.assertEqual(installer.attachment_plan(self.home, 'main').name, 'main-jira-peek')
+        sheet = (ROOT / 'tests/fixtures/sheet-tabs.js').read_text()
+        patched = installer.integrate_toolbar(sheet, 'peek-sidebar')
+        self.assertEqual(installer.integrate_toolbar(sheet, 'peek-sidebar'), patched)
+        with self.assertRaises(installer.IntegrationError):
+            installer.integrate_toolbar(patched, 'peek-sidebar')
+        for broken in (
+                sheet.replace('panelIcons && enabled', 'enabled'),
+                sheet.replace('import { SIDEBAR, findNode }', 'import { SIDEBAR }'),
+                sheet.replace('findNode(root, SIDEBAR.id)', 'findNode(root, "sidebar")'),
+                sheet + '\n' + next(line for line in sheet.splitlines() if 'panelButton("changes"' in line) + '\n',
+                sheet.replace('const panelIcons = true;', 'const findNode = () => null;'),
+                '// unknown toolbar\n'):
+            with self.subTest(broken=broken[:40]), self.assertRaises(installer.IntegrationError):
+                installer.integrate_toolbar(broken, 'peek-sidebar')
+
     def test_attachment_reuses_existing_panel_id_and_width(self):
         self.stock('fictional-peek')
         source = self.home / 'layouts/main.json'

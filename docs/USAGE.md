@@ -284,8 +284,8 @@ Both remote sources show the connection and project scope. Pages contain at most
 rows. "Loaded" and "partial" describe this bounded list, not a Jira total. Details
 load through the existing reader. Returning to the list retains the selection and
 query and focuses the results. Each source retains its native list scroll handle;
-the stock host has no readable pixel-offset API, so exact scroll restoration across
-unmounts is not guaranteed. Terminal-only actions remain unavailable in remote
+the host exposes a readable scroll offset but no offset setter, so exact scroll
+restoration across unmounts is not guaranteed. Terminal-only actions remain unavailable in remote
 sources. Existing `search` focuses the visible filter or Search field; `back`
 additionally returns a remote reader to results.
 
@@ -321,9 +321,10 @@ the draft. Connection returns to the screen that opened it.
 
 ## Known limitations (full list)
 
-- On macOS arm64 with stock **herdr-app 0.1.18** and **herdr-core 0.1.22**, the
+- On macOS arm64 with stock **herdr-app 0.1.20** and **herdr-core 0.1.23**, the
   isolated native fixture passed, including native pointer checks of the header
-  More menu (open, outside press, reopen, Escape). A separate isolated pointer
+  More menu (open, outside press, reopen, Escape) and keyboard entry. On stock
+  **herdr-app 0.1.18** and **herdr-core 0.1.22**, a separate isolated pointer
   check, also with fictional data, passed for: the row menu opening with a
   right-click, completely visible at fonts 13 and 20, and closing with Escape;
   hover, drag up/down and click of the list resize handle; selection of the

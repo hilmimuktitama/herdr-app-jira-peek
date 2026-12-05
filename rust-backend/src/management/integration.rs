@@ -714,6 +714,11 @@ fn json_bytes(value: &Json, pretty: bool) -> Vec<u8> {
 
 const FIND: &str = "function find(node, id) {\n  if (node?.id === id) return node;\n  for (const child of node?.children ?? []) {\n    const found = find(child, id);\n    if (found) return found;\n  }\n  return null;\n}";
 const CHANGES: &str = "      .when(enabled.includes(\"changes\"), el => el.child(panelButton(\"changes\", \"Changes\", \"mods/changes/changes.svg\")))\n";
+// The `sheet-tabs` profile (herdr-app 0.1.19 and newer default layout).
+const SHEET_RENDER: &str = "  render(cx) {\n";
+const SHEET_ROOT: &str =
+    "    const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();";
+const SHEET_CHANGES: &str = "        .when(panelIcons && enabled.includes(\"changes\"), el => el.child(panelButton(\"changes\", \"Changes\", \"mods/changes/changes.svg\")))\n";
 fn string_literal(raw: &str, quote: u8) -> Result<String> {
     if !raw.contains('\\') {
         return Ok(raw.into());
@@ -835,6 +840,31 @@ fn toolbar_code(source: &str, decode_literals: bool) -> Result<(String, Vec<Stri
         literals,
     ))
 }
+/// The stock Changes control sits in the render chain; sheet-tabs nests it in
+/// one trailing `.child(h_flex()...)` call.
+fn changes_in_chain(
+    context: Option<&[usize]>,
+    render_scope: &[usize],
+    returned: usize,
+    position: usize,
+    code: &str,
+    sheet: bool,
+) -> bool {
+    let Some(context) = context else {
+        return false;
+    };
+    if !sheet {
+        return context == render_scope;
+    }
+    context.len() == render_scope.len() + 1
+        && context[..render_scope.len()] == *render_scope
+        && returned < context[render_scope.len()]
+        && context[render_scope.len()] < position
+        && code.as_bytes()[context[render_scope.len()]] == b'('
+        && code[..context[render_scope.len()]]
+            .trim_end()
+            .ends_with(".child")
+}
 /// Transform only the supported stock builder structure; ambiguous syntax,
 /// aliases and rebinding require manual integration. Relative imports and custom
 /// controls are retained verbatim. This is deliberately not a JavaScript engine.
@@ -842,7 +872,7 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     if source.len() as u64 > FILE_LIMIT {
         return Err(IntegrationError::Limit);
     }
-    let anchors = [
+    let stock = [
         FIND,
         "  render() {\n",
         "    const t = theme();",
@@ -850,10 +880,39 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
         "    const root = layout(), sidebar = find(root, \"sidebar\"), w = window();",
         CHANGES,
     ];
-    if anchors.iter().any(|a| source.matches(a).count() != 1) || source.contains("panel-jira-peek")
+    // `sheet-tabs` has no local `find`: its first anchor is the one relative
+    // import of `findNode`, which must appear exactly once.
+    let sidebar_import =
+        regex::Regex::new(r#"(?m)^import \{ ([A-Za-z0-9_, ]+) \} from "\./sidebar\.js";$"#)
+            .unwrap();
+    let sidebar_imports: Vec<_> = sidebar_import.captures_iter(source).collect();
+    let sheet_list = if sidebar_imports.len() == 1
+        && sidebar_imports[0][1]
+            .split(',')
+            .any(|s| s.trim() == "findNode")
     {
+        Some([
+            sidebar_imports[0].get(0).unwrap().as_str(),
+            SHEET_RENDER,
+            "    const t = theme();",
+            "    const stop = (_e, cx) => cx.stop_propagation();",
+            SHEET_ROOT,
+            SHEET_CHANGES,
+        ])
+    } else {
+        None
+    };
+    let matches = |list: &[&str]| list.iter().all(|a| source.matches(a).count() == 1);
+    let stock_ok = matches(&stock);
+    let sheet_ok = sheet_list.as_ref().is_some_and(|list| matches(list));
+    if stock_ok == sheet_ok || source.contains("panel-jira-peek") {
         return Err(IntegrationError::UnsupportedToolbar);
     }
+    let sheet = sheet_ok;
+    let anchors: [&str; 6] = match sheet_list {
+        Some(list) if sheet => list,
+        _ => stock,
+    };
     let base_re =
         regex::Regex::new(r#"(?m)^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-base";$"#).unwrap();
     let host_re =
@@ -936,14 +995,19 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     {
         return Err(IntegrationError::UnsupportedToolbar);
     }
-    let binding_re =
-        regex::Regex::new(r"\b(?:Toggle|find|h_flex|layout|run|settings|theme)\b").unwrap();
+    let binding_re = regex::Regex::new(if sheet {
+        r"\b(?:Toggle|find|findNode|h_flex|layout|run|settings|theme)\b"
+    } else {
+        r"\b(?:Toggle|find|h_flex|layout|run|settings|theme)\b"
+    })
+    .unwrap();
     let call_re = regex::Regex::new(r"^[ \t]*\(").unwrap();
     let toggle_re = regex::Regex::new(r"^[ \t]*\.[ \t]*new[ \t]*\(").unwrap();
     for binding in binding_re.find_iter(&code) {
         if (base_match.start()..base_match.end()).contains(&binding.start())
             || (host_match.start()..host_match.end()).contains(&binding.start())
-            || binding.start() == positions[0] + "function ".len()
+            || (sheet && (positions[0]..positions[0] + anchors[0].len()).contains(&binding.start()))
+            || (!sheet && binding.start() == positions[0] + "function ".len())
         {
             continue;
         }
@@ -964,9 +1028,17 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     let context = |position| contexts.get(&position).map(Vec::as_slice);
     if context(positions[0]) != Some(&[][..])
         || context(positions[1]) != Some(&render_scope[..1])
-        || positions[2..]
+        || positions[2..5]
             .iter()
             .any(|p| context(*p) != Some(render_scope.as_slice()))
+        || !changes_in_chain(
+            context(positions[5]),
+            &render_scope,
+            returned,
+            positions[5],
+            &code,
+            sheet,
+        )
         || context(returned) != Some(render_scope.as_slice())
         || *positions[2..5].iter().max().unwrap() >= returned
         || returned >= positions[5]
@@ -977,7 +1049,7 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     {
         return Err(IntegrationError::UnsupportedToolbar);
     }
-    let toggle = r#"      .when(!!find(root, PANEL_ID), el => {
+    let mut toggle = r#"      .when(!!find(root, PANEL_ID), el => {
         const peek = find(root, PANEL_ID);
         return el.child(Toggle.new("panel-jira-peek")
           .accessibility_label("Jira Peek").pressed(!peek.hidden)
@@ -988,8 +1060,18 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
           .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
       })
 "#
-    .replace("PANEL_ID", &quoted(panel_id));
-    let mut toolbar = source.replace(CHANGES, &format!("{CHANGES}{toggle}"));
+    .to_owned();
+    if sheet {
+        // The sheet toolbar's chain is indented two spaces deeper and has no local `find`.
+        toggle = toggle
+            .replace("find(", "findNode(")
+            .lines()
+            .map(|line| format!("  {line}\n"))
+            .collect();
+    }
+    let toggle = toggle.replace("PANEL_ID", &quoted(panel_id));
+    let changes = anchors[5];
+    let mut toolbar = source.replace(changes, &format!("{changes}{toggle}"));
     if !imported(&base[1], "Toggle") {
         toolbar.insert_str(base.get(1).unwrap().end(), ", Toggle");
     }
@@ -1097,16 +1179,19 @@ fn toolbar_node(app_home: &Path, source: &mut LayoutSource) -> Result<Vec<usize>
         let Some(name) = mod_name(node).filter(|name| valid_name(name, 100)) else {
             continue;
         };
-        let mut candidate = name == "tabs" || node.get("id").and_then(Json::string) == Some("tabs");
+        let mut candidate = matches!(name, "tabs" | "sheet-tabs")
+            || node.get("id").and_then(Json::string) == Some("tabs");
         if !candidate && name != "jira-peek" {
             let metadata = app_home.join("mods").join(name).join("mod.json");
             let snapshot = optional_snapshot(&metadata)?;
             if let Some(snapshot) = &snapshot {
-                candidate = parse_json(&snapshot.bytes)?
-                    .get("cloned_from")
-                    .and_then(|v| v.get("name"))
-                    .and_then(Json::string)
-                    == Some("tabs");
+                candidate = matches!(
+                    parse_json(&snapshot.bytes)?
+                        .get("cloned_from")
+                        .and_then(|v| v.get("name"))
+                        .and_then(Json::string),
+                    Some("tabs" | "sheet-tabs")
+                );
             }
             if source
                 .inputs
@@ -1229,8 +1314,14 @@ pub fn plan_attachment(
             unreachable!()
         };
         let mut path = bodies[0].clone();
-        path.push(children.len());
-        children.push(parse_json(br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"content":{"mod":"jira-peek"}}"#)?);
+        let panel = parse_json(br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"content":{"mod":"jira-peek"}}"#)?;
+        // Keep the block inside the sheet margins of the 0.1.19+ default layout.
+        let before_margin = children
+            .last()
+            .is_some_and(|c| c.get("id").and_then(Json::string) == Some("sheet-right-margin"));
+        let index = children.len() - usize::from(before_margin);
+        children.insert(index, panel);
+        path.push(index);
         path
     };
     let panel = node_at(&source.layout, &panel_path);

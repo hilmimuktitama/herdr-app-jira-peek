@@ -11,6 +11,9 @@ use std::{
     process::{Command, Stdio},
 };
 const TOOLBAR: &str = include_str!("../../tests/fixtures/tabs.js");
+const SHEET_TOOLBAR: &str = include_str!("../../tests/fixtures/sheet-tabs.js");
+const SHEET_SIDEBAR: &str = include_str!("../../tests/fixtures/sheet-sidebar.js");
+const SHEET_LAYOUT: &str = include_str!("../../tests/fixtures/sheet-layout.json");
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -716,4 +719,119 @@ fn diagnosis_bundle_states_unsupported_partial_and_explicit_source() {
     assert!(report.unsupported.is_some());
     assert!(!report.rendering_verified);
     assert_eq!(tree(h), before);
+}
+
+fn sheet_fixture(clone: bool) -> tempfile::TempDir {
+    let home = temp();
+    let h = home.path();
+    let (name, layout) = if clone {
+        (
+            "worktree-sheet",
+            SHEET_LAYOUT.replace("\"mod\": \"sheet-tabs\"", "\"mod\": \"worktree-sheet\""),
+        )
+    } else {
+        ("sheet-tabs", SHEET_LAYOUT.to_owned())
+    };
+    write(h, &format!("mods/{name}/main.js"), SHEET_TOOLBAR);
+    write(h, &format!("mods/{name}/sidebar.js"), SHEET_SIDEBAR);
+    let metadata = if clone {
+        r#"{"place":"none","title":"Sheet tabs","cloned_from":{"name":"sheet-tabs","version":"0.1.19"}}"#
+    } else {
+        r#"{"place":"none","title":"Sheet tabs"}"#
+    };
+    write(h, &format!("mods/{name}/mod.json"), metadata);
+    write(h, "layouts/main.json", layout);
+    write(h, "keys.json", r#"{"global":{"f2":"fictional-action"}}"#);
+    home
+}
+#[test]
+fn sheet_tabs_default_and_clone_match_oracle_and_sit_inside_the_right_margin() {
+    for clone in [false, true] {
+        let home = sheet_fixture(clone);
+        let h = home.path();
+        let before = tree(h);
+        let plan = assert_plan_parity(h, "main");
+        let layout: Value = serde_json::from_slice(
+            plan.files()
+                .iter()
+                .find(|(path, _)| path.ends_with("layouts/main-jira-peek.json"))
+                .unwrap()
+                .1,
+        )
+        .unwrap();
+        let source: Value = serde_json::from_str(SHEET_LAYOUT).unwrap();
+        assert_eq!(layout["title"], source["title"]);
+        assert_eq!(layout["options"], source["options"]);
+        assert_eq!(
+            layout["children"][1]["children"][0]["content"]["mod"],
+            "main-tabs-jira-peek"
+        );
+        let ids: Vec<_> = layout["children"][1]["children"][1]["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "sheet-left-margin",
+                "sheet",
+                "jira-peek",
+                "sheet-right-margin"
+            ]
+        );
+        let toolbar = String::from_utf8(
+            plan.files()
+                .iter()
+                .find(|(path, _)| path.ends_with("mods/main-tabs-jira-peek/main.js"))
+                .unwrap()
+                .1
+                .clone(),
+        )
+        .unwrap();
+        assert!(toolbar.contains("findNode(root, \"jira-peek\")"));
+        assert!(!toolbar.contains(" find("));
+        assert!(plan
+            .files()
+            .keys()
+            .any(|path| path.ends_with("mods/main-tabs-jira-peek/sidebar.js")));
+        // Planning is read-only and repeatable.
+        assert_eq!(tree(h), before);
+        assert_eq!(
+            plan_attachment(h, "main", true).unwrap().files(),
+            plan.files()
+        );
+    }
+}
+#[test]
+fn sheet_toolbar_transform_matches_oracle_and_fails_closed() {
+    let patched = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar").unwrap();
+    let expected = oracle(
+        "toolbar",
+        json!({"source":SHEET_TOOLBAR,"panel":"peek-sidebar"}),
+    );
+    assert_eq!(patched, expected["value"].as_str().unwrap());
+    assert!(integrate_toolbar(&patched, "peek-sidebar").is_err());
+    let changes = SHEET_TOOLBAR
+        .lines()
+        .find(|line| line.contains("panelButton(\"changes\""))
+        .unwrap()
+        .to_owned()
+        + "\n";
+    let broken = [
+        SHEET_TOOLBAR.replace("panelIcons && enabled", "enabled"),
+        SHEET_TOOLBAR.replace("import { SIDEBAR, findNode }", "import { SIDEBAR }"),
+        SHEET_TOOLBAR.replace("findNode(root, SIDEBAR.id)", "findNode(root, \"sidebar\")"),
+        format!("{SHEET_TOOLBAR}\n{changes}"),
+        SHEET_TOOLBAR.replace("const panelIcons = true;", "const findNode = () => null;"),
+        "// unknown toolbar\n".to_owned(),
+    ];
+    for source in broken {
+        assert_eq!(
+            oracle("toolbar", json!({"source":source,"panel":"peek-sidebar"}))["ok"],
+            false
+        );
+        assert!(integrate_toolbar(&source, "peek-sidebar").is_err());
+    }
 }

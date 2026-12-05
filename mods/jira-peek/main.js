@@ -83,10 +83,31 @@ function hostVersionAtLeast(value, minimum) {
   return true;
 }
 
+// Compact age of an agent state change ("<1m", "4m", "3h", "2d"). A clock that
+// ran slightly ahead of the host counts as just now.
+function agentAgeLabel(elapsedMs) {
+  const minutes = Math.floor(Math.max(0, elapsedMs) / 60000);
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+}
+
 // Reader prose is rendered through TextView so native drag-selection and
 // Cmd+C/Ctrl+C work. HTML is the only TextView format that preserves plain
-// text exactly: escaping prevents issue text from becoming markup, and <pre>
-// keeps its whitespace. Markdown would reinterpret the issue as formatting.
+// text structure without reinterpreting it: escaping prevents issue text from
+// becoming markup, and Markdown would reinterpret the issue as formatting.
+// herdr-app 0.1.19+ renders <pre> as a grey monospace code block, so the text
+// is laid out as proportional prose instead: blank-line-separated blocks are
+// joined with <br><br> inside one <div> (a <p> adds half-line margins that
+// do not match the old gallery; <div> and <br> were checked natively on
+// herdr-app 0.1.20), single newlines become <br>, tabs expand to 4-column tab
+// stops, and indentation or runs of 2+ spaces alternate &nbsp; with a normal space so
+// they stay visible yet can still wrap. Single spaces stay normal.
+// Trade-off: native Cmd+C copies a &nbsp; as U+00A0, which cannot be
+// normalized, so &nbsp; is limited to indentation and multi-space runs. Copy
+// quote normalizes U+00A0 back to a space. Copy issue and Copy as Markdown are
+// built from model data, not this HTML. An empty value renders as <div></div>.
 function escapeReaderText(value) {
   return String(value ?? "")
     .replace(/\r\n?/g, "\n")
@@ -98,7 +119,26 @@ function escapeReaderText(value) {
     .replace(/'/g, "&#39;");
 }
 
-function readerTextHtml(value) { return `<pre>${escapeReaderText(value)}</pre>`; }
+function expandReaderTabs(line) {
+  let out = "";
+  for (const ch of line) {
+    if (ch === "\t") out += " ".repeat(4 - (Array.from(out).length % 4));
+    else out += ch;
+  }
+  return out;
+}
+
+function readerTextHtml(value) {
+  const blocks = [];
+  let current = [];
+  for (const raw of String(value ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+    const line = escapeReaderText(expandReaderTabs(raw));
+    if (!line.trim()) { if (current.length) blocks.push(current); current = []; continue; }
+    current.push(line.replace(/^ +| {2,}/g, run => Array.from(run, (_c, i) => (i % 2 === 0 ? "&nbsp;" : " ")).join("")));
+  }
+  if (current.length) blocks.push(current);
+  return blocks.length ? `<div>${blocks.map(block => block.join("<br>")).join("<br><br>")}</div>` : "<div></div>";
+}
 
 // Comment bodies have no stable Jira ID in Peek's projection. Index plus a
 // content digest keeps duplicate identical comments distinct while changing
@@ -437,6 +477,25 @@ export default class JiraPeek extends View {
     // blue. Keep the custom list container and let / reach the filter.
     if (!this.regionRingPersistent()) { this.handle.focus(); return; }
     this.searchInput().focus();
+  }
+
+  // Back acts only when a view, panel or discovery mode can close.
+  backWouldAct() {
+    return !!(this.helpTopic || this.setup || this.fieldEditor || this.connectionSettings || this.moreOpen || this.model.mode);
+  }
+
+  // Host mouse "back" button (hosts without it never call this). Same path and
+  // guards as the `back` command; "forward" is not bound (no forward history).
+  bindMouseBack(el) {
+    if (typeof el?.on_mouse_down !== "function") return el;
+    // An older host may reject the button name; keep the panel working then.
+    try { return el.on_mouse_down("back", (_e, cx) => this.mouseBack(cx)) || el; } catch { return el; }
+  }
+
+  mouseBack(cx) {
+    if (this.linkPreview || !this.backWouldAct()) return;
+    cx.stop_propagation();
+    this.handleCommand("back", cx);
   }
 
   handleCommand(command, cx) {
@@ -1614,14 +1673,18 @@ export default class JiraPeek extends View {
     this.readerScroll = null;
     this.discoveryInput?.release?.();
     this.liveTimer?.cancel(); this.liveTimer = null; this.liveWait = null; this.live = false;
+    this.ageTimer?.cancel(); this.ageTimer = null;
   }
 
   interact() {
     this.clearFocus = null; this.previewFocus = null; this.lastInteraction = this.now();
     if (!this.regionRingPersistent()) this.focusPulseUntil = this.now() + 1500;
   }
+  // Unfocused (active) or not presented (visible: minimized, hidden, covered,
+  // other Space). `visible` is absent before the host reports it; a null
+  // window or a missing field never pauses.
   windowIsInactive() {
-    try { return herdr.window?.()?.active === false; } catch { return false; }
+    try { const win = herdr.window?.(); return win?.active === false || win?.visible === false; } catch { return false; }
   }
 
   scheduleLive(cx) {
@@ -2510,7 +2573,11 @@ export default class JiraPeek extends View {
           .when(!!info.status, chip => chip.child(div().id("jira-pinned-source-dot")
             .size(6).min_w(6).min_h(6).flex_none().rounded(3)
             .bg(t[info.status] || t.muted)))
-          .child(div().min_w(0).truncate().child(info.label)));
+          .child(div().min_w(0).truncate().child(info.label))
+          // Guard, Card, compact Split and panels under 28u (the narrow-Stack
+          // breakpoint) drop the age so it cannot starve the label.
+          .when(this.showAgentAge(info), chip => chip.child(div().id("jira-pinned-source-age").flex_none()
+            .child(`${info.status ? `${info.status} · ` : ""}${info.age}`))));
       })
       .when(listVisible, el => el.child(h_flex().id("jira-filter-bar").w_full().min_w(0).h(this.filterHeight).items_center()
         .child(this.renderSearch(t).flex_1())))
@@ -2552,7 +2619,28 @@ export default class JiraPeek extends View {
     const invokeRun = typeof herdr.run === "function" ? herdr.run : (typeof run === "function" ? run : null);
     const canFocus = !!(focusArgs && invokeRun && (pane || agent));
     const tooltip = canFocus ? `Source: ${sourceLabel} · Click to focus` : `Source: ${sourceLabel}`;
-    return { label, status, focusArgs, invokeRun, canFocus, tooltip };
+    // herdr-app 0.1.19 adds `since` (epoch ms, null on older or remote cores).
+    const age = typeof agent?.since === "number" && Number.isFinite(agent.since)
+      ? agentAgeLabel(this.now() - agent.since) : "";
+    return { label, status, age, focusArgs, invokeRun, canFocus, tooltip };
+  }
+
+  showAgentAge(info) {
+    if (!info.age || this.compactChrome || ["guard", "card"].includes(this.presentation) ||
+        this.width < 28 * settings().ui_font_size) return false;
+    this.armAgeTimer();
+    return true;
+  }
+
+  // One pending minute tick keeps a shown age current. Render re-arms it; it is
+  // not armed while the window is inactive or the panel is closed.
+  armAgeTimer() {
+    const cx = this.renderCx;
+    if (this.ageTimer || this.closed || !cx?.timer?.after || this.windowIsInactive()) return;
+    this.ageTimer = cx.timer.after(60000, cx => {
+      this.ageTimer = null;
+      if (!this.closed) cx.notify();
+    });
   }
 
   renderSourceAction(t) {
@@ -3411,7 +3499,7 @@ export default class JiraPeek extends View {
     const issueAction = ISSUE_ACTIONS.has(id);
     if (iconOnly && focus.is_focused()) this.focusCaption = focusLabel;
     const toggle = Toggle.new(id).track_focus(focus).tab_index(0).tab_stop(!disabled).accessibility_label(label)
-      .when(!!help, el => el.tooltip(help)).pressed(!!pressed).disabled(disabled)
+      .pressed(!!pressed).disabled(disabled)
       .when(!disabled, el => el.cursor_pointer())
       .when(row, el => el.w_full().h(rowHeight).min_h(rowHeight).flex_none().px(8).rounded(5))
       .when(!row && !iconOnly, el => el.px(quiet ? 4 : 9).py(6).min_h(32).rounded(6).border_1()
@@ -3437,7 +3525,7 @@ export default class JiraPeek extends View {
         .child(div().min_w(0).flex_1().truncate().child(title))
         .when(!!trailing, el => el.child(div().flex_none().text_color(pressed && !disabled ? t.accent : t.muted).child(trailing)))
         .when(!!trailingIcon, el => el.child(svg(`${ROOT}/icons/${trailingIcon}.svg`).size(16).flex_none().text_color(t.muted))) : title);
-    // herdr-app 0.1.10 doesn't forward Toggle tooltips; a supported div owns the help text.
+    // hosts through herdr-app 0.1.20 do not forward Toggle tooltips; a supported div owns the help text.
     return div().flex_none().when(row, el => el.w_full().h(rowHeight))
       .when(!disabled, el => el.cursor_pointer())
       .when(!!help, el => el.tooltip(help)).child(toggle);
@@ -3472,7 +3560,8 @@ export default class JiraPeek extends View {
   handleReaderSelectionChange(blockId, scope, selection, context, cx) {
     if (this.closed) return;
     const raw = typeof selection?.text === "string" ? selection.text : "";
-    const text = raw.replace(/\r\n?/g, "\n").trim();
+    // Native selections copy a reader &nbsp; as U+00A0; quote text uses spaces.
+    const text = raw.replace(/\r\n?/g, "\n").replace(/\u00a0/g, " ").trim();
     if (!text) {
       if (this.readerSelection?.blockId === blockId) {
         this.readerSelection = null;
@@ -4245,6 +4334,7 @@ export default class JiraPeek extends View {
   }
 
   render(cx) {
+    this.renderCx = cx;
     this.surfaceWorkPending = true;
     this.focusCaption = "";
     this.syncDisclosures();
@@ -4273,7 +4363,7 @@ export default class JiraPeek extends View {
     // Prefer the host's elevated panel role. Some themes name only surface or
     // chrome; skip any role that would paint the terminal fill unchanged.
     const surfaceFill = [t.raised, t.surface, t.chrome].find(color => color && color !== t.background) || t.background;
-    const root = v_flex().id("jira-peek").relative().size_full().min_h(0).min_w(0).overflow_hidden()
+    const root = this.bindMouseBack(v_flex().id("jira-peek").relative().size_full().min_h(0).min_w(0).overflow_hidden()
       .bg(compactSurface ? surfaceFill : t.background).text_color(t.foreground).text_size(settings().ui_font_size)
       .when(compactSurface, el => el.border_1().border_color(t.border).rounded(12).shadow_sm())
       .track_focus(this.rootFocus)
@@ -4326,7 +4416,7 @@ export default class JiraPeek extends View {
       .on_key_down((e, cx) => {
         this.keyDown(e, cx, context);
       })
-      .on_mouse_down_out((_e, cx) => cx.notify())
+      .on_mouse_down_out((_e, cx) => cx.notify()))
       .child(this.renderHeader(t));
 
     const auxiliary = !!(this.helpTopic || this.setup || this.connectionSettings || this.fieldEditor || (this.moreOpen && config));
@@ -5692,6 +5782,7 @@ export default class JiraPeek extends View {
         this.restoreReaderScrollPending = false;
         if (!singleScroll && saved && saved.epoch === this.epoch && saved.source === this.model.source &&
             saved.key === selected && saved.offset?.y > 0) {
+          // No stock host through 0.1.20 provides these setters; kept for forward compatibility.
           if (typeof this.readerScroll?.scroll_to_offset === "function") this.readerScroll.scroll_to_offset(saved.offset);
           else if (typeof this.readerScroll?.set_offset === "function") this.readerScroll.set_offset(saved.offset);
         }

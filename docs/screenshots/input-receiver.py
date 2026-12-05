@@ -9,7 +9,9 @@ import termios
 import time
 import tty
 
-home = Path(os.environ["HERDR_APP_HOME"])
+# hc 0.1.23 starts terminals with a clean environment, so the isolated app
+# home arrives as argv[1]; the environment is only a fallback for manual runs.
+home = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ["HERDR_APP_HOME"])
 original = termios.tcgetattr(sys.stdin.fileno())
 last = ""
 try:

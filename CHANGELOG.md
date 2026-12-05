@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+## 0.19.0 experimental — 2026-12-05
+
+- Issue text reads as normal prose again on herdr-app 0.1.19+, which renders
+  `<pre>` as a grey monospace code block. Paragraphs, line breaks, indentation
+  and runs of spaces are kept; Copy quote turns copied non-breaking spaces back
+  into normal spaces.
+- The mouse back button now acts like Back, anywhere in the panel, when Back
+  would close a screen or return from My work or Search.
+- Auto-refresh also pauses while the window is not visible (minimized, hidden,
+  covered or on another Space) and refreshes a stale issue when it returns.
+- The pinned terminal chip shows how long the agent has been in its current
+  state (for example `done · 4m`) on herdr-app 0.1.19 and newer.
+- `--attach` and repair now accept the `sheet-tabs` toolbar of the herdr-app
+  0.1.19+ default layout, and place a new Jira Peek block inside the sheet
+  margins.
+- Drop the redundant Toggle tooltip that herdr-app 0.1.20 logged as a warning;
+  the wrapper already shows the help text.
+- Correct the docs on scroll position: the host lets the mod read the offset but
+  has no way to set it, so exact scroll restoration is still not possible.
+- The native screenshot rig passes the isolated app home to its fictional
+  terminal as an argument, so it works with herdr-core 0.1.23, which starts
+  terminals with a clean environment.
+- The native screenshot rig no longer stops with `StopIteration` on the
+  herdr-app 0.1.20 stock layout, which nests `main` inside `sheet`.
+
+Compatibility: herdr-app 0.1.10 is still the minimum. The age on the terminal
+chip needs herdr-app 0.1.19 or newer; older hosts show the chip without it.
+
 ## 0.18.2 experimental — 2026-12-02
 
 - Stop the issue list from jumping when you click another issue while a filter

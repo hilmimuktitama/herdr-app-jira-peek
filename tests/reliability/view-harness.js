@@ -104,7 +104,8 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
       const node = element(id);
       node.properties.textViewHtml = html;
       node.properties.textViewText = String(html)
-        .replace(/^<pre>/, "").replace(/<\/pre>$/, "")
+        .replace(/^<div>/, "").replace(/<\/div>$/, "").replace(/<br><br>/g, "\n\n").replace(/<br>/g, "\n")
+        .replace(/&nbsp;/g, "\u00a0")
         .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
         .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
       node.child(node.properties.textViewText);

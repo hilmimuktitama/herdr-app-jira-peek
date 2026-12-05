@@ -1,0 +1,17 @@
+{
+  "id": "root",
+  "type": "row",
+  "title": "Fictional sheet",
+  "options": {"gap": {"kind": "choice", "default": "off", "choices": [{"value": "off", "label": "Off"}]}},
+  "children": [
+    {"id": "sidebar", "type": "block", "content": {"mod": "fictional-side"}},
+    {"id": "work", "type": "column", "children": [
+      {"id": "tabs", "type": "block", "size": {"px": 46}, "content": {"mod": "sheet-tabs"}},
+      {"id": "work-body", "type": "row", "children": [
+        {"id": "sheet-left-margin", "type": "row", "size": {"px": 8}, "hidden": true},
+        {"id": "sheet", "type": "row", "children": [{"id": "main", "type": "block"}]},
+        {"id": "sheet-right-margin", "type": "row", "size": {"px": 8}}
+      ]}
+    ]}
+  ]
+}

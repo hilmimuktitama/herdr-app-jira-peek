@@ -11,7 +11,7 @@ const code = readFileSync(new URL("../mods/jira-peek/main.js", import.meta.url),
 function harness(focusableHost = false, cacheRetained = false, options = {}) {
   const elements = new Map();
   const host = { settings: { ui_font_size: 13, font_size: 14, zoom: 1 }, focus: null, panes: [], agents: [], terminals: [], runs: [], urls: [], clipboard: [], traversal: [], rendererHighlights: [], textViews: [], scrollHandles: [], folder: Promise.resolve(null), keys: [],
-    checking: options.checking === true, windowActive: options.windowActive !== false,
+    checking: options.checking === true, windowActive: options.windowActive !== false, windowVisible: options.windowVisible,
     hostVersion: options.hostVersion !== undefined ? options.hostVersion : focusableHost ? "0.1.16" : "0.1.10",
     checkingApi: options.checkingApi !== false, windowApi: options.windowApi !== false,
     execs: [], folderWatches: [], storageWrites: [] };
@@ -49,6 +49,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
         else if (property.startsWith("on_")) {
           if (property === "on_mouse_down") {
             if (options.rightClickApi === false && args[0] === "right") return node;
+            if (options.backButtonApi === false && args[0] === "back") throw new Error("unknown mouse button");
             state.mouseDown[args[0]] = args[1];
           }
           state.events[property] = ["on_mouse_down", "on_mouse_up"].includes(property) ? args[1] : args[0];
@@ -114,7 +115,8 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
       const node = element(id);
       node.properties.textViewHtml = html;
       node.properties.textViewText = String(html)
-        .replace(/^<pre>/, "").replace(/<\/pre>$/, "")
+        .replace(/^<div>/, "").replace(/<\/div>$/, "").replace(/<br><br>/g, "\n\n").replace(/<br>/g, "\n")
+        .replace(/&nbsp;/g, "\u00a0")
         .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
         .replace(/&#39;/g, "'").replace(/&amp;/g, "&");
       node.child(node.properties.textViewText);
@@ -188,7 +190,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
   api.herdr.keys = options.keysApi === false ? undefined : () => host.keys;
   api.herdr.checking = host.checkingApi ? () => host.checking : undefined;
   api.herdr.updates = host.hostVersion === null ? undefined : () => ({ app: { version: host.hostVersion, ready: null, updates: true }, core: { version: null }, checking: false });
-  api.herdr.window = host.windowApi ? () => ({ platform: "macos", titlebar: "system", buttons: true, maximized: false, fullscreen: false, active: host.windowActive }) : undefined;
+  api.herdr.window = host.windowApi ? () => ({ platform: "macos", titlebar: "system", buttons: true, maximized: false, fullscreen: false, active: host.windowActive, ...(host.windowVisible === undefined ? {} : { visible: host.windowVisible }) }) : undefined;
   host.shared = new Map();
   api.herdr.shared = key => host.shared.get(key);
   api.herdr.setShared = (key, value) => host.shared.set(key, value);
@@ -3226,7 +3228,10 @@ test("session titles stay out of the reader and Options; source identity is avai
     assert.equal(texts.includes("Keeping this terminal"), false, "Options must not duplicate the reader marker");
     assert.deepEqual(childText(optionsRender.get("pin")), ["Keep this terminal", kind !== "ordinary" ? "On" : "Off"]);
     const source = kind === "manual" ? "Manual Jira lookup" : kind === "missing" ? "No terminal selected" : title;
-    assert.ok(optionsRender.get("pin").properties.tooltip?.[0]?.includes(source), "Keep this terminal help retains optional source identity");
+    const pin = optionsRender.get("pin");
+    assert.equal(pin.properties.tooltip, undefined, "the Toggle itself carries no tooltip; hosts do not forward it");
+    const owner = descendants(optionsRender.get("jira-peek")).find(node => node.childNodes?.includes(pin));
+    assert.ok(owner.properties.tooltip?.[0]?.includes(source), "Keep this terminal help on the wrapper retains optional source identity");
   }
 });
 
@@ -5392,6 +5397,49 @@ test("inactive windows skip refreshes without consuming idle time and refresh on
   assert.equal(refreshed, 2, "the normal one-minute cadence still applies");
 });
 
+test("hidden windows (visible false) pause refresh like inactive ones; absent visible never pauses", () => {
+  const h = harness(); h.view.demo = false; h.view.live = true; h.view.autoRefreshPreference = true;
+  let now = 1_000_000; h.view.now = () => now; h.view.lastInteraction = now; h.view.lastLiveAttempt = 0;
+  let refreshed = 0; h.view.refresh = () => { refreshed++; };
+  h.view.scheduleLive(h.cx);
+  const tick = () => h.host.timers.findLast(timer => timer.ms === 60000).fire();
+  h.host.windowVisible = false;
+  now += 10 * 60000; tick();
+  assert.equal(refreshed, 0); assert.equal(h.view.lastLiveAttempt, 0);
+  assert.equal(h.view.live, true); assert.equal(h.view.idlePaused, false);
+  h.host.windowVisible = true; tick();
+  assert.equal(refreshed, 1, "becoming visible refreshes the stale issue once");
+  assert.equal(h.view.lastInteraction, now);
+  // A host that reports no `visible` field (before 0.1.18) keeps the old behavior.
+  const old = harness(); old.view.demo = false; old.view.live = true;
+  let t2 = 1_000_000; old.view.now = () => t2; old.view.lastInteraction = t2;
+  old.view.scheduleLive(old.cx);
+  assert.equal(old.view.windowIsInactive(), false);
+  t2 += 5 * 60000; old.host.timers.findLast(timer => timer.ms === 60000).fire();
+  assert.equal(old.view.idlePaused, true);
+});
+
+test("mouse back button acts like the back command only when Back would act", () => {
+  const h = harness();
+  const press = () => { const node = h.render().get("jira-peek"); assert.equal(typeof node.mouseDown.back, "function"); node.mouseDown.back({}, h.cx); };
+  assert.equal(h.render().get("jira-peek").mouseDown.forward, undefined, "forward is not bound");
+  h.cx.stopped = false; press();
+  assert.equal(h.cx.stopped, false, "nothing to close: the event is not consumed");
+  openOptions(h); assert.equal(h.view.moreOpen, true);
+  const cx = { ...h.cx, stopped: false, stop_propagation() { this.stopped = true; } };
+  h.render().get("jira-peek").mouseDown.back({}, cx);
+  assert.equal(cx.stopped, true, "an acting press consumes the event");
+  assert.equal(h.view.moreOpen, false);
+  h.view.openHelp(h.cx); assert.ok(h.view.helpTopic);
+  h.view.linkPreview = { url: "https://example.invalid" };
+  press(); assert.ok(h.view.helpTopic, "a link preview owns input");
+  h.view.linkPreview = null;
+  press(); assert.equal(h.view.helpTopic, null);
+  // Older hosts that reject the button name keep the panel rendering.
+  const legacy = harness(false, false, { backButtonApi: false });
+  assert.doesNotThrow(() => legacy.render());
+});
+
 test("hosts without a window API keep the existing idle refresh behavior", () => {
   const h = harness(false, false, { windowApi: false }); h.view.demo = false; h.view.live = true;
   let now = 1_000_000; h.view.now = () => now; h.view.lastInteraction = now;
@@ -7186,18 +7234,59 @@ test("reader prose is escaped into selectable HTML TextView blocks without markd
   const dangerous = '<script>alert("x")</script> &amp; "quotes" \u0000\r\nline\tend';
   h.view.model.accept({ ...issue, description: dangerous });
   const { text } = pressReaderText(h, node => node.properties.textViewText?.includes("<script>"));
-  assert.ok(text.properties.textViewHtml.startsWith("<pre>"));
-  assert.ok(text.properties.textViewHtml.endsWith("</pre>"));
+  assert.ok(text.properties.textViewHtml.startsWith("<div>"));
+  assert.ok(text.properties.textViewHtml.endsWith("</div>"));
+  assert.equal(text.properties.textViewHtml.includes("<pre>"), false);
   assert.ok(text.properties.textViewHtml.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"));
   assert.ok(text.properties.textViewHtml.includes("&amp;amp;"), "literal entities are escaped once");
   assert.equal(text.properties.textViewHtml.includes("\u0000"), false);
   assert.equal(text.properties.textViewHtml.includes("\r"), false);
-  assert.ok(text.properties.textViewHtml.includes("\n"));
-  assert.ok(text.properties.textViewHtml.includes("\t"));
+  assert.ok(text.properties.textViewHtml.includes("<br>"), "single newline becomes <br>");
+  assert.equal(text.properties.textViewHtml.includes("\n"), false);
+  assert.equal(text.properties.textViewHtml.includes("\t"), false);
   assert.equal(text.properties.selectable[0], true);
   assert.equal(text.properties.scrollable[0], false);
   assert.ok(text.properties.textViewText.includes("<script>"));
   assert.ok(text.properties.textViewText.includes("&amp;"));
+});
+
+test("readerTextHtml lays text out as proportional prose and keeps structure", () => {
+  const h = harness();
+  const key = h.view.model.current.selected;
+  const issue = h.view.model.details.get(key);
+  const html = value => {
+    h.view.model.accept({ ...issue, description: value });
+    h.render();
+    const view = h.host.textViews.filter(node => node.nativeId.endsWith("-description")).at(-1);
+    return view?.properties.textViewHtml;
+  };
+  assert.equal(html("one\n\ntwo\nthree"), "<div>one<br><br>two<br>three</div>");
+  assert.equal(html("a\r\nb\rc"), "<div>a<br>b<br>c</div>");
+  assert.equal(html("a\n\n\n  \n\nb"), "<div>a<br><br>b</div>", "blank and whitespace-only lines separate paragraphs");
+  assert.equal(html("a b  c"), "<div>a b&nbsp; c</div>", "single spaces stay normal, runs alternate");
+  assert.equal(html("a     b"), "<div>a&nbsp; &nbsp; &nbsp;b</div>");
+  assert.equal(html(" x"), "<div>&nbsp;x</div>");
+  assert.equal(html("    x"), "<div>&nbsp; &nbsp; x</div>");
+  assert.equal(html("a\tb"), "<div>a&nbsp; &nbsp;b</div>", "tabs reach the next 4-column stop");
+  assert.equal(html("\tx"), "<div>&nbsp; &nbsp; x</div>");
+  assert.equal(html("ab\tc"), "<div>ab&nbsp; c</div>");
+  assert.equal(html("trailing  \nnext"), "<div>trailing&nbsp; <br>next</div>");
+  assert.equal(html("<script>alert(1)</script>"), "<div>&lt;script&gt;alert(1)&lt;/script&gt;</div>");
+  assert.equal(html("&lt;b&gt; & \"'"), "<div>&amp;lt;b&amp;gt; &amp; &quot;&#39;</div>", "entities round-trip as literal text");
+  assert.equal(html("a\u0000b"), "<div>ab</div>");
+  assert.equal(/<(?!\/?(div|br)>)/.test(html("<img src=x onerror=1>\n<br>")), false, "only div and br tags are emitted");
+});
+
+test("Copy quote turns a copied &nbsp; (U+00A0) back into a normal space", () => {
+  const h = harness();
+  const key = h.view.model.current.selected;
+  const issue = h.view.model.details.get(key);
+  h.view.model.accept({ ...issue, description: "if x:\n    y" });
+  h.render();
+  const text = h.host.textViews.filter(node => node.nativeId.endsWith("-description")).at(-1);
+  text.events.on_selection_change({ text: "if x:\n\u00a0\u00a0 \u00a0y" }, h.cx);
+  assert.equal(h.view.readerSelection.text, "if x:\n    y");
+  assert.equal(h.view.formatQuoteSelection(h.view.readerSelection.text, key), `> if x:\n>     y\n(${key})`);
 });
 
 test("reader TextView ids are issue and field keyed, stable across frames, and never reused across issues", () => {
@@ -8771,6 +8860,61 @@ test("reader selection surfaces Copy quote (KEY), preserves Cmd+C, and respects 
   const legacyView = legacy.host.textViews.find(node => node.nativeId.endsWith("-description"));
   assert.equal(legacyView.events.on_selection_change, undefined);
   assert.equal(legacy.render().has("copy-quote"), false);
+});
+
+test("pinned source chip shows a compact agent state age only when since is a number", () => {
+  const h = harness(); h.view.demo = false;
+  const now = 5_000_000_000; h.view.now = () => now;
+  h.host.theme = { ...h.host.theme, done: "#58a6ff" };
+  h.host.panes = [{ pane: "pane-9", terminal: "t-age", branch: "feat/example", program: { name: "Example Agent" } }];
+  h.host.agents = [{ address: "t-age", pane: "pane-9", status: "done", program: { name: "Example Agent" }, since: now - 4 * 60000 - 5000 }];
+  h.host.terminals = [{ address: "t-age", title: "t" }];
+  h.view.model.useSource("t-age"); h.view.model.pinned = true;
+  const ageText = () => { const n = h.render().get("jira-pinned-source-age"); return n ? childText(n) : null; };
+  assert.deepEqual(ageText(), ["done · 4m"]);
+  for (const [ms, text] of [[0, "<1m"], [59_000, "<1m"], [-5000, "<1m"], [3 * 3600_000 + 1, "3h"], [49 * 3600_000, "2d"]]) {
+    h.host.agents[0].since = now - ms; assert.deepEqual(ageText(), [`done · ${text}`]);
+  }
+  for (const since of [null, undefined, "12", NaN, Infinity]) { h.host.agents[0].since = since; assert.equal(ageText(), null); }
+  h.host.agents[0].since = now - 60000; h.host.agents[0].status = "unknown";
+  assert.deepEqual(ageText(), ["1m"]);
+  h.host.agents[0].status = "done";
+  h.view.width = 120; assert.equal(ageText(), null, "narrow presentations drop the age");
+});
+
+test("agent age re-renders on one bounded minute timer that is cleared on close", () => {
+  const h = harness(); h.view.demo = false;
+  const now = 5_000_000_000; h.view.now = () => now;
+  h.host.panes = [{ pane: "pane-9", terminal: "t-age", program: { name: "Example Agent" } }];
+  h.host.agents = [{ address: "t-age", pane: "pane-9", status: "working", program: { name: "Example Agent" } }];
+  h.host.terminals = [{ address: "t-age", title: "t" }];
+  h.view.model.useSource("t-age"); h.view.model.pinned = true;
+  const minute = () => h.host.timers.filter(timer => timer.ms === 60000 && timer !== h.view.liveTimer);
+  h.render(); assert.equal(h.view.ageTimer ?? null, null, "no age: no timer");
+  h.host.agents[0].since = now - 1000;
+  h.render(); h.render(); h.render();
+  assert.ok(h.view.ageTimer, "age shown: timer armed");
+  assert.equal(minute().length, 1, "renders do not stack timers");
+  const armed = h.view.ageTimer; armed.fire();
+  assert.equal(h.view.ageTimer, null); h.render();
+  assert.ok(h.view.ageTimer && h.view.ageTimer !== armed, "render re-arms after a tick");
+  h.view.close?.(h.cx) ?? h.view.dispose?.(h.cx);
+  assert.equal(h.view.ageTimer, null, "close clears the timer");
+  // Hidden window: not armed.
+  const hidden = harness(false, false, { windowVisible: false }); hidden.view.demo = false;
+  hidden.view.now = () => now;
+  hidden.host.panes = h.host.panes; hidden.host.terminals = h.host.terminals;
+  hidden.host.agents = [{ ...h.host.agents[0] }];
+  hidden.view.model.useSource("t-age"); hidden.view.model.pinned = true;
+  hidden.render(); assert.equal(hidden.view.ageTimer ?? null, null);
+  // Narrow panel (< 28u): the age and its timer are dropped.
+  const narrow = harness(); narrow.view.demo = false; narrow.view.now = () => now;
+  narrow.host.panes = h.host.panes; narrow.host.terminals = h.host.terminals;
+  narrow.host.agents = [{ ...h.host.agents[0] }];
+  narrow.view.model.useSource("t-age"); narrow.view.model.pinned = true;
+  narrow.view.width = 28 * 13 - 1; narrow.view.height = 800;
+  assert.equal(narrow.render().has("jira-pinned-source-age"), false);
+  narrow.view.width = 400; assert.equal(narrow.render().has("jira-pinned-source-age"), true);
 });
 
 test("pinned terminal source chip derives agent/branch label with status dot, focuses pane on click, and falls back safely", () => {

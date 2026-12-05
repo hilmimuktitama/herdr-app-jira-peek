@@ -15,6 +15,29 @@ capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 
 
+class LayoutLookupTests(unittest.TestCase):
+    def test_finds_nodes_nested_inside_the_0_1_20_sheet(self):
+        layout = {"id": "root", "children": [
+            {"id": "sheet", "children": [
+                {"id": "sheet-tabs"},
+                {"id": "work", "children": [{"id": "work-body", "children": [
+                    {"id": "main", "content": {}}, {"id": "jira-peek"}]}]}]}]}
+        self.assertIs(capture.find_layout_node(layout, "main"), layout["children"][0]["children"][1]["children"][0]["children"][0])
+        self.assertEqual(capture.find_layout_node(layout, "jira-peek"), {"id": "jira-peek"})
+        self.assertEqual(capture.find_layout_node(layout, "root"), layout)
+
+    def test_finds_flat_layouts_and_raises_for_a_missing_node(self):
+        flat = {"id": "root", "children": [{"id": "main"}, {"id": "jira-peek"}]}
+        self.assertEqual(capture.find_layout_node(flat, "main"), {"id": "main"})
+        with self.assertRaises(StopIteration):
+            capture.find_layout_node(flat, "absent")
+
+    def test_review_fixture_uses_the_recursive_lookup(self):
+        source = (Path(__file__).resolve().parents[1] / "docs/screenshots/capture.py").read_text()
+        self.assertNotIn('for node in body["children"] if node["id"]', source)
+        self.assertIn('find_layout_node(toolbar_layout, "main")', source)
+
+
 class MenuPixelTests(unittest.TestCase):
     def test_translucent_border_composites_over_the_theme_background(self):
         self.assertEqual(capture.color_rgb("#ffffff18", (23, 25, 29)), (45, 47, 50))
@@ -543,6 +566,37 @@ class KeyboardTargetTests(unittest.TestCase):
                   " 9001 opencode --prompt 'Herdr migration notes'\n"
                   " 9002 herdr-app status\n")
         self.assertEqual(capture.herdr_process_ids(output), {4242, 9002})
+
+
+class InputReceiverEnvironmentTests(unittest.TestCase):
+    def test_receiver_reads_home_from_argv_not_environment(self):
+        import pty, subprocess, sys, time
+        receiver = Path(capture.__file__).resolve().parent / "input-receiver.py"
+        env = {k: v for k, v in os.environ.items() if k != "HERDR_APP_HOME"}
+        with tempfile.TemporaryDirectory() as raw:
+            home = Path(raw)
+            master, slave = pty.openpty()
+            process = subprocess.Popen([sys.executable, str(receiver), str(home)], stdin=slave,
+                                       stdout=slave, stderr=subprocess.PIPE, env=env)
+            try:
+                deadline = time.monotonic() + 10
+                while not (home / "fixture-receiver-ready").exists() and time.monotonic() < deadline:
+                    self.assertIsNone(process.poll(), "receiver exited without HERDR_APP_HOME")
+                    time.sleep(.05)
+                self.assertTrue((home / "fixture-receiver-ready").exists())
+            finally:
+                process.kill()
+                process.wait()
+                process.stderr.close()
+                os.close(master)
+                os.close(slave)
+
+    def test_every_launch_site_passes_the_home(self):
+        source = Path(capture.__file__).read_text()
+        self.assertEqual(source.count("input-receiver.py"), 3)
+        for line in source.splitlines():
+            if "input-receiver.py" in line and "# " not in line.split("input-receiver.py")[0]:
+                self.assertIn("home", line)
 
 
 if __name__ == "__main__":

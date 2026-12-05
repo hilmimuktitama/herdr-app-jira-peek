@@ -991,8 +991,9 @@ Both remote sources show the connection and project scope. Pages contain at most
 rows. “Loaded” and “partial” describe this bounded list, not a Jira total. Details
 load through the existing reader. Returning to the list retains the
 selection and query and focuses the results. Each source retains its native list
-scroll handle; the stock host has no readable pixel-offset API, so exact scroll
-restoration across unmounts is not guaranteed. Terminal-only actions remain unavailable
+scroll handle. The host exposes a readable offset (`ScrollPosition.offset()`) but
+no offset setter (`ScrollHandle` has only `scroll_to_item` and `release`), so exact
+scroll restoration across unmounts is not guaranteed. Terminal-only actions remain unavailable
 in remote sources. Existing `search` focuses the visible filter or Search field;
 `back` additionally returns a remote reader to results.
 

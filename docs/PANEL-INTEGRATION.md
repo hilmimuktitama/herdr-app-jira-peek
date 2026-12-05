@@ -207,21 +207,34 @@ Explicit `--repair-integration workbench` or installer `--attach workbench`
 can use the toolbar referenced by that source layout, including a personal
 clone named `worktree-tabs`. The generated layout is `workbench-jira-peek`;
 its separate toolbar is `workbench-tabs-jira-peek`. Stock `tabs` retains the
-existing `tabs-jira-peek` name. The exact selection command includes the app
+existing `tabs-jira-peek` name. The `sheet-tabs` toolbar of the herdr-app
+**0.1.19 and newer** default `main` layout is also recognized: `--attach` on
+`main` creates `main-jira-peek` with the toolbar `main-tabs-jira-peek`. The
+exact selection command includes the app
 home and generated layout name. Ordinary updates still prepare from `main`
 and never switch the active layout; diagnose and repair your custom source
 explicitly. No activation flag is included.
 
-Automatic repair recognizes the tabs block by its ID or stock mod reference;
-`cloned_from` metadata can identify a renamed block. Metadata alone cannot
-establish compatibility. The source must retain the stock `find` helper,
-render bindings, imports and Changes control in its returned toolbar chain.
+Automatic repair recognizes the tabs block by its ID or stock mod reference
+(`tabs` or `sheet-tabs`); `cloned_from` metadata naming either can identify a
+renamed block. Metadata alone cannot establish compatibility. The source must
+retain the stock `find` helper, render bindings, imports and Changes control in
+its returned toolbar chain. The `sheet-tabs` profile instead needs the single
+`import { ..., findNode, ... } from "./sidebar.js"` line, `render(cx)`, the
+`findNode(root, SIDEBAR.id)` binding line and the `panelIcons && ...` Changes
+control inside the trailing `.child(h_flex()...)` group. The profile is chosen by
+which anchors match exactly once; if neither matches, repair refuses and changes
+nothing. Both profiles insert the same toggle (the `sheet-tabs` one calls
+`findNode`).
 Extra controls, handlers and additional imports are preserved. Relative import
 modules and assets are copied with the toolbar, while generated editor files
 are excluded. Source files, the rest of the layout, settings, credentials and
 shortcuts are preserved. An existing Peek block is reused with its exact ID,
 source-file props, width and initial visibility; repair never attaches a second
-copy. If no block exists, adding one requires the stock `work-body` row.
+copy. If no block exists, adding one requires the stock `work-body` row. When that
+row ends with `sheet-right-margin` (the 0.1.19+ default layout), the new block is
+inserted before the margin so it sits inside the sheet margins; otherwise it is
+appended.
 
 The toggle is inserted immediately after Changes, before subsequent custom
 controls. Its pressed state follows the target block's `hidden` flag, and its
@@ -247,7 +260,7 @@ status response leaves active-layout detection unavailable.
 
 ### Refreshing a personal copy
 
-A personal clone stays yours and is not updated with stock `tabs`. Its
+A personal clone stays yours and is not updated with stock `tabs` or `sheet-tabs`. Its
 `mod.json` may record `cloned_from: {"name": "tabs", "version": "..."}` at clone
 time. Diagnose prints that origin beside the current `herdr-app` version. If the
 host has moved on, diff the stock `mods/tabs/main.js` against your copy and carry
@@ -313,6 +326,24 @@ Files/Changes in a personal copy.
    ```
 
    If that block has a different ID, update both `find` calls above to match.
+
+For the herdr-app **0.1.19 and newer** default layout, the toolbar is the
+`sheet-tabs` mod, not `tabs`. Use the same steps with these differences. The
+automated `--attach` (Python installer) was checked in an isolated, fictional
+herdr-app 0.1.20 home: the toggle follows Changes, the block sits before
+`sheet-right-margin`, and a repeat `--update --attach` leaves the layout
+unchanged. These manual steps have not been run on a 0.1.20 host.
+
+- Clone with `herdr-app do mod.clone '{"name":"sheet-tabs","as":"tabs-jira-peek"}'`
+  and set the `content.mod` of the block with ID `tabs` to `tabs-jira-peek`.
+- `sheet-tabs` has no local `find`. Replace both `find(root, "jira-peek")`
+  calls in the chain with `findNode(root, "jira-peek")`; `findNode` is already
+  imported from `./sidebar.js`.
+- Insert the chain after the `Changes` line
+  (`.when(panelIcons && enabled.includes("changes"), ...)`), inside the same
+  `h_flex()` group and before the `.when(w?.buttons, ...)` window buttons.
+- Add the Peek block to the `work-body` row before `sheet-right-margin`, so the
+  block sits inside the margins.
 
 Save the files. The toggle remains in the toolbar when Jira Peek is hidden,
 and its pressed state reflects the layout. Try hiding with × and reopening with

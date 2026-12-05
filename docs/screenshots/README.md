@@ -287,8 +287,10 @@ python3 docs/screenshots/capture.py --keyboard-entry --output-dir /absolute/temp
 This focused check is macOS only; the Escape step uses
 `CGEventPostToPid`. It uses the isolated fictional app home and a source copy of
 `mods/jira-peek`; it needs no runtime build or Jira account. It creates a
-fictional space with `input-receiver.py`, splits a demo Peek pane to its right,
-focuses the terminal, waits past the panel's 100 ms origin tracker, and runs the
+fictional space with `input-receiver.py` (the isolated app home is passed as its
+first argument, because herdr-core 0.1.23 starts terminals with a clean
+environment), splits a demo Peek pane to its right, focuses the terminal, waits
+past the panel's 100 ms origin tracker, and runs the
 host's `pane.go` right action. Entry passes only when `herdr-app status` names
 the Peek pane and the host reports no errors or overlays. Review
 `keyboard-entry.png` for the painted focus ring and panel content.

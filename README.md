@@ -18,7 +18,7 @@ beside it.
 More views: [Light mode](docs/screenshots/app-light.png) · [Compact browsing](docs/screenshots/app-short.png) ·
 [Keyboard guide](docs/screenshots/app-help.png).
 
-**Version 0.18.2 experimental.** Native desktop edition: JavaScript/GPUI panel,
+**Version 0.19.0 experimental.** Native desktop edition: JavaScript/GPUI panel,
 Rust runtime, no browser frontend. Peek sends only read requests to Jira and never
 sends terminal input or submits agent prompts; only validated allowlisted issue
 keys reach Jira. The [Peek for Jira TUI edition](https://github.com/hilmimuktitama/herdr-jira-peek)
@@ -35,9 +35,9 @@ separate versions:
 | **herdr-core**, terminal backend | `hc` on PATH; no numeric core minimum enforced | `hc --version` |
 
 Download and extract the
-[0.18.2 source ZIP](https://github.com/hilmimuktitama/herdr-app-jira-peek/archive/refs/tags/v0.18.2.zip),
-or clone and check out `v0.18.2`. From the same
-[release](https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v0.18.2),
+[0.19.0 source ZIP](https://github.com/hilmimuktitama/herdr-app-jira-peek/archive/refs/tags/v0.19.0.zip),
+or clone and check out `v0.19.0`. From the same
+[release](https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v0.19.0),
 put your platform's executable, manifest and `-NOTICES.txt` into
 `.release-runtime` (see the
 [platform filenames](rust-backend/README.md#installation-and-distribution)).
@@ -98,9 +98,10 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
 
 ## Known limitations
 
-- On macOS arm64 with stock **herdr-app 0.1.18** and **herdr-core 0.1.22**, the
+- On macOS arm64 with stock **herdr-app 0.1.20** and **herdr-core 0.1.23**, the
   isolated native fixture passed, including native pointer checks of the header
-  More menu. A separate isolated pointer check passed for the row menu (opening,
+  More menu and keyboard entry. On stock **herdr-app 0.1.18** and **herdr-core
+  0.1.22**, a separate isolated pointer check passed for the row menu (opening,
   full visibility, Escape), the list resize handle, partly visible row selection
   and the Details row hover. A manual check in the isolated fictional window
   also passed: repeated Pin → Unpin → Pin with the pointer on the selected row
@@ -109,8 +110,8 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
   fictional issue. Unverified: Linux GUI, screen readers, live Jira access, live
   terminal link previews, physical keyboard walkthroughs, the loading animation,
   and live use of the Command Palette, reader auto-scroll, `Copy quote`, GPU
-  animations, agent status chip and choosing row menu items with a pointer or
-  keyboard, except that only Copy as Markdown was chosen with the pointer.
+  animations, agent status chip and age, the mouse back button and choosing row
+  menu items with a pointer or keyboard, except that only Copy as Markdown was chosen with the pointer.
 - Keyboard-only entry needs **herdr-app 0.1.12 or newer** and the host's pane
   navigation; unit tests do not prove native keyboard behavior.
 - Polling can miss transient keys, and missing metadata does not prove an issue is

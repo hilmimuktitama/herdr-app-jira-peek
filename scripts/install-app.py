@@ -370,13 +370,13 @@ def toolbar_node(app_home, all_nodes):
         name = node.get("content", {}).get("mod")
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", name):
             continue
-        candidate = name == "tabs" or node.get("id") == "tabs"
+        candidate = name in ("tabs", "sheet-tabs") or node.get("id") == "tabs"
         if not candidate and name != "jira-peek":
             metadata = safe_path(app_home / "mods" / name / "mod.json")
             if metadata.is_file():
                 info = parse_toolbar_metadata(integration_snapshot(metadata)[1])
                 origin = info.get("cloned_from") if isinstance(info, dict) else None
-                candidate = isinstance(origin, dict) and origin.get("name") == "tabs"
+                candidate = isinstance(origin, dict) and origin.get("name") in ("tabs", "sheet-tabs")
         if candidate:
             candidates.append(node)
     if len(candidates) != 1:
@@ -478,6 +478,15 @@ def toolbar_structure(source, offsets, chain_start, chain_end, render_scope):
     return contexts, terminated, code
 
 
+def changes_in_chain(context, render_scope, returned, position, code, sheet):
+    """The stock Changes control sits in the render chain; sheet-tabs nests it in one trailing .child(h_flex()...)."""
+    if not sheet:
+        return context == render_scope
+    return (len(context) == len(render_scope) + 1 and context[:-1] == render_scope and
+            returned < context[-1] < position and code[context[-1]] == "(" and
+            code[:context[-1]].rstrip().endswith(".child"))
+
+
 def integrate_toolbar(source, panel_id):
     find = '''function find(node, id) {
   if (node?.id === id) return node;
@@ -488,10 +497,23 @@ def integrate_toolbar(source, panel_id):
   return null;
 }'''
     changes = '      .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))\n'
-    anchors = (find, '  render() {\n', '    const t = theme();',
-               '    const stop = (_e, cx) => cx.stop_propagation();',
-               '    const root = layout(), sidebar = find(root, "sidebar"), w = window();', changes)
-    if any(source.count(anchor) != 1 for anchor in anchors):
+    stock = (find, '  render() {\n', '    const t = theme();',
+             '    const stop = (_e, cx) => cx.stop_propagation();',
+             '    const root = layout(), sidebar = find(root, "sidebar"), w = window();', changes)
+    # The sheet-tabs profile (herdr-app 0.1.19+ default layout) has no local find helper:
+    # its first anchor is the single relative import that brings in findNode.
+    sidebar_imports = list(re.finditer(r'^import \{ ([A-Za-z0-9_, ]+) \} from "\./sidebar\.js";$', source, re.M))
+    sheet = None
+    if len(sidebar_imports) == 1 and "findNode" in sidebar_imports[0][1].replace(" ", "").split(","):
+        sheet = (sidebar_imports[0][0], '  render(cx) {\n', '    const t = theme();',
+                 '    const stop = (_e, cx) => cx.stop_propagation();',
+                 '    const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();',
+                 '        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))\n')
+    stock_ok = all(source.count(anchor) == 1 for anchor in stock)
+    sheet_ok = sheet is not None and all(source.count(anchor) == 1 for anchor in sheet)
+    anchors = sheet if sheet_ok else stock
+    changes = anchors[5]
+    if stock_ok == sheet_ok:
         raise IntegrationError("Toolbar must retain the stock find helper, render bindings and Changes control; use manual integration in docs/PANEL-INTEGRATION.md")
     if 'panel-jira-peek' in source:
         raise IntegrationError("Toolbar already contains a Jira Peek toggle; review its existing target using docs/PANEL-INTEGRATION.md")
@@ -511,9 +533,11 @@ def integrate_toolbar(source, panel_id):
         raise IntegrationError("Escaped toolbar identifiers need manual integration")
     function_call = re.compile(r"[ \t]*\(")
     toggle_call = re.compile(r"[ \t]*\.[ \t]*new[ \t]*\(")
-    for binding in re.finditer(r"\b(?:Toggle|find|h_flex|layout|run|settings|theme)\b", code):
+    bindings = r"\b(?:Toggle|find|findNode|h_flex|layout|run|settings|theme)\b" if sheet_ok else r"\b(?:Toggle|find|h_flex|layout|run|settings|theme)\b"
+    for binding in re.finditer(bindings, code):
         if (base.start() <= binding.start() < base.end() or host.start() <= binding.start() < host.end() or
-                binding.start() == positions[0] + len("function ")):
+                (sheet_ok and positions[0] <= binding.start() < positions[0] + len(anchors[0])) or
+                (not sheet_ok and binding.start() == positions[0] + len("function "))):
             continue
         call = (toggle_call if binding.group() == "Toggle" else function_call).match(code, binding.end())
         before = binding.start() - 1
@@ -527,7 +551,8 @@ def integrate_toolbar(source, panel_id):
         if not call or definition:
             raise IntegrationError("Toolbar shadows, reassigns or aliases a required stock binding; use manual integration in docs/PANEL-INTEGRATION.md")
     if (contexts[positions[0]] or contexts[positions[1]] != render_scope[:1] or
-            any(contexts[position] != render_scope for position in positions[2:]) or
+            any(contexts[position] != render_scope for position in positions[2:-1]) or
+            not changes_in_chain(contexts[positions[-1]], render_scope, returned, positions[-1], code, sheet_ok) or
             contexts[returned] != render_scope or not max(positions[2:-1]) < returned < positions[-1] or
             terminated or
             any(contexts[position] for position in (base.start(), host.start(), view.start()))):
@@ -543,7 +568,11 @@ def integrate_toolbar(source, panel_id):
           .on_mouse_down("left", stop)
           .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
       })
-'''.replace("PANEL_ID", panel_id)
+'''
+    if sheet_ok:
+        # The sheet toolbar's chain is indented two spaces deeper and uses findNode.
+        toggle = "".join("  " + line for line in toggle.replace("find(", "findNode(").splitlines(True))
+    toggle = toggle.replace("PANEL_ID", panel_id)
     toolbar = source.replace(changes, changes + toggle)
     if "Toggle" not in base[1].replace(" ", "").split(","):
         toolbar = toolbar[:base.end(1)] + ", Toggle" + toolbar[base.end(1):]
@@ -598,7 +627,9 @@ def attachment_plan(app_home, source, check_conflicts=True):
             raise IntegrationError("Layout ID jira-peek is occupied; no layout was changed")
         panel = {"id": "jira-peek", "type": "block", "size": {"px": 360}, "min": 300, "max": 640,
                  "content": {"mod": "jira-peek"}}
-        body[0].setdefault("children", []).append(panel)
+        children = body[0].setdefault("children", [])
+        # Keep the block inside the sheet margins of the 0.1.19+ default layout.
+        children.insert(len(children) - (1 if children and children[-1].get("id") == "sheet-right-margin" else 0), panel)
     else:
         panel = panels[0]
         if not isinstance(panel.get("id"), str) or not panel["id"] or panel.get("type") != "block":
