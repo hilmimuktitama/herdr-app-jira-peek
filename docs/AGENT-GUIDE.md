@@ -259,10 +259,11 @@ spaces, underscores, periods and hyphens. Prefer JSON labels for Unicode text.
 
 Imported settings `PICKER_LAYOUT`, `SOURCE_HIGHLIGHT`, `TEXT_STYLE` and
 `KEY_RE` do not configure the native panel's layout, styling, highlight toggle
-or terminal matcher; they are accepted as inert data or rejected when
-malformed. `COLOR_THEME` is rejected as unsupported. `PREVIEW_FIELDS` is
-accepted for imported configurations but no longer adds fetched fields; the
-native reader requests `PICKER_FIELDS` and `READER_FIELDS`. Preserve valid
+or terminal matcher. `KEY_RE` is ignored entirely, whatever its value; the
+others are accepted as inert data or rejected when malformed. `COLOR_THEME` is
+rejected as unsupported. `PREVIEW_FIELDS` is accepted for imported
+configurations but no longer adds fetched fields; the native reader requests
+`PICKER_FIELDS` and `READER_FIELDS`. Preserve valid
 imported values, but use the native settings above for new changes. The native
 matcher detects standard Jira keys within the allowlist.
 Custom field IDs in these settings use `customfield_` followed by 1–12 digits,

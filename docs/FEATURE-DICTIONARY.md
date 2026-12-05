@@ -823,8 +823,9 @@ validation, defaults and empty field lists. Backend edits require reconnect.
 `PREVIEW_FIELDS` is accepted for imported configurations but no longer
 contributes requested fields or comment loading. Imported `KEY_RE`,
 `PICKER_LAYOUT`, `SOURCE_HIGHLIGHT` and `TEXT_STYLE` do not control native
-matching/presentation; they remain declarative, validated data. `COLOR_THEME`
-is rejected as unsupported.
+matching/presentation. `KEY_RE` is ignored entirely (any value is accepted);
+the others remain declarative, validated data. `COLOR_THEME` is rejected as
+unsupported.
 Custom IDs use `customfield_` followed by 1–12 digits in shell configuration,
 native layouts and the shared schema. Overlong IDs are rejected by configuration
 validation rather than silently omitted from the native defaults.

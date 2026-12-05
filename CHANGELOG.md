@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Retire the `KEY_RE` setting completely. It is still accepted in an old
+  `config.sh`, but its value is ignored and no longer fails validation. The
+  bridge no longer contains project-owned C code.
+
 ## 0.19.0 experimental — 2026-12-05
 
 - Issue text reads as normal prose again on herdr-app 0.1.19+, which renders

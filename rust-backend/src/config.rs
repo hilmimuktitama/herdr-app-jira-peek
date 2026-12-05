@@ -2,15 +2,6 @@ use crate::{fail, Result};
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap};
 
-fn valid_ere(pattern: &str) -> bool {
-    let Ok(pattern) = std::ffi::CString::new(pattern) else {
-        return false;
-    };
-    extern "C" {
-        fn jira_peek_valid_ere(pattern: *const libc::c_char) -> libc::c_int;
-    }
-    unsafe { jira_peek_valid_ere(pattern.as_ptr()) != 0 }
-}
 pub fn matches(pattern: &str, text: &str) -> bool {
     Regex::new(pattern).is_ok_and(|r| r.is_match(text))
 }
@@ -123,8 +114,7 @@ impl Config {
                 || matches(r"^(terminal|ocean|warm|mono)$", c.get("COLOR_THEME")))
             && fields(c.get("PICKER_FIELDS"), true)
             && fields(c.get("READER_FIELDS"), false)
-            && fields(c.get("PREVIEW_FIELDS"), false)
-            && (c.get("KEY_RE").is_empty() || valid_ere(c.get("KEY_RE")));
+            && fields(c.get("PREVIEW_FIELDS"), false);
         if !valid {
             return Err(fail("connection_failed"));
         }

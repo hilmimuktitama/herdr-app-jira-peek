@@ -20,9 +20,6 @@ serde = "1"
 sha2 = "0.10"
 tempfile = "3"
 
-[build-dependencies]
-cc = "1"
-
 [profile.release]
 strip = true
 lto = "thin"

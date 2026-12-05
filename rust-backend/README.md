@@ -159,11 +159,10 @@ validated and projected under the connection lock. TTL zero keeps responses only
 in memory and clears durable payloads. Stamp and stale Clear remain local-only.
 Legacy shell temporaries are reaped only for dead owners; known fixed diagnostics
 are retained and obsolete raw diagnostics scrubbed. Identity changes retire
-legacy session/source key files without following symlinks. Config `KEY_RE` is
-inert but validated in process with libc regex: GNU egrep syntax on glibc,
-Darwin grep's enhanced ERE flags on macOS, and POSIX ERE elsewhere. Direct
-grep comparisons cover ordinary patterns, malformed intervals, brackets,
-leading operators and backreferences on the tested platforms.
+legacy session/source key files without following symlinks. Config `KEY_RE` is a
+retired setting: it is accepted as a known key and ignored, so any value, valid
+regular expression or not, passes validation. The crate contains no project-owned C code;
+dependency build scripts such as `curl-sys` may still use a C compiler.
 
 Projection ports `fields.jq`, `app-issue.jq` and `app-metadata.jq`: picker values,
 ADF plain text, ordinary and merged tables, linked-issue structures, comments,

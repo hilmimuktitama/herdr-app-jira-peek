@@ -34,7 +34,7 @@ JIRA_PROJECTS=
 CACHE_TTL_MIN=10
 MAX_CANDIDATES=20
 # PICKER_LAYOUT, KEY_RE and SOURCE_HIGHLIGHT are retired imported settings:
-# parsed and validated as inert data so an old config.sh still loads.
+# parsed and ignored so an old config.sh still loads.
 PICKER_LAYOUT=bottom
 AUTO_REFRESH_SEC=2
 KEY_RE=
@@ -222,13 +222,6 @@ regex_status=0
 printf '\n' | grep -Eq "^(${JIRA_PROJECTS})-[0-9]+$" >/dev/null 2>&1 \
   || regex_status=$?
 [ "$regex_status" -ne 2 ] || die 'JIRA_PROJECTS is not a valid regular expression'
-
-if [ -z "${KEY_RE:-}" ]; then
-  KEY_RE="(${JIRA_PROJECTS})-[0-9]+"
-fi
-regex_status=0
-printf '\n' | grep -oE "$KEY_RE" >/dev/null 2>&1 || regex_status=$?
-[ "$regex_status" -ne 2 ] || die 'KEY_RE is not a valid regular expression'
 
 ensure_private_dir() {
   private_dir=${1:-}

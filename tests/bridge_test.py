@@ -170,14 +170,13 @@ class BridgeTests(unittest.TestCase):
             self.assertFalse((directory/"key").exists());self.assertFalse((directory/"candidates").exists())
             self.assertTrue((directory/"unrelated").exists())
 
-    def test_legacy_key_pattern_uses_platform_ere_validation(self):
+    def test_retired_key_pattern_is_ignored(self):
         for pattern in (r"(ABC)-[0-9]+",r"(ABC)\1",r"[[:digit:]]+",r"(?=ABC)",r"[",r"\p{Greek}",
                         r")",r"(",r"*ABC",r"+ABC",r"A{",r"A{2,1}",r"A{0}",r"A{999999999999}",
                         r"\1",r"()\1",r"[z-a]",r"[.]",r"[[:bogus:]]",r"ABC|",r"{1}",r"(?:ABC)",r"(?i)ABC"):
             with self.subTest(pattern=pattern):
-                expected=subprocess.run(["grep","-oE",pattern],input="\n",env={**self.env,"LC_ALL":"C"},text=True,capture_output=True).returncode!=2
                 self.write_config("KEY_RE='"+pattern+"'\n")
-                self.assertEqual(self.call("config")["ok"],expected)
+                self.assertTrue(self.call("config")["ok"])
 
     def test_auth_rejection_revokes_even_when_followup_identity_is_unavailable(self):
         twg = self.root / "twg"

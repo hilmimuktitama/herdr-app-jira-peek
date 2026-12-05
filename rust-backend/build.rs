@@ -1,6 +1,4 @@
-fn main() {
-    println!("cargo:rerun-if-changed=src/legacy_regex.c");
-    cc::Build::new()
-        .file("src/legacy_regex.c")
-        .compile("legacy_regex");
-}
+// Intentionally empty. Installed updaters (Rust management/bundle.rs and
+// scripts/runtime-bundle.py) require build.rs in the release source digest,
+// so removing this file would stop older installs from updating.
+fn main() {}
