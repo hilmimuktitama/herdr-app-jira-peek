@@ -61,9 +61,12 @@ live Jira access from unit tests or successful command dispatch alone.
 Before editing, run `python3 scripts/verify-plan.py --diff origin/main...HEAD`
 (or `--diff` for uncommitted work) and read the matching rows in
 [RELIABILITY.md](docs/RELIABILITY.md#diff-triggered-reliability-checks).
-Run `python3 scripts/verify.py --fast` while iterating and `--full` before
-handoff; `--fast` skips the Python suites, runtime build and cargo, so never
-report it as a release gate. When a change adds or removes a guard listed in
+Run `python3 scripts/verify.py --fast` while iterating, `--full` before
+handoff, and `--release` for release candidates. `--fast` skips the Python
+suites, runtime build and cargo, so never report it as a release gate.
+`--release` runs the RELEASING.md step 2 local set plus lifecycle
+acceptance; it is not a substitute for the step 3 fresh app home checks,
+native checks or CI. When a change adds or removes a guard listed in
 `scripts/mutation-check.py`, rerun it and add the missing regression instead of
 accepting a survivor.
 

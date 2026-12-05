@@ -39,7 +39,42 @@ and documentation in both directions, and record native/platform gaps.
    entirely fictional fixtures; never ship configuration, credentials or caches.
    Retain the scanned commit/ref IDs and timestamp with QA evidence; local
    checkpoint refs can grow later. Recheck the exact publication commit.
-2. Review scripts and hooks before running checks. From the repository root:
+2. Review scripts and hooks before running checks. From the repository root,
+   run the whole local candidate set with one command:
+
+   ```sh
+   python3 scripts/verify.py --release
+   ```
+
+   This covers the step 2 local set plus lifecycle acceptance. It does not
+   cover the fresh app home checks in step 3. It stops at the first failed
+   stage (add `--keep-going` to run the rest) and exits non-zero if any stage
+   fails. A missing tool also fails. It needs `cargo`, `rustc`, `node`, `git`,
+   `sh`, `jq`, ShellCheck 0.11.0 (the CI version) and the release tags in the
+   checkout. It ignores inherited `JIRA_PEEK_*` variables and sets only the
+   fixture variables it needs. A skipped test also fails, except the static
+   parity `EXCLUDED` table, which it compares by count.
+
+   It writes fixtures, packaged assets and lint builds to a temporary
+   directory and keeps that directory after a failure. The suites still need
+   the gitignored `.release-runtime` and `rust-backend/target` build products,
+   as `--full` does. `--list` prints the stages. `--release` runs, in this
+   order:
+
+   - `cargo fmt --check`, Clippy with `-D warnings` and `cargo test --locked`
+   - shell syntax and ShellCheck
+   - historical fixture preparation
+   - every `--full` stage: reliability checks, verifier tests, release
+     metadata, whitespace, the production build through `package-runtime.py`,
+     the Node suite, the fixture build (separate target directories) and the
+     Python compatibility suites
+   - packaging to a temporary output, `release.py --check --tag`, the
+     transport and setup protocol tests, parity, lifecycle acceptance and the
+     mutation check
+
+   It prints a stage summary with timings and a `Not covered:` list. It is
+   not a substitute for the native fixture checks or for CI. The commands
+   below are the manual equivalents and the fallback reference:
 
    ```sh
    python3 scripts/package-runtime.py

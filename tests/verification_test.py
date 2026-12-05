@@ -113,5 +113,130 @@ class ChecklistTests(unittest.TestCase):
             planner.validate(rows, "test('HC-01 mine', () => {});")
 
 
+class VerifyTierTests(unittest.TestCase):
+    """The tier plans are data; check them without running cargo or any stage."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("verify_script", ROOT / "scripts/verify.py")
+        cls.verify = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.verify)
+        cls.scratch = Path(tempfile.gettempdir()) / "jira-peek-plan-test"
+
+    def names(self, plan):
+        return [name for name, _ in plan]
+
+    def test_fast_and_full_stage_lists_are_unchanged(self):
+        self.assertEqual(self.names(self.verify.stages(False)), [
+            "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Whitespace", "Node suite"])
+        self.assertEqual(self.names(self.verify.stages(True)), [
+            "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Whitespace", "Runtime assets", "Node suite", "Python compatibility suites"])
+        self.assertEqual(self.names(self.verify.stages(True, self.scratch)), [
+            "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Whitespace", "Runtime assets", "Node suite", "Fixture runtime",
+            "Python compatibility suites"])
+
+    def test_release_keeps_every_full_stage_in_order(self):
+        release = self.names(self.verify.release_stages(self.scratch))
+        full = self.names(self.verify.stages(True, self.scratch))
+        self.assertEqual([name for name in release if name in full], full)
+        self.assertEqual(len(release), len(set(release)))
+
+    def test_release_adds_the_candidate_stages(self):
+        release = self.names(self.verify.release_stages(self.scratch))
+        for name in ("Rust format", "Rust clippy", "Rust unit tests", "Shell syntax", "ShellCheck",
+                     "Lifecycle fixtures", "Runtime assets (temp output)", "Release tag metadata", "Transport and setup protocol",
+                     "Parity", "Lifecycle acceptance", "Mutation check"):
+            self.assertIn(name, release)
+        order = {name: release.index(name) for name in release}
+        self.assertLess(order["Lifecycle fixtures"], order["Python compatibility suites"])
+        self.assertLess(order["Fixture runtime"], order["Parity"])
+        self.assertLess(order["Runtime assets"], order["Lifecycle acceptance"])
+
+    def test_release_commands_follow_releasing_md(self):
+        plan = dict(self.verify.release_stages(self.scratch))
+        joined = {name: " ".join(command) for name, command in plan.items()}
+        self.assertIn("--locked", joined["Rust unit tests"])
+        self.assertIn("-D warnings", joined["Rust clippy"])
+        self.assertIn("--all-targets", joined["Rust clippy"])
+        self.assertIn("fmt", joined["Rust format"])
+        self.assertIn("--check", joined["Rust format"])
+        self.assertIn("--features fixture-http", joined["Fixture runtime"])
+        self.assertIn("shellcheck -s sh -e SC1090", joined["ShellCheck"])
+        self.assertIn("--tag v" + self.verify.package_version(), joined["Release tag metadata"])
+        self.assertIn("target/production/release/jira-peek-bridge",
+                      joined["Lifecycle acceptance"].split("JIRA_PEEK_MANAGEMENT_BINARY=")[1].split()[0])
+        self.assertIn("target/release/jira-peek-bridge",
+                      joined["Lifecycle acceptance"].split("JIRA_PEEK_FIXTURE_BINARY=")[1].split()[0])
+
+    def test_release_outputs_stay_in_the_scratch_directory(self):
+        plan = self.verify.release_stages(self.scratch)
+        commands = dict(plan)
+        self.assertEqual(commands["Runtime assets (temp output)"][-2:], ["--output", str(self.scratch / "assets")])
+        self.assertIn(str(self.scratch / "history"), commands["Lifecycle fixtures"])
+        self.assertIn("CARGO_TARGET_DIR=" + str(self.scratch / "lint-target"), commands["Rust clippy"])
+        self.assertNotIn(str(self.verify.ROOT / "rust-backend/target/release"),
+                         " ".join(commands["Rust unit tests"]))
+
+    def test_release_tier_is_exclusive_and_needs_shellcheck(self):
+        text = (ROOT / "scripts/verify.py").read_text()
+        self.assertIn('tier.add_argument("--release"', text)
+        self.assertIn(self.verify.SHELLCHECK_VERSION, "0.11.0")
+        self.assertTrue(self.verify.RELEASE_NOT_COVERED)
+
+
+    def test_release_environment_is_scrubbed_and_sets_fixtures(self):
+        import os
+        os.environ["JIRA_PEEK_LEGACY_SOURCE"] = "/inherited"
+        os.environ["JIRA_PEEK_UNRELATED"] = "x"
+        try:
+            env = self.verify.environment(self.scratch / "history", scrub=True)
+            loose = self.verify.environment(self.scratch / "history")
+        finally:
+            del os.environ["JIRA_PEEK_LEGACY_SOURCE"], os.environ["JIRA_PEEK_UNRELATED"]
+        self.assertNotIn("JIRA_PEEK_UNRELATED", env)
+        self.assertEqual(env["JIRA_PEEK_LEGACY_SOURCE"], str(self.scratch / "history" / "v0.9.1"))
+        self.assertEqual(env["JIRA_PEEK_HISTORICAL_SOURCES"], str(self.scratch / "history"))
+        self.assertTrue(env["JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY"].endswith("target/release/jira-peek-bridge"))
+        self.assertEqual(env["PYTHONDONTWRITEBYTECODE"], "1")
+        self.assertIn("JIRA_PEEK_UNRELATED", loose)
+
+    def test_release_checks_skips_in_every_test_running_stage(self):
+        plan = self.names(self.verify.release_stages(self.scratch))
+        for name in self.verify.SKIP_CHECKED:
+            self.assertIn(name, plan)
+        self.assertIn("-v", dict(self.verify.release_stages(self.scratch))["Python compatibility suites"])
+
+    def test_skip_policy_rejects_unexpected_skips(self):
+        check = self.verify.skip_violations
+        clean = "Ran 3 tests in 0.1s\n\nOK\n"
+        self.assertEqual(check("Python compatibility suites", clean), [])
+        verbose = ("test_a (management_test.ManagementTests) ... skipped 'Set JIRA_PEEK_LEGACY_SOURCE'\n"
+                   "Ran 3 tests in 0.1s\n\nOK (skipped=1)\n")
+        self.assertEqual(len(check("Python compatibility suites", verbose)), 1)
+        self.assertEqual(check("Python compatibility suites", verbose,
+                               allowed=[("test_a", "reason")]), [])
+        self.assertEqual(len(check("Python compatibility suites", "OK (skipped=2)\n", allowed=[])), 1)
+        self.assertEqual(len(check("Verifier tests", "OK (skipped=1)\n")), 1)
+
+    def test_parity_skips_must_match_the_static_excluded_table(self):
+        check = self.verify.skip_violations
+        count = self.verify.parity_excluded_count()
+        self.assertGreater(count, 0)
+        output = f"OK (skipped={count - 1})\nOK (skipped=1)\n"
+        self.assertEqual(check("Parity", output), [])
+        self.assertEqual(len(check("Parity", f"OK (skipped={count + 1})\n")), 1)
+        self.assertEqual(len(check("Parity", "OK\n")), 1)
+
+    def test_node_skips_fail(self):
+        self.assertEqual(self.verify.skip_violations("Node suite", "\u2139 skipped 0\n\u2139 todo 0\n"), [])
+        self.assertEqual(len(self.verify.skip_violations("Node suite", "\u2139 skipped 2\n\u2139 todo 0\n")), 1)
+        self.assertEqual(len(self.verify.skip_violations("Node suite", "# skipped 0\n# todo 1\n")), 1)
+        self.assertEqual(self.verify.skip_violations("Node suite", "\u2139 skipped 0\n\u2139 todo 0\n"), [])
+        self.assertEqual(len(self.verify.skip_violations("Node suite", "no summary\n")), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

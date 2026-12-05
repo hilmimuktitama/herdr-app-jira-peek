@@ -7,6 +7,13 @@
   a fixture-only `open_url` interception, so no browser opens. A run that loses
   window focus reports `isolated window lost focus; keep input idle and retry`
   with the failing step. Terminal link previews stay a documented gap.
+- `python3 scripts/verify.py --release` runs the RELEASING.md step 2 local
+  set plus lifecycle acceptance in one fail-closed command: cargo fmt, Clippy
+  and tests, ShellCheck 0.11.0, the production and fixture builds, every
+  `--full` stage, parity, lifecycle acceptance and the mutation check. It
+  ignores inherited `JIRA_PEEK_*` variables and fails on unexpected skipped
+  tests. It prints stage timings and what it does not cover, including the
+  step 3 fresh app home checks. `--fast` and `--full` are unchanged.
 - `verify-plan.py` now flags changes to config validation (RC-13) and to
   update-critical build and runtime files (RC-14), and points to the update
   compatibility test and the lifecycle suite.
