@@ -537,6 +537,9 @@ action validates its row/source/connection/auxiliary lease before running.
 
 Scrollbar focus recovery belongs only to the scrolling viewport; the fixed
 selected pin keeps its action focus through pointer activation.
+The capture rig presses the reader's inline pin with a real pointer through
+Pin → Unpin → Pin from an unpinned start. It covers the collapsed Stack reader
+only.
 
 P or the inline pin toggles the viewed issue; pinning another moves the pin
 immediately. The inline pin resolves the live actionable issue at click time,
@@ -658,6 +661,8 @@ and cached; a failed read retries when Options opens. Only a strict `x.y.z[-suff
 string is accepted, otherwise the whole footer is hidden. The link calls the same
 `cx.open_url` path as Open in Jira, with the fixed URL
 `https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v<version>`.
+The capture rig presses What’s new and checks the single release-notes request
+through a fixture-only `open_url` interception. The shipped mod has no test hook.
 It uses the `whats-new` focus handle, follows Help in Tab and Up/Down order
 without taking default focus, is not an Options row with its own Help topic, and
 is visible but disabled in demo mode. The label truncates before the link, which
@@ -1118,9 +1123,11 @@ renders the copied document. The whole payload is capped at 262,144 characters
 (Unicode code points), including one truncation marker. Footer feedback names the
 copy and exposes it as an accessible status; **M** and the header More menu
 share the action without adding a reader icon. Unit tests prove formatter,
-layout and selected lease/feedback paths; an
-isolated fictional-fixture round-trip confirms the native command-to-clipboard
-path. Paste rendering and screen-reader behavior remain manual release checks.
+layout and selected lease/feedback paths. In the isolated fictional fixture,
+`capture.py --interaction-check` sends `jira-peek.copy-issue`, reads the system
+clipboard back and checks the `# KEY — Title` heading and the `/browse/KEY`
+URL. It restores the text clipboard afterwards. The check is command-triggered,
+not a pointer press. Paste rendering and screen-reader behavior remain manual release checks.
 
 ### JP-042 — Selectable reader text
 
@@ -1281,7 +1288,9 @@ PATH command, with an explicit binary override. Record executable version/hash
 and bundle metadata separately from the independent core version. Reject pending
 updates, metadata mismatches and executable drift rather than attributing a run
 to the wrong host. Fixture themes/layouts/fonts remain intentionally isolated
-from personal live settings.
+from personal live settings. Keep the keyboard and mouse idle during a native
+run. A focus loss is reported as `isolated window lost focus; keep input idle
+and retry` with the failing step.
 
 **Development only:** offline demo/fixture data supports native screenshots and
 checks without a live account or existing terminal. Use the isolated
@@ -1574,3 +1583,6 @@ manual source. Escape closes the preview and returns to the originating pane.
 The dock keeps its selection, filter, pin, and Follow state. No automatic
 discovery or refresh runs in the preview. Existing direct lookup and the app
 installation floor of **0.1.10** follow JP-009 and JP-036.
+The capture rig does not cover native link clicks, because a Cmd/Ctrl-click can
+fall through to the host's real URL opener. Link previews stay unit-tested and
+manual.

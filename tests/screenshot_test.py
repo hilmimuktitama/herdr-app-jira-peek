@@ -7,6 +7,7 @@ import plistlib
 import contextlib
 import io
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -433,6 +434,151 @@ class NoPointerTests(unittest.TestCase):
         code, _, app, _ = self.run_main("--no-pointer", "--output-dir", "/x")
         self.assertEqual(code, 0)
         self.assertTrue(app.call_args.kwargs["no_pointer"])
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class FocusLossTests(unittest.TestCase):
+    def test_wait_timeout_names_the_failing_step(self):
+        error = "Timed out waiting for native state at step 7 (setup input focus after mount)"
+        self.assertEqual(capture.wait_timeout_step(error), "step 7 (setup input focus after mount)")
+        self.assertEqual(capture.wait_timeout_step("Timed out waiting for native state at step 3"), "step 3")
+        self.assertIsNone(capture.wait_timeout_step("Native request failed"))
+
+    def test_focus_loss_message_carries_the_step(self):
+        message = capture.focus_loss_message("step 7 (x)")
+        self.assertTrue(message.startswith("isolated window lost focus; keep input idle and retry"))
+        self.assertIn("step 7 (x)", message)
+
+    def test_timeout_reports_focus_loss_only_when_another_app_is_frontmost(self):
+        error = "Timed out waiting for native state at step 2 (a)"
+        self.assertIn(capture.FOCUS_LOSS_MESSAGE,
+                      capture.timeout_failure_message(error, "step 2 (a)", 999, 123))
+        self.assertEqual(capture.timeout_failure_message(error, "step 2 (a)", 123, 123), error)
+
+    def test_unknown_focus_state_is_never_called_a_focus_loss(self):
+        self.assertEqual(capture.timeout_failure_message("generic timeout", "step 1", None, 123), "generic timeout")
+
+    def test_helper_reports_no_frontmost_app_as_unknown(self):
+        done = subprocess.CompletedProcess([], 0, stdout="-1\n", stderr="")
+        with patch.object(capture.sys, "platform", "darwin"), \
+                patch.object(capture, "native_input_tool", return_value="tool"), \
+                patch.object(capture.subprocess, "run", return_value=done):
+            self.assertIsNone(capture.frontmost_pid(None))
+
+    def test_native_failure_message_ignores_unrelated_errors_without_probing(self):
+        with patch.object(capture, "frontmost_pid", side_effect=AssertionError("probed")):
+            self.assertEqual(capture.native_failure_message("Setup failed", None, 1), "Setup failed")
+
+    def test_native_failure_message_uses_the_wait_step(self):
+        with patch.object(capture, "frontmost_pid", return_value=55):
+            message = capture.native_failure_message(
+                "Timed out waiting for native state at step 4 (deferred toolbar focus)", None, 1)
+        self.assertIn(capture.FOCUS_LOSS_MESSAGE, message)
+        self.assertIn("step 4 (deferred toolbar focus)", message)
+
+    def test_missing_result_file_is_attributed_to_the_integration_sequence(self):
+        with patch.object(capture, "frontmost_pid", return_value=55):
+            message = capture.native_failure_message("Native async integration check did not complete", None, 1)
+        self.assertIn("integration sequence", message)
+
+    def test_helper_can_read_the_frontmost_application(self):
+        self.assertIn('case "frontmost": frontmost()', capture.NATIVE_INPUT_HELPER)
+
+
+class InteractionExpectationTests(unittest.TestCase):
+    markdown = "\n\n".join(["# ABC-2 \u2014 Keep catalog filters", "https://jira.example.test/browse/ABC-2",
+                             "- **Status:** Open"])
+
+    def test_clipboard_markdown_must_name_key_title_and_url(self):
+        self.assertEqual(capture.markdown_clipboard_problems(self.markdown, "ABC-2", "Keep catalog filters"), [])
+
+    def test_clipboard_rejects_empty_wrong_issue_and_missing_url(self):
+        self.assertEqual(capture.markdown_clipboard_problems("  ", "ABC-2", "T"), ["clipboard is empty"])
+        self.assertTrue(capture.markdown_clipboard_problems(self.markdown, "ABC-3", "Keep catalog filters"))
+        self.assertTrue(capture.markdown_clipboard_problems("# ABC-2 \u2014 T\n\nbody", "ABC-2", "T"))
+        self.assertTrue(capture.markdown_clipboard_problems(None, "ABC-2", "T"))
+
+    def test_clipboard_rejects_an_unchanged_sentinel_and_oversized_text(self):
+        self.assertTrue(capture.markdown_clipboard_problems("fictional-clipboard-sentinel", "ABC-2", "T"))
+        huge = self.markdown + "x" * capture.MARKDOWN_LIMIT
+        self.assertIn("document exceeds the 262,144-character bound",
+                      capture.markdown_clipboard_problems(huge, "ABC-2", "Keep catalog filters"))
+
+    def test_release_notes_url_is_the_one_documented_request(self):
+        url = "https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v0.20.0"
+        self.assertEqual(capture.expected_release_notes_url("0.20.0"), url)
+        self.assertEqual(capture.release_notes_problems([url], "0.20.0"), [])
+        for requests in ([], [url, url], ["https://example.test/"], None, [url + "x"]):
+            self.assertTrue(capture.release_notes_problems(requests, "0.20.0"), requests)
+
+    def test_release_notes_prefix_matches_the_shipped_constant(self):
+        source = (ROOT / "mods/jira-peek/main.js").read_text()
+        self.assertIn(f'const RELEASE_NOTES_URL = "{capture.RELEASE_NOTES_URL_PREFIX}";', source)
+
+    def test_pin_sequence_is_pin_unpin_pin_from_an_unpinned_start(self):
+        self.assertEqual(capture.pin_sequence_problems(None, ["ABC-2", None, "ABC-2"], "ABC-2"), [])
+        self.assertTrue(capture.pin_sequence_problems("ABC-2", ["ABC-2", None, "ABC-2"], "ABC-2"))
+        self.assertTrue(capture.pin_sequence_problems(None, ["ABC-2", "ABC-2", "ABC-2"], "ABC-2"))
+        self.assertTrue(capture.pin_sequence_problems(None, ["ABC-2"], "ABC-2"))
+
+    def test_sweep_covers_the_region_right_to_left_then_top_to_bottom(self):
+        points = capture.sweep_points(10, 20, 40, 20, 20, 20)
+        self.assertEqual(points[:3], [(50, 20), (30, 20), (10, 20)])
+        self.assertEqual(points[-1], (10, 40))
+        self.assertTrue(all(10 <= x <= 50 and 20 <= y <= 40 for x, y in points))
+
+    def test_terminal_link_gap_is_recorded_not_claimed(self):
+        self.assertIn("not exercised natively", capture.TERMINAL_LINK_GAP)
+
+    def test_non_macos_interaction_run_fails_instead_of_passing(self):
+        with patch.object(capture.sys, "platform", "linux"):
+            result, failures = capture.capture_interaction_evidence(None, {}, None, Path("/x"), Path("/x"), Path("/x"), "a")
+        self.assertFalse(result["ok"])
+        self.assertEqual(failures, ["interaction"])
+        self.assertEqual(result["terminalLinkPreview"]["status"], "not run")
+
+    def test_interaction_flags_and_skips_are_honest(self):
+        self.assertTrue(any("interaction" in item for item in capture.POINTER_CHECKS))
+        verification = capture.interaction_only_verification({}, [])
+        self.assertTrue(verification["ok"])
+        self.assertFalse(verification["complete"])
+        self.assertIn("integration sequence", verification["skippedChecks"])
+        self.assertFalse(capture.interaction_only_verification({}, ["interaction"])["ok"])
+
+    def test_interaction_check_cannot_combine_with_no_pointer(self):
+        args = type("A", (), {"no_pointer": True, "menu_check": False, "keyboard_entry": False,
+                              "interaction_check": True, "output_dir": "/x"})()
+        self.assertIn("--interaction-check", capture.flag_conflicts(args))
+
+    def test_pin_and_whats_new_are_the_only_tracked_controls(self):
+        source = (ROOT / "docs/screenshots/capture.py").read_text()
+        self.assertIn('["quick-pin","whats-new"].includes(id)', source)
+        self.assertIn("if(!props()?.fixtureInteraction) return super.openReleaseNotes(cx);", source)
+
+    def test_fixture_class_defines_each_method_once(self):
+        # A later duplicate silently replaces the earlier method (the spin freeze for the
+        # animated frames was lost this way); JavaScript raises no error for it.
+        import ast
+        import re
+        from collections import Counter
+        tree = ast.parse((ROOT / "docs/screenshots/capture.py").read_text())
+        sources = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)
+                   and isinstance(node.value, str) and "class NativeCheck extends Panel" in node.value]
+        self.assertEqual(len(sources), 1)
+        body = sources[0][sources[0].index("class NativeCheck"):]
+        names = re.findall(r"^  (?:async )?([A-Za-z_]\w*)\(", body, re.M)
+        self.assertEqual([name for name, count in Counter(names).items() if count > 1], [])
+
+    def test_button_override_keeps_the_animation_freeze_and_the_tracker(self):
+        source = (ROOT / "docs/screenshots/capture.py").read_text()
+        self.assertIn("props()?.freezeAnimation && options.spin", source)
+        self.assertIn("return this.fixtureTrack(id, super.button(", source)
+
+    def test_production_panel_has_no_fixture_hooks(self):
+        for name in ("main.js", "model.js"):
+            self.assertNotIn("fixtureInteraction", (ROOT / "mods/jira-peek" / name).read_text())
 
 
 class ScreenshotHostTests(unittest.TestCase):

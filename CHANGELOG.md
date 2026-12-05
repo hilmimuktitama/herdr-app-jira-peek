@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The native screenshot rig now checks a real pointer Pin → Unpin → Pin, reads
+  Copy as Markdown back from the clipboard, and checks the What’s new URL through
+  a fixture-only `open_url` interception, so no browser opens. A run that loses
+  window focus reports `isolated window lost focus; keep input idle and retry`
+  with the failing step. Terminal link previews stay a documented gap.
 - `verify-plan.py` now flags changes to config validation (RC-13) and to
   update-critical build and runtime files (RC-14), and points to the update
   compatibility test and the lifecycle suite.

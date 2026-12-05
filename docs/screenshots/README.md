@@ -278,6 +278,63 @@ pointer-review checks; the thresholds can change the presentation (for example
 360 px at zoom 1.25 resolves to Guard). Do not describe a passing view test or
 the fixture's measured geometry as proof that the native card painted.
 
+### Stay idle during the run
+
+Every pointer step activates the isolated window and posts real mouse events, so
+**keep keyboard, mouse and trackpad idle, and do not switch apps, until the run
+ends.** A focus change mid-run can leave a check waiting on state that never
+arrives. When the integration sequence times out, or a pointer step cannot
+activate the isolated window, and another application is frontmost, the rig
+reports `isolated window lost focus; keep input idle and retry` with the failing
+step name (for example `step 7 (setup input focus after mount)`) instead of a
+generic timeout. If the frontmost application cannot be read, the original
+timeout text stays; an unknown focus state is never reported as a focus loss.
+Retry the whole run after the report. Do not use it as evidence of a product
+failure.
+
+### Native interaction checks (pointer, clipboard, What's new)
+
+```sh
+python3 docs/screenshots/capture.py --interaction-check --output-dir /absolute/temporary/interaction-evidence
+```
+
+The full `--output-dir` run also executes this evidence after the header menu
+checks; `--no-pointer` skips it and lists it under `skippedChecks`. The focused
+flag writes `interaction-verification.json` with `complete:false` and never
+counts as a release gate. It is macOS-only (CoreGraphics pointer events,
+`pbpaste`/`pbcopy`). It uses a non-demo Stack panel (360×660) on the fictional
+terminal and a fictional Jira origin, so the reader, Pin and Options paint with
+the production runtime. Frames `interaction-pin.png` and `interaction-options.png`
+are unsettled QA captures; review them before anyone publishes them.
+
+- **Pointer Pin → Unpin → Pin (JP-013).** The disposable panel copy records the
+  painted bounds of the reader's inline pin through `on_mouse_move`, then the rig
+  hovers it, checks that the hover position equals the reported center, and
+  presses it three times with the same click helper as the header menu. Each
+  press passes only when the panel's pinned key changes to the expected value
+  (key, none, key) from an unpinned start.
+- **Copy as Markdown (JP-041).** The rig saves the text clipboard, writes a
+  fictional sentinel, sends `herdr-app do jira-peek.copy-issue`, reads the
+  clipboard back with `pbpaste` and requires the `# KEY — Title` heading, the
+  `…/browse/KEY` URL line and the 262,144-character bound. It then restores the
+  saved text in a `finally` block and checks the restore. The copy is
+  command-triggered, not a pointer press, and only the text clipboard is saved
+  and restored (an image or file clipboard is not preserved).
+- **What's new (JP-015).** After `jira-peek.options` opens Options, the rig
+  finds the footer link, presses it and reads the URL the fixture intercepted.
+  The disposable copy overrides `openReleaseNotes` to record the URL in shared
+  state instead of calling the host opener, so no browser opens. The request must
+  be exactly one URL,
+  `https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v<version>`,
+  with the version read from the installed `mod.json`. The override lives only
+  in the generated fixture copy; the shipped mod has no test hook.
+- **Terminal link previews (JP-046), gap.** Not exercised natively. A
+  Cmd/Ctrl-click needs a modifier pointer event, the opt-in companion enable
+  step and a host link route, and an unrouted click falls through to the host's
+  real URL opener, which the fixture cannot contain. This stays covered by unit
+  tests and manual review. The report records `terminalLinkPreview.status` as
+  `not run` with this reason.
+
 ### Native keyboard entry and Escape
 
 ```sh

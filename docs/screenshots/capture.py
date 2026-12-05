@@ -76,7 +76,8 @@ ANIMATED_FRAMES = (
 ANIMATION_FROZEN_NOTE = ("Loading text and refresh glyph animation was frozen in the disposable "
                          "fixture copy for these frames only; they are not evidence of the animation.")
 # Checks that need the native pointer; --no-pointer skips exactly these.
-POINTER_CHECKS = ("header More menu (native pointer press, outside press, Escape)",)
+POINTER_CHECKS = ("header More menu (native pointer press, outside press, Escape)",
+                  "interaction (pointer Pin/Unpin/Pin, Copy as Markdown clipboard, What's new URL)")
 KEYBOARD_WRAPPER = '''
 import Panel from "./panel.js";
 import {appHome,props,readTextFile,writeTextFile} from "herdr";
@@ -139,6 +140,10 @@ func activate(_ pid: Int32) {
     print("active")
 }
 
+func frontmost() {
+    print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? -1)
+}
+
 func click(_ point: CGPoint) {
     func post(_ type: CGEventType) {
         CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
@@ -179,6 +184,7 @@ guard args.count >= 2 else { exit(64) }
 switch args[1] {
 case "bounds": windowBounds(Int32(number(args[2])))
 case "activate": activate(Int32(number(args[2])))
+case "frontmost": frontmost()
 case "click": click(CGPoint(x: number(args[2]), y: number(args[3])))
 case "park": park(CGPoint(x: number(args[2]), y: number(args[3])))
 case "escape": escape(Int32(number(args[2])))
@@ -1048,8 +1054,11 @@ def capture_menu_pixels(app, env, process, tool, home, base, item, evidence, out
         raise RuntimeError("Could not read the isolated window bounds")
     window_x, window_y, window_width, window_height = map(float, bounds.stdout.split())
     active = run_tool("activate", process.pid)
+    if active.returncode == 2:
+        raise RuntimeError("The isolated window was not found: " + active.stderr.strip())
     if active.returncode:
-        raise RuntimeError("Could not activate the isolated window: " + active.stderr.strip())
+        raise RuntimeError(focus_loss_message("activate the isolated window before the header menu press")
+                           + ": " + active.stderr.strip())
     probe = base / "menu-probe.png"
     subprocess.run([app, "shot", str(probe)], env=env, capture_output=True, timeout=5, check=True)
     frame_width, _, probe_pixels = settled(probe)
@@ -1138,6 +1147,13 @@ def capture_menu_pixels(app, env, process, tool, home, base, item, evidence, out
     return result
 
 
+def interaction_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base, address):
+    """Run the pointer/clipboard/URL interaction evidence, or record that --no-pointer skipped it."""
+    if no_pointer:
+        return {"status": "not run", "reason": "--no-pointer"}, []
+    return capture_interaction_evidence(app, env, process, home, output_dir, base, address)
+
+
 def menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base):
     """Run the pointer menu evidence, or record that --no-pointer skipped it."""
     if no_pointer:
@@ -1145,8 +1161,340 @@ def menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base)
     return capture_menu_evidence(app, env, process, home, output_dir, base)
 
 
+FOCUS_LOSS_MESSAGE = "isolated window lost focus; keep input idle and retry"
+WAIT_TIMEOUT_RE = re.compile(r"Timed out waiting for native state at step (\d+)(?: \((.*)\))?")
+
+
+def wait_timeout_step(error):
+    """Name the failing integration step from the panel's wait-timeout error, else None."""
+    match = WAIT_TIMEOUT_RE.search(str(error))
+    if not match:
+        return None
+    return f"step {match.group(1)} ({match.group(2)})" if match.group(2) else f"step {match.group(1)}"
+
+
+def focus_loss_message(step):
+    return f"{FOCUS_LOSS_MESSAGE} (failing step: {step})"
+
+
+def timeout_failure_message(error, step, frontmost_pid, window_pid):
+    """Return the focus-loss message when a timeout happened while another app held focus.
+
+    `frontmost_pid` is None when it could not be read; the original error then stands, so
+    an unknown focus state is never reported as a focus loss."""
+    if frontmost_pid is not None and frontmost_pid != window_pid:
+        return focus_loss_message(step or "unknown")
+    return str(error)
+
+
+def frontmost_pid(base):
+    """The frontmost application's PID (macOS only), or None when it cannot be read."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        tool = native_input_tool(base)
+        result = subprocess.run([str(tool), "frontmost"], capture_output=True, text=True, timeout=10)
+        pid = int(result.stdout.strip()) if result.returncode == 0 else None
+    except Exception:
+        return None
+    # The helper prints -1 when macOS reports no frontmost app: unknown, not a focus loss.
+    return pid if pid is not None and pid > 0 else None
+
+
+def native_failure_message(error, base, window_pid, step=None):
+    """Replace a generic native timeout with the focus-loss message when focus moved away."""
+    step = step or wait_timeout_step(error)
+    if step is None and "did not complete" not in str(error):
+        return str(error)
+    return timeout_failure_message(error, step or "integration sequence", frontmost_pid(base), window_pid)
+
+
+# Interaction evidence. These expectations are pure so they can be unit tested.
+RELEASE_NOTES_URL_PREFIX = "https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v"
+FIXTURE_JIRA_BASE = "https://jira.example.test"
+MARKDOWN_LIMIT = 262144
+INTERACTION_SIZE = {"width": 360, "height": 660}
+TERMINAL_LINK_GAP = ("Terminal link previews are not exercised natively: a Cmd/Ctrl-click needs "
+                     "a modifier pointer event, the opt-in companion enable step and a host link "
+                     "route, and an unrouted click falls through to the host's real URL opener. "
+                     "The fixture cannot contain that without risking a browser launch, so JP-046 "
+                     "stays covered by unit tests and manual review.")
+
+
+def expected_release_notes_url(version):
+    return RELEASE_NOTES_URL_PREFIX + version
+
+
+def release_notes_problems(requests, version):
+    """Exactly one request, equal to the fixed release-notes URL for the installed version."""
+    expected = expected_release_notes_url(version)
+    if not isinstance(requests, list) or requests != [expected]:
+        return [f"expected exactly one open_url request {expected!r}, saw {requests!r}"]
+    return []
+
+
+def markdown_clipboard_problems(text, key, title, base=FIXTURE_JIRA_BASE):
+    """The copied document must be the issue's Markdown: heading with key and title, then its URL."""
+    if not isinstance(text, str) or not text.strip():
+        return ["clipboard is empty"]
+    problems, lines = [], text.split("\n")
+    heading = f"# {key} — {title}"
+    if lines[0] != heading:
+        problems.append(f"first line is {lines[0]!r}, expected {heading!r}")
+    url = f"{base}/browse/{key}"
+    if url not in lines:
+        problems.append(f"issue URL {url!r} is missing")
+    if len(text) > MARKDOWN_LIMIT:
+        problems.append("document exceeds the 262,144-character bound")
+    return problems
+
+
+def pin_sequence_problems(initial, observed, key):
+    """Pin, Unpin, Pin from an unpinned start: the pinned key after each click."""
+    problems, expected = [], [key, None, key]
+    if initial is not None:
+        problems.append(f"expected an unpinned start, saw {initial!r}")
+    if list(observed) != expected:
+        problems.append(f"expected pinned keys {expected!r} after three clicks, saw {list(observed)!r}")
+    return problems
+
+
+def sweep_points(origin_x, origin_y, width, height, step_x, step_y):
+    """Window points to hover, right to left then top to bottom, inside the given region."""
+    points, y = [], origin_y
+    while y <= origin_y + height:
+        x = origin_x + width
+        while x >= origin_x:
+            points.append((x, y))
+            x -= step_x
+        y += step_y
+    return points
+
+
+def read_interaction_state(home):
+    try:
+        return json.loads((Path(home) / "interaction-state.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def wait_interaction_state(home, predicate, timeout=5, pause=.1):
+    """Return (state, matched) once the predicate holds or the timeout passes."""
+    deadline = time.monotonic() + timeout
+    while True:
+        state = read_interaction_state(home)
+        if predicate(state):
+            return state, True
+        if time.monotonic() >= deadline:
+            return state, False
+        time.sleep(pause)
+
+
+def read_clipboard():
+    return subprocess.run(["pbpaste"], capture_output=True, timeout=5).stdout.decode("utf-8", "replace")
+
+
+def write_clipboard(text):
+    subprocess.run(["pbcopy"], input=text.encode("utf-8"), capture_output=True, timeout=5, check=True)
+
+
+def interaction_layout(address):
+    name = "peek-interaction"
+    return name, {
+        "id": name + "-root", "type": "row", "theme": "graphite",
+        "children": [{
+            "id": name + "-column", "type": "column", "size": {"px": INTERACTION_SIZE["width"]},
+            "children": [{
+                "id": name + "-panel", "type": "block", "size": {"px": INTERACTION_SIZE["height"]},
+                "content": {"mod": "jira-peek", "props": {
+                    "fixtureInteraction": True, "source": address, "fixtureUiFontSize": 13}},
+            }],
+        }],
+    }
+
+
+def capture_interaction_evidence(app, env, process, home, output_dir, base, address):
+    """Native pointer Pin/Unpin/Pin, Copy as Markdown clipboard read-back, and What's new URL.
+
+    Only the isolated process is targeted. The macOS clipboard is saved and restored (text
+    only); open_url is intercepted in the fixture copy so no browser opens."""
+    result = {"checks": [], "terminalLinkPreview": {"status": "not run", "reason": TERMINAL_LINK_GAP}}
+    checks = result["checks"]
+
+    def check(name, passed, detail):
+        checks.append({"name": name, "pass": bool(passed), "detail": detail})
+
+    if sys.platform != "darwin":
+        result.update(ok=False, error="interaction checks need macOS (pointer, pbpaste)")
+        return result, ["interaction"]
+    try:
+        tool = native_input_tool(base)
+
+        def run_tool(*arguments, timeout=10):
+            return subprocess.run([str(tool), *map(str, arguments)], capture_output=True,
+                                  text=True, timeout=timeout)
+
+        (home / "fixture-response.json").write_text(json.dumps({"mode": "success", "rich": True}))
+        (home / "interaction-state.json").unlink(missing_ok=True)
+        name, layout = interaction_layout(address)
+        (home / f"layouts/{name}.json").write_text(json.dumps(layout))
+        subprocess.run([app, "do", "layout.switch", json.dumps({"name": name})],
+                       env=env, capture_output=True, timeout=5, check=True)
+        state, ready = wait_interaction_state(
+            home, lambda s: s.get("ready") and s.get("presentation") == "stack"
+            and abs(float(s.get("width") or 0) - INTERACTION_SIZE["width"]) <= 1, timeout=40)
+        check("ready", ready, {key: state.get(key) for key in
+                               ("ready", "source", "selected", "title", "keys", "request", "failed", "presentation", "width", "demo")})
+        if not ready:
+            raise RuntimeError("the interaction panel never loaded the fictional issue")
+        key, title = state["selected"], state["title"]
+        result["issue"] = {"key": key, "title": title}
+
+        bounds = run_tool("bounds", process.pid)
+        if bounds.returncode:
+            raise RuntimeError("Could not read the isolated window bounds")
+        window_x, window_y, window_width, window_height = map(float, bounds.stdout.split())
+        active = run_tool("activate", process.pid)
+        if active.returncode == 2:
+            raise RuntimeError("The isolated window was not found: " + active.stderr.strip())
+        if active.returncode:
+            raise RuntimeError(focus_loss_message("activate the isolated window before pointer checks")
+                               + ": " + active.stderr.strip())
+        neutral = (window_x + 10, window_y + min(window_height - 20, 520))
+
+        def assert_focus(step):
+            front = frontmost_pid(base)
+            if front is not None and front != process.pid:
+                raise RuntimeError(focus_loss_message(step))
+
+        def locate(control_id, step_x, step_y, region_height):
+            """Hover until the tracked control reports its bounds, then verify the calibration."""
+            seen = lambda: (read_interaction_state(home).get("pointer") or {}).get(control_id) or {}
+            before = seen().get("n", 0)
+            middle = (window_x + INTERACTION_SIZE["width"] / 2, window_y + 200)
+            points = [middle] + sweep_points(window_x + 8, window_y + 24, INTERACTION_SIZE["width"] - 16,
+                                             region_height, step_x, step_y)
+            entry = point = None
+            for point in points:
+                run_tool("park", point[0], point[1])
+                for _ in range(5):
+                    time.sleep(.05)
+                    entry = seen()
+                    if entry.get("n", 0) > before:
+                        break
+                if entry and entry.get("n", 0) > before:
+                    break
+            else:
+                assert_focus(f"locate {control_id}")
+                raise RuntimeError(f"{control_id} was never reported by the pointer sweep")
+            box, position = entry["bounds"], entry["position"]
+            center = (point[0] - position["x"] + box["x"] + box["width"] / 2,
+                      point[1] - position["y"] + box["y"] + box["height"] / 2)
+            run_tool("park", center[0], center[1])
+            time.sleep(.3)
+            probe = seen()
+            drift = (abs(probe["position"]["x"] - (box["x"] + box["width"] / 2)),
+                     abs(probe["position"]["y"] - (box["y"] + box["height"] / 2))) if probe.get("position") else None
+            check(f"{control_id}Calibrated", bool(drift) and max(drift) <= 3,
+                  {"bounds": box, "hover": list(point), "center": list(center), "drift": drift})
+            if not drift or max(drift) > 3:
+                raise RuntimeError(f"pointer calibration for {control_id} did not verify")
+            return center
+
+        def press(point):
+            clicked = run_tool("click", point[0], point[1])
+            run_tool("park", neutral[0], neutral[1])
+            return clicked.returncode == 0
+
+        # Pin -> Unpin -> Pin with the real pointer on the reader's inline pin.
+        pin = locate("quick-pin", 24, 24, 360)
+        initial = read_interaction_state(home).get("pinnedIssueKey")
+        observed = []
+        for index, expected in enumerate((key, None, key)):
+            clicked = press(pin)
+            state, matched = wait_interaction_state(home, lambda s, e=expected: s.get("pinnedIssueKey") == e, timeout=4)
+            observed.append(state.get("pinnedIssueKey"))
+            check(f"pinClick{index + 1}", clicked and matched, {"expected": expected, "pinnedIssueKey": observed[-1]})
+            if not matched:
+                assert_focus(f"pin click {index + 1}")
+                break
+            time.sleep(.4)
+        problems = pin_sequence_problems(initial, observed, key)
+        check("pinUnpinPin", not problems, problems or {"initial": initial, "observed": observed})
+        subprocess.run([app, "shot", str(output_dir / "interaction-pin.png")], env=env,
+                       capture_output=True, timeout=10)
+
+        # Copy as Markdown through the real command; read the system clipboard back.
+        saved = read_clipboard()
+        sentinel = "fictional-clipboard-sentinel-do-not-keep"
+        try:
+            write_clipboard(sentinel)
+            did = subprocess.run([app, "do", "jira-peek.copy-issue"], env=env, capture_output=True,
+                                 text=True, timeout=10)
+            clip, deadline = sentinel, time.monotonic() + 5
+            while clip == sentinel and time.monotonic() < deadline:
+                time.sleep(.1)
+                clip = read_clipboard()
+            problems = markdown_clipboard_problems(clip, key, title)
+            if clip == sentinel:
+                problems.append("clipboard never changed from the sentinel")
+            check("copyMarkdown", did.returncode == 0 and not problems,
+                  {"command": did.returncode, "problems": problems, "characters": len(clip),
+                   "firstLine": clip.split("\n")[0][:120]})
+        finally:
+            write_clipboard(saved)
+            check("clipboardRestored", read_clipboard() == saved, "text clipboard content restored")
+
+        # What's new: open Options, press the footer link, read the intercepted URL.
+        subprocess.run([app, "do", "jira-peek.options"], env=env, capture_output=True, timeout=10)
+        state, opened = wait_interaction_state(home, lambda s: s.get("moreOpen") and s.get("installedVersion"), timeout=6)
+        check("optionsOpen", opened, {"moreOpen": state.get("moreOpen"), "installedVersion": state.get("installedVersion")})
+        if opened:
+            version = json.loads((home / "mods/jira-peek/mod.json").read_text())["version"]
+            check("versionMatchesInstall", state.get("installedVersion") == version,
+                  {"panel": state.get("installedVersion"), "modJson": version})
+            check("openUrlIntercepted", state.get("interceptsOpenUrl") is True and state.get("demo") is False
+                  and state.get("openUrls") == [], {"openUrls": state.get("openUrls"), "demo": state.get("demo")})
+            link = locate("whats-new", 40, 20, 600)
+            subprocess.run([app, "shot", str(output_dir / "interaction-options.png")], env=env,
+                           capture_output=True, timeout=10)
+            clicked = press(link)
+            state, requested = wait_interaction_state(home, lambda s: bool(s.get("openUrls")), timeout=4)
+            problems = release_notes_problems(state.get("openUrls"), version)
+            check("whatsNewUrl", clicked and requested and not problems,
+                  problems or {"requested": state.get("openUrls")})
+            subprocess.run([app, "do", "jira-peek.back"], env=env, capture_output=True, timeout=10)
+        status = app_status(app, env)
+        if status.get("errors"):
+            check("nativeErrors", False, status["errors"])
+        if status.get("overlays"):
+            check("overlays", False, status["overlays"])
+    except Exception as error:
+        result["error"] = str(error)
+        check("completed", False, str(error))
+        with contextlib.suppress(Exception):
+            (output_dir / "interaction-app.log").write_bytes((base / "app.log").read_bytes())
+            (output_dir / "interaction-last-state.json").write_text(
+                json.dumps(read_interaction_state(home), indent=2) + "\n")
+            subprocess.run([app, "shot", str(output_dir / "interaction-failure.png")], env=env,
+                           capture_output=True, timeout=10)
+    result["ok"] = bool(checks) and all(item["pass"] for item in checks)
+    failed = [item["name"] for item in checks if not item["pass"]]
+    print("Interaction: " + ("PASS" if result["ok"] else "FAIL: " + "; ".join(failed or [result.get("error", "unknown")])),
+          flush=True)
+    return result, ([] if result["ok"] else ["interaction"])
+
+
 MENU_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers",
-                     "row context menus")
+                     "row context menus", "interaction")
+INTERACTION_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers", "row context menus",
+                            "header More menu")
+
+
+def interaction_only_verification(verification, interaction_failures):
+    """--interaction-check runs only the interaction evidence, so it is ok at most, never complete."""
+    verification.update(ok=not interaction_failures, complete=False, skippedChecks=list(INTERACTION_ONLY_SKIPPED))
+    return verification
 
 
 def finalize_verification(verification, evidence_failures, no_pointer, animation_frozen=()):
@@ -1177,6 +1525,8 @@ def flag_conflicts(args):
         return None
     if args.menu_check:
         return "--no-pointer contradicts --menu-check (which runs only pointer evidence)"
+    if getattr(args, "interaction_check", False):
+        return "--no-pointer contradicts --interaction-check (which runs only pointer evidence)"
     if args.keyboard_entry:
         return "--no-pointer contradicts --keyboard-entry (which posts a native key event)"
     if args.output_dir is None:
@@ -1474,6 +1824,7 @@ def main():
     parser.add_argument("--app-review", action="store_true", help="Keep the isolated window open until Enter for interaction review")
     parser.add_argument("--row-stress", action="store_true", help="Exercise more than 10,000 native row allocations and retirements")
     parser.add_argument("--menu-check", action="store_true", help="Run only the isolated header More-menu evidence")
+    parser.add_argument("--interaction-check", action="store_true", help="Run only the isolated pointer Pin/Unpin/Pin, Copy as Markdown clipboard and What's new URL evidence (macOS; keep input idle)")
     parser.add_argument("--diagnostic-without-focus-tests", action="store_true", help="Run remaining integration checks while explicitly excluding the two known native focus failures; never native acceptance")
     parser.add_argument("--bridge-binary", type=Path, help="Use an alternate bridge executable only inside the disposable fixture")
     parser.add_argument("--await-activation", action="store_true", help="Pause before integration so the isolated window can be activated for focus checks")
@@ -1491,17 +1842,19 @@ def main():
         if not result.get("ok"):
             raise SystemExit(1)
         return
-    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer)
+    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer, interaction_only=args.interaction_check)
 
 
-def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False):
+def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False, interaction_only=False):
     """Native app frames only; never use the person's app home or core socket."""
-    if no_pointer and (menu_only or output_dir is None):
-        raise SystemExit("--no-pointer needs --output-dir and cannot be combined with --menu-check")
+    if no_pointer and (menu_only or interaction_only or output_dir is None):
+        raise SystemExit("--no-pointer needs --output-dir and cannot be combined with --menu-check or --interaction-check")
     if review and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-frames-")
     if menu_only and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-menu-")
+    if interaction_only and output_dir is None:
+        output_dir = tempfile.mkdtemp(prefix="jira-peek-interaction-")
     output_dir = Path(output_dir).resolve() if output_dir else None
     if output_dir:
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -1657,6 +2010,7 @@ else: print(json.dumps({"data":{"items":[{"input":key,"ok":True,"data":issue(key
         (mod / "main.js").write_text('''
 import Panel from "./panel.js";
 import {DiscoveryModel,placedFields,stackTitleVisible} from "./model.js";
+import {div} from "gpui-kit";
 import {exec,props,terminals,appHome,readTextFile,writeTextFile,run,setShared,shared,theme,settings as hostSettings} from "herdr";
 export default class NativeCheck extends Panel {
   adoptSource(...args) { if (!props()?.noTerminal) return super.adoptSource(...args); }
@@ -1667,8 +2021,8 @@ export default class NativeCheck extends Panel {
   // and every other frame keeps the real animation path.
   pulseLoading(el, ...args) { return props()?.freezeAnimation ? el : super.pulseLoading(el, ...args); }
   button(id, title, action, t, options = {}) {
-    return super.button(id, title, action, t,
-      props()?.freezeAnimation && options.spin ? {...options, spin: false} : options);
+    return this.fixtureTrack(id, super.button(id, title, action, t,
+      props()?.freezeAnimation && options.spin ? {...options, spin: false} : options));
   }
   renderFields(...args) { this.fixtureRenderedEditor=this.fieldEditor; return super.renderFields(...args); }
   invalidate(cx) {
@@ -1729,6 +2083,44 @@ export default class NativeCheck extends Panel {
         setShared("fixture.open-urls",[...requests,url]); cx.notify();
       }});
     } finally { this.demo=demo; }
+  }
+  // QA-only interaction evidence (fixtureInteraction). Nothing here ships: the
+  // disposable copy records where tracked controls paint so a native pointer can
+  // press them, intercepts the What's new URL so no browser opens, and mirrors
+  // the observable state to a file the Python rig polls.
+  fixtureTrack(id,element) {
+    if(!props()?.fixtureInteraction || !["quick-pin","whats-new"].includes(id)) return element;
+    const record=event => {
+      if(!event?.bounds || !event?.position) return;
+      const log=this.fixturePointer || (this.fixturePointer={}), last=log[id];
+      log[id]={n:(last?.n || 0)+1,
+        bounds:{x:event.bounds.x,y:event.bounds.y,width:event.bounds.width,height:event.bounds.height},
+        position:{x:event.position.x,y:event.position.y}};
+    };
+    // A native Button may not expose pointer moves; its disposable wrapper does.
+    if(id === "whats-new") return div().flex_none().on_mouse_move(record).child(element);
+    return typeof element?.on_mouse_move === "function" ? element.on_mouse_move(record) || element : element;
+  }
+  toggle(id,...args) { return this.fixtureTrack(id,super.toggle(id,...args)); }
+  openReleaseNotes(cx) {
+    if(!props()?.fixtureInteraction) return super.openReleaseNotes(cx);
+    // Record the real action's URL boundary without opening a browser.
+    return super.openReleaseNotes({open_url:url => {
+      const requests=shared("fixture.open-urls") || [];
+      setShared("fixture.open-urls",[...requests,url]); cx.notify();
+    }});
+  }
+  interactionState() {
+    const s=this.model.current, selected=s?.selected || null;
+    const issue=selected ? this.model.details.get(selected) : null;
+    return {ready:!!(this.model.config && selected && issue && !this.demo),
+      source:this.model.source || null,selected,title:issue?.summary || null,keys:s?.keys?.length || 0,
+      request:this.request?.phase || null,failed:selected ? this.model.failures.has(selected) : false,
+      pinnedIssueKey:s?.pinnedIssueKey || null,moreOpen:!!this.moreOpen,demo:!!this.demo,
+      installedVersion:this.installedVersion || null,interceptsOpenUrl:true,
+      openUrls:shared("fixture.open-urls") || [],copyNote:this.copyNote || null,
+      width:this.width,height:this.height,presentation:this.presentation,
+      pointer:this.fixturePointer || {}};
   }
   keyDown(event,cx,context) {
     if(props()?.review && String(event.key).toLowerCase() === "tab") this.reviewFocusEvent=Date.now();
@@ -2195,6 +2587,27 @@ export default class NativeCheck extends Panel {
         this.model.useSource(props().source); this.model.pinned=true;
         if(props().many) this.model.merge(Array.from({length:30},(_,i)=>`ABC-${i+1}`));
         this.scan(cx); this.pump(cx); this.reviewReady=true; cx.notify();
+      });
+    }
+    if (props()?.fixtureInteraction) {
+      // Source adoption mirrors review mode without its interactive controls.
+      this.issuesExpanded=false; this.live=false;
+      setShared("fixture.open-urls",[]);
+      cx.spawn(async cx => {
+        for(let i=0;i<200 && !this.model.config;i++) await cx.sleep(100);
+        if(!this.model.config || !props().source) return;
+        this.model.useSource(props().source); this.model.pinned=false;
+        this.scan(cx); this.pump(cx); cx.notify();
+        // Select the fictional screen key explicitly: a scan alone leaves the
+        // list unread (Paused) and nothing selected until the reader asks.
+        for(let i=0;i<30 && !this.model.current?.selected;i++) await cx.sleep(100);
+        if(!this.model.current?.selected) { this.model.merge(["ABC-2"]); this.select("ABC-2",cx); }
+        let written="";
+        while(!this.closed) {
+          const text=JSON.stringify(this.interactionState());
+          if(text !== written) { const previous=written || null; written=text; await writeTextFile(appHome()+"/interaction-state.json",text,previous); }
+          await cx.sleep(50);
+        }
       });
     }
     if (props()?.rowStress) {
@@ -2864,6 +3277,22 @@ export default class Context extends View {
             history = subprocess.run([core, "read", address, "--lines", "200"], env=env, capture_output=True, text=True, timeout=5, check=True).stdout
             if "ABC-1" in screen or "ABC-2" not in screen or "ABC-1" not in history:
                 raise RuntimeError("Fictional source did not establish separate screen/history fixtures")
+            if interaction_only:
+                subprocess.run([app, "do", "overlay.close", '{"id":"frame-welcome"}'], env=env, capture_output=True, timeout=5)
+                interaction, interaction_failures = capture_interaction_evidence(
+                    app, env, process, home, output_dir, base, address)
+                verify_host_identity(app, env, identity)
+                verification = {"panelRevision": panel_revision or "working-tree",
+                                "herdr_app": app_version,
+                                "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
+                                "host": identity, "interaction": interaction}
+                interaction_only_verification(verification, interaction_failures)
+                (output_dir / "interaction-verification.json").write_text(json.dumps(verification, indent=2) + "\n")
+                if interaction_failures:
+                    raise RuntimeError("Native interaction evidence failed: " + str(interaction.get("error") or [
+                        item["name"] for item in interaction["checks"] if not item["pass"]]))
+                print("Passed native interaction evidence: " + str(output_dir), flush=True)
+                return
             (home / "layouts/peek-integration.json").write_text(json.dumps({"id":"native-check", "type":"block", "content":{"mod":"jira-peek", "props":{"integration":True,"source":address}}}))
             subprocess.run([app, "do", "overlay.close", '{"id":"frame-welcome"}'], env=env, capture_output=True, timeout=5)
             subprocess.run([app, "do", "layout.switch", '{"name":"peek-integration"}'], env=env, capture_output=True, timeout=5, check=True)
@@ -2878,7 +3307,8 @@ export default class Context extends View {
                     (output_dir / "native-startup.log").write_bytes((base / "app.log").read_bytes())
                     subprocess.run([app, "shot", str(output_dir / "native-timeout.png")], env=env,
                                    capture_output=True, timeout=5)
-                raise RuntimeError("Native async integration check did not complete")
+                raise RuntimeError(native_failure_message("Native async integration check did not complete",
+                                                          base, process.pid))
             result = json.loads(native_result.read_text())
             result.update(panelRevision=panel_revision or "working-tree", panelSourceSha256=panel_source_sha256, bridge=bridge_identity or "shell",
                           herdr_app=app_version, host=identity,
@@ -2893,7 +3323,8 @@ export default class Context extends View {
                     subprocess.run([app, "shot", str(output_dir / "native-failure.png")], env=env,
                                    capture_output=True, timeout=5)
                 if not review:
-                    raise RuntimeError("Native async integration check failed: " + result.get("error", "unknown error"))
+                    raise RuntimeError("Native async integration check failed: " + native_failure_message(
+                        result.get("error", "unknown error"), base, process.pid))
                 print("FAILED integration; retaining review access for investigation: " + result.get("error", "unknown error"), flush=True)
             else:
                 if diagnostic_without_focus:
@@ -2937,21 +3368,24 @@ export default class Context extends View {
                 print("Captured native fictional demo: " + target.name)
             modes, mode_failures, title_headers, menus, menu_failures = {}, [], None, {}, []
             row_menus, row_menu_failures = {}, []
+            interaction, interaction_failures = {}, []
             if output_dir:
                 modes, mode_failures = capture_mode_evidence(app, env, home, output_dir, base)
                 title_headers = capture_title_headers(app, env, home, output_dir, base)
                 row_menus, row_menu_failures = capture_row_menus(app, env, home, output_dir, base)
                 menus, menu_failures = menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base)
+                interaction, interaction_failures = interaction_evidence_or_skip(
+                    no_pointer, app, env, process, home, output_dir, base, address)
             verify_host_identity(app, env, identity)
             evidence_failures = list(mode_failures) + [f"menu-{width}" for width in menu_failures]
-            evidence_failures += row_menu_failures
+            evidence_failures += row_menu_failures + interaction_failures
             if title_headers is not None and not title_headers.get("ok"):
                 evidence_failures.append("title-headers")
             if output_dir:
                 verification = {**result, "panelRevision": panel_revision or "working-tree", "bridge": bridge_identity or "shell", "herdr_app": app_version,
                                 "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
                                 "host": identity, "modes": modes, "titleHeaders": title_headers,
-                                "menus": menus, "rowMenus": row_menus}
+                                "menus": menus, "rowMenus": row_menus, "interaction": interaction}
                 finalize_verification(verification, evidence_failures, no_pointer,
                                       [target.name for _, target in capture_targets(output_dir)
                                        if target.name in ANIMATED_FRAMES])
@@ -2959,7 +3393,7 @@ export default class Context extends View {
             if evidence_failures:
                 raise RuntimeError("Native mode evidence failed: " + ", ".join(evidence_failures))
             if no_pointer:
-                print("PARTIAL evidence (--no-pointer): header More menu pointer checks NOT run; "
+                print("PARTIAL evidence (--no-pointer): header More menu and interaction pointer checks NOT run; "
                       "verification.json has complete:false. Not a release gate.", flush=True)
             if review:
                 (home / "fixture-response.json").write_text(json.dumps({"mode":"success", "rich":True}))
