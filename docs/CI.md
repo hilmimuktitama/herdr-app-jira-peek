@@ -37,7 +37,7 @@ still select the Rust job.
 | Job | Budget | What it covers |
 | --- | --- | --- |
 | `plan` | 2 min | Selector self-test and changed-path classification |
-| `static` | 2 min | Shell syntax, ShellCheck 0.11.0, release metadata, `verify.py --fast` |
+| `static` | 2 min | Shell syntax, ShellCheck 0.11.0, release metadata, documentation lint, `verify.py --fast` |
 | `rust-lint` | 4 min fast, 12 min full | fmt, Clippy, unit tests |
 | `rust-protocol` | 4 min fast, 12 min full | production and fixture builds, two parallel protocol groups |
 | `integration` | 4 min fast, 12 min full | production assets, historical fixtures, two duration-balanced Python shards |
@@ -113,8 +113,9 @@ Run once per clone:
 scripts/install-hooks.sh
 ```
 
-The hook checks shell syntax and Python/JavaScript syntax on changed files, then
-runs `python3 scripts/verify.py --fast` (about 5 seconds locally). It is a git
+The hook first refuses a push that deletes or moves a remote tag, or pushes a tag
+that is not numbered `vMAJOR.MINOR.PATCH`. It then checks shell syntax and
+Python/JavaScript syntax on changed files, and runs `python3 scripts/verify.py --fast` (about 5 seconds locally). It is a git
 hook, not a checklist item, so an agent that skips documented steps still runs
 it. `git push --no-verify` bypasses it, as with every hook.
 

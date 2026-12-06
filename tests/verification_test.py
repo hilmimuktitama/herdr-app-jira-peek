@@ -129,12 +129,15 @@ class VerifyTierTests(unittest.TestCase):
     def test_fast_and_full_stage_lists_are_unchanged(self):
         self.assertEqual(self.names(self.verify.stages(False)), [
             "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Documentation lint",
             "Whitespace", "Node suite"])
         self.assertEqual(self.names(self.verify.stages(True)), [
             "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Documentation lint",
             "Whitespace", "Runtime assets", "Node suite", "Python compatibility suites"])
         self.assertEqual(self.names(self.verify.stages(True, self.scratch)), [
             "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
+            "Documentation lint",
             "Whitespace", "Runtime assets", "Node suite", "Fixture runtime",
             "Python compatibility suites"])
 

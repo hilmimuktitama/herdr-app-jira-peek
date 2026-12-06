@@ -5,6 +5,10 @@ set -eu
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
+# Tag policy first, from the ref list git sends on stdin: no tag deletes, moves
+# or non-numbered tags (AGENTS.md, Publication scope).
+python3 scripts/doc-lint.py --pre-push-refs "$@"
+
 base=origin/main
 if ! git rev-parse --verify --quiet "$base" >/dev/null; then
   # No origin/main in a fresh or detached checkout. Compare from the root

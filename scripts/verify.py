@@ -62,6 +62,7 @@ def stages(full, fixtures=None):
         ("Verifier tests", [PYTHON, "-B", "-m", "unittest", "-q", "tests.verification_test",
                                   "tests.update_compat_test"]),
         ("Release metadata", [PYTHON, "scripts/release.py", "--check"]),
+        ("Documentation lint", [PYTHON, "scripts/doc-lint.py"]),
         ("Whitespace", ["git", "diff", "--check", "HEAD"]),
     ]
     if full:

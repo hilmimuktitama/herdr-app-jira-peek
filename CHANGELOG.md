@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `scripts/doc-lint.py` runs in every `verify.py` tier. It checks Markdown links
+  and anchors, current-version labels, herdr-app naming, feature dictionary IDs
+  and private data in tracked and new files. The pre-push hook also refuses to
+  delete or move a remote tag or to push a tag that is not numbered. The docs
+  no longer pin the current version, so they cannot go stale.
 - New tests pin behavior that the feature dictionary promised but no test
   checked: auto-refresh pauses only when the host reports the window as
   inactive or hidden, every palette action has a handler, a new key settles on a
