@@ -4958,7 +4958,7 @@ export default class JiraPeek extends View {
 
   renderLinked(field, issue, t) {
     const data = field.links, rows = this.linkedRows(issue);
-    const count = data.state !== "available" ? "unavailable" : data.truncated ? `${rows.length} available here · shortened` : `${rows.length} returned`;
+    const count = data.state !== "available" ? "unavailable" : data.truncated ? `${rows.length}+` : `${rows.length}`;
     const description = `${field.label} (${count})`;
     const body = v_flex().min_w(0).gap(8);
     if (this.linkedOpen) {
@@ -4966,15 +4966,14 @@ export default class JiraPeek extends View {
         // Keep the focusable native Button above either size of the list.
         // Stock 0.1.15's script Accordion binding drops labels and focus, so
         // use the same working Button pattern as Details/Comments instead.
-        const trigger = this.button("linked-more", this.linkedAll ? "Show fewer" : `Show all ${rows.length} returned links`, cx => this.toggleLinkedAll(cx), t,
-          { quiet: true, label: `${this.linkedAll ? "Show fewer linked issues" : `Show all ${rows.length} linked issues`}; showing ${this.linkedAll ? rows.length : 5} of ${rows.length} returned` }).ml(-KEY_BUTTON_INSET);
-        body.child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(`Showing ${this.linkedAll ? rows.length : 5} of ${rows.length} returned`))
-          .child(trigger).child(this.renderLinkedRows(rows.slice(0, this.linkedAll ? 100 : 5), issue, t));
+        const trigger = this.button("linked-more", this.linkedAll ? "Show fewer" : `Show all ${rows.length}`, cx => this.toggleLinkedAll(cx), t,
+          { quiet: true, label: this.linkedAll ? "Show fewer linked issues" : `Show all ${rows.length} linked issues` }).ml(-KEY_BUTTON_INSET);
+        body.child(trigger).child(this.renderLinkedRows(rows.slice(0, this.linkedAll ? 100 : 5), issue, t));
       } else body.child(this.renderLinkedRows(rows, issue, t));
       if (data.state !== "available") body.child(div().text_color(t.muted).child("Linked issue data unavailable"));
-      else if (!rows.length && !data.malformed) body.child(div().text_color(t.muted).child("No linked issues returned"));
-      if (data.malformed) body.child(div().text_color(t.muted).child("Some returned link data could not be displayed."));
-      if (data.truncated) body.child(div().text_color(t.muted).child("Linked issues are shortened. Open in Jira for the full relationships."));
+      else if (!rows.length && !data.malformed) body.child(div().text_color(t.muted).child("No linked issues"));
+      if (data.malformed) body.child(div().text_color(t.muted).child("Some links could not be shown."));
+      if (data.truncated) body.child(div().text_color(t.muted).child("More links in Jira."));
     }
     const trigger = this.button("linked-toggle", description, cx => this.toggleLinked(cx), t,
       { row: true, flushLeft: true, trailingKeycap: "L", active: this.linkedOpen, stateIcon: this.linkedOpen ? "chevron-down" : "chevron-right",

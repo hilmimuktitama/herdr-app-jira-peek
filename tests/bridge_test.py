@@ -700,7 +700,7 @@ class BridgeTests(unittest.TestCase):
                 value = result["issue"]["metadata"][0]
                 self.assertEqual(value["id"], "issuelinks")
                 self.assertEqual(value["label"], "Linked Issues")
-                self.assertEqual(value["value"], expected + "\nSome returned link data could not be displayed.")
+                self.assertEqual(value["value"], expected + "\nSome links could not be shown.")
                 self.assertTrue(value["links"]["malformed"])
                 self.assertEqual(len(value["links"]["records"]), 4)
                 self.assertEqual([r["direction"] for r in value["links"]["records"]], ["inward", "outward", "outward", "outward"])

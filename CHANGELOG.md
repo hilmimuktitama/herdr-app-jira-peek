@@ -6,7 +6,9 @@
   with a foreground label, so it reads at a glance with higher contrast.
   Projected Jira headings drop their rule line and blank gap and sit on their
   section. The reader title tightens its leading, and linked issues pair
-  status with the shared role dot. No setting or geometry changes.
+  status with the shared role dot. Linked Issues copy is terse: `Linked Issues (2)`,
+  `Show all 12` and "No linked issues", without "returned". No setting or
+  geometry changes.
 
 - Options shows a quiet `Update available: <version>` line when the last
   `manage update` or `update --check` found a newer numbered release. It reads a

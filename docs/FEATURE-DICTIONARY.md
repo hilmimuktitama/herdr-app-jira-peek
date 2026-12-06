@@ -387,7 +387,8 @@ for it, with an explanation, and the last valid layout stays.
 
 Linked Issues groups relationships by type identity and direction, in Jira's label and first-seen order. Each row has an eligible key button, a status (the shared 7px role dot, hollow for Done, beside a muted label; no chip, because link rows are dense) and a selectable summary; out-of-project keys stay text with an explanation. Keys open Jira from the configured origin, never follow embedded URLs, and never change the parent's selection, filter, pin or unread state; parent, source, connection and relationship are revalidated first. Stock herdr-app 0.1.15 does not forward the script Accordion trigger label/focus handle, so use named keyboard-operable Buttons and do not claim a native expanded-state attribute. Expanding never fetches, and Escape closes the disclosure before Details.
 
-Missing or null data is unavailable; an explicit empty array is empty. Counts are retained relationships, not Jira totals. Never
+Missing or null data is unavailable; an explicit empty array is empty. Counts are retained relationships, not Jira totals. Copy is terse: the header reads `Linked Issues (N)`, or `(N+)` when
+shortened with a "More links in Jira." note; more than 5 rows show one `Show all N` button; empty data reads "No linked issues". Never
 fetch more linked issues; remote and web links are excluded. Limits: [SECURITY.md](../SECURITY.md).
 
 Pinned by `tests/field-layout.test.js`: "Linked Issues has shared placement validation and honest empty/unavailable states". `tests/view.test.js`: "linked key opens validated Jira URL without changing parent state and rejects stale memberships"; "linked rows pair status with the shared quiet dot, not the reader chip".

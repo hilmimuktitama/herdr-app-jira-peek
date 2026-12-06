@@ -174,7 +174,7 @@ test("list placeholders reflect valid detail loading, failure and a returned emp
     assert.equal(view.rowPlaceholder("ABC-1"), "Loading title…");
     state.requests[0].resolve(outcome === "failed" ? { ok: false, error: "request_failed" }
       : { ok: true, context: config.context, issue: { key: "ABC-1", summary: "" } }); await turn();
-    assert.equal(view.rowPlaceholder("ABC-1"), outcome === "failed" ? "Issue failed to load · Refresh to retry" : "No title returned");
+    assert.equal(view.rowPlaceholder("ABC-1"), outcome === "failed" ? "Issue failed to load · Refresh to retry" : "No title");
   }
   const { view, state, cx } = harness(); view.model.merge(["ABC-1"]);
   view.model.useSource("remote/t1"); view.model.follow(); view.model.merge(["ABC-1"]); view.model.useSource("t1"); view.pump(cx);

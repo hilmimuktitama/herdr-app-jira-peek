@@ -167,9 +167,9 @@ def linked_projection:
   | del(.remaining);
 def linked_text:
   (if .state == "unavailable" then "Linked issue data unavailable"
-   elif (.records|length)==0 and (.malformed|not) then "No linked issues returned"
+   elif (.records|length)==0 and (.malformed|not) then "No linked issues"
    else .records | map(link_line) | join("\n") end)
-  + (if .malformed then "\nSome returned link data could not be displayed." else "" end)
+  + (if .malformed then "\nSome links could not be shown." else "" end)
   + (if .truncated then "\nLinked issues are shortened. Open in Jira for the full relationships." else "" end);
 def linked_issues: linked_projection | linked_text;
 

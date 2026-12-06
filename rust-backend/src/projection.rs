@@ -393,7 +393,7 @@ fn links_text(v: &Value) -> String {
     let mut s = if v["state"] == "unavailable" {
         "Linked issue data unavailable".into()
     } else if v["records"].as_array().unwrap().is_empty() && v["malformed"] == false {
-        "No linked issues returned".into()
+        "No linked issues".into()
     } else {
         v["records"]
             .as_array()
@@ -404,7 +404,7 @@ fn links_text(v: &Value) -> String {
             .join("\n")
     };
     if v["malformed"] == true {
-        s += "\nSome returned link data could not be displayed."
+        s += "\nSome links could not be shown."
     }
     if v["truncated"] == true {
         s += "\nLinked issues are shortened. Open in Jira for the full relationships."

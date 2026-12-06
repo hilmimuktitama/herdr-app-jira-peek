@@ -235,9 +235,9 @@ export function linkedIssueText(data) {
   }
   const text = [...groups.values()].map(group => `${group.label}\n${group.rows.join("\n")}`);
   if (data.state !== "available") text.push("Linked issue data unavailable");
-  else if (!data.records.length && !data.malformed) text.push("No linked issues returned");
-  if (data.malformed) text.push("Some returned link data could not be displayed.");
-  if (data.truncated) text.push("Linked issues are shortened. Open in Jira for the full relationships.");
+  else if (!data.records.length && !data.malformed) text.push("No linked issues");
+  if (data.malformed) text.push("Some links could not be shown.");
+  if (data.truncated) text.push("More links in Jira.");
   return text.join("\n\n");
 }
 
@@ -790,7 +790,7 @@ export class PeekModel {
   }
 
   rowPlaceholder(key, loading = false) {
-    if (this.metadata.has(key)) return "No title returned";
+    if (this.metadata.has(key)) return "No title";
     if (loading) return "Loading title…";
     if (this.denied.has(key)) return "Title unavailable · check access";
     if (this.failures.has(key)) return "Issue failed to load · Refresh to retry";
