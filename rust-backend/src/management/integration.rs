@@ -192,7 +192,9 @@ pub struct AttachmentPlan {
 }
 impl AttachmentPlan {
     /// Capture after a planner has computed bytes. Source snapshots must be those
-    /// used by the planner, not fresh reads taken after transformation.
+    /// used by the planner, not fresh reads taken after transformation. Only tests
+    /// build a plan without legacy outputs.
+    #[cfg(test)]
     pub fn from_parts(
         name: String,
         home: PathBuf,
