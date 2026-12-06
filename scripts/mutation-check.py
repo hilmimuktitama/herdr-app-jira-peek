@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-COPY = ("mods", "scripts", "tests", "package.json")
+COPY = ("mods", "scripts", "tests", "package.json", "keys.json")
 FAILED = re.compile(r"^\s*not ok \d+ - (.+)$", re.MULTILINE)
 RUST_FAILED = re.compile(r"^test (.+) \.\.\. FAILED$", re.MULTILINE)
 MUTANTS = [
