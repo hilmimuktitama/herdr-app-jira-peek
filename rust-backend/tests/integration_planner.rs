@@ -32,8 +32,9 @@ spec=importlib.util.spec_from_file_location('installer','scripts/install-app.py'
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 p=json.load(sys.stdin)
 try:
-    if sys.argv[1]=='toolbar': value=m.integrate_toolbar(p['source'],p['panel'])
-    elif sys.argv[1]=='legacy': value=[m.integrate_toolbar(p['source'],p['panel'],i) for i in range(len(m.LEGACY_TOGGLES))]
+    if sys.argv[1]=='toolbar': value=m.integrate_toolbar(p['source'],p['panel'],p['copy'])
+    elif sys.argv[1]=='icon': value=m.PEEK_SVG
+    elif sys.argv[1]=='legacy': value=[m.integrate_toolbar(p['source'],p['panel'],p['copy'],i) for i in range(len(m.LEGACY_TOGGLES))]
     else:
         home=Path(p['home']); plan=m.attachment_plan(home,p['source'],check_conflicts=p.get('conflicts',True))
         value={str(path.relative_to(home)): m.content_bytes(content).hex() for path,content in plan.files.items()}
@@ -119,8 +120,8 @@ fn assert_refused(home: &Path, source: &str) {
 fn toolbar_transform_matches_oracle_and_retains_custom_controls() {
     for source in [TOOLBAR.to_owned(),TOOLBAR.replace("import { h_flex }","import { h_flex, Toggle }"),TOOLBAR.replace("      .when(enabled.includes(\"changes\"),","      .child(div().id(\"custom-before\").on_click(() => run(\"custom.before\", {})).child(\"Before\"))\n      .when(enabled.includes(\"changes\"),").replace("      .when(w?.buttons,","      .child(div().id(\"custom-after\").on_click(() => run(\"custom.after\", {})).child(\"Q\"))\n      .when(w?.buttons,")] {
         for panel in ["peek-sidebar","quoted-\"-peek","fictional-🧭-peek"] {
-            let expected=oracle("toolbar",json!({"source":source,"panel":panel})); assert_eq!(expected["ok"],true);
-            assert_eq!(integrate_toolbar(&source,panel).unwrap(),expected["value"].as_str().unwrap());
+            let expected=oracle("toolbar",json!({"source":source,"panel":panel,"copy":"tabs-jira-peek"})); assert_eq!(expected["ok"],true);
+            assert_eq!(integrate_toolbar(&source, panel, "tabs-jira-peek").unwrap(),expected["value"].as_str().unwrap());
         }
     }
 }
@@ -179,10 +180,13 @@ fn ambiguous_toolbar_and_binding_vectors_match_oracle_rejections() {
     }
     for source in variants {
         assert_eq!(
-            oracle("toolbar", json!({"source":source,"panel":"peek-sidebar"}))["ok"],
+            oracle(
+                "toolbar",
+                json!({"source":source,"panel":"peek-sidebar","copy":"tabs-jira-peek"})
+            )["ok"],
             false
         );
-        assert!(integrate_toolbar(&source, "peek-sidebar").is_err());
+        assert!(integrate_toolbar(&source, "peek-sidebar", "tabs-jira-peek").is_err());
     }
 }
 #[test]
@@ -577,7 +581,7 @@ fn personal_generated_copy_is_not_reported_as_missing_or_broken() {
 #[test]
 fn rust_generated_toggle_behavior_preserves_q_and_actual_panel_target() {
     let source=TOOLBAR.replace("      .when(w?.buttons,","      .child(div().id(\"custom-q\").on_click(() => run(\"custom.q\", {})).child(\"Q\"))\n      .when(w?.buttons,");
-    let generated = integrate_toolbar(&source, "peek-sidebar").unwrap();
+    let generated = integrate_toolbar(&source, "peek-sidebar", "tabs-jira-peek").unwrap();
     let mut child=Command::new("node").args(["--input-type=module","-e",r#"
 import assert from 'node:assert/strict';
 let generated=''; for await (const part of process.stdin) generated+=part;
@@ -606,7 +610,7 @@ const h=harness(panel);let {tree,nodes}=h.render();let button=nodes.get('panel-j
 assert.deepEqual(tree.children.map(n=>n.nodeId),['panel-files','panel-changes','panel-jira-peek','custom-q']);
 assert.equal(button.properties.pressed,false);assert.equal(button.properties.accessibility_label,'Jira Peek');
 const row=button.children[0];assert.equal(button.children.length,1);assert.equal(row.properties.gap,5);assert.equal('items_center' in row.properties,true);
-assert.equal(row.children[0].properties.asset,'mods/jira-peek/icons/peek.svg');assert.equal(row.children[0].properties.size,14);assert.equal(row.children[1],'Jira Peek');
+assert.equal(row.children[0].properties.asset,'mods/tabs-jira-peek/peek.svg');assert.equal(row.children[0].properties.size,14);assert.equal(row.children[1],'Jira Peek');
 assert.equal(button.properties.text_size,12);assert.equal(button.properties.h,26);assert.equal(button.properties.px,8);assert.equal(button.properties.rounded,6);
 let stopped=false;button.events.on_mouse_down({}, {stop_propagation(){stopped=true;}});assert.equal(stopped,true);
 button.events.on_change();assert.equal(panel.hidden,false);assert.equal(h.render().nodes.get('panel-jira-peek').properties.pressed,true);
@@ -814,13 +818,13 @@ fn sheet_tabs_default_and_clone_match_oracle_and_sit_inside_the_right_margin() {
 }
 #[test]
 fn sheet_toolbar_transform_matches_oracle_and_fails_closed() {
-    let patched = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar").unwrap();
+    let patched = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar", "tabs-jira-peek").unwrap();
     let expected = oracle(
         "toolbar",
-        json!({"source":SHEET_TOOLBAR,"panel":"peek-sidebar"}),
+        json!({"source":SHEET_TOOLBAR,"panel":"peek-sidebar","copy":"tabs-jira-peek"}),
     );
     assert_eq!(patched, expected["value"].as_str().unwrap());
-    assert!(integrate_toolbar(&patched, "peek-sidebar").is_err());
+    assert!(integrate_toolbar(&patched, "peek-sidebar", "tabs-jira-peek").is_err());
     let changes = SHEET_TOOLBAR
         .lines()
         .find(|line| line.contains("panelButton(\"changes\""))
@@ -837,10 +841,13 @@ fn sheet_toolbar_transform_matches_oracle_and_fails_closed() {
     ];
     for source in broken {
         assert_eq!(
-            oracle("toolbar", json!({"source":source,"panel":"peek-sidebar"}))["ok"],
+            oracle(
+                "toolbar",
+                json!({"source":source,"panel":"peek-sidebar","copy":"tabs-jira-peek"})
+            )["ok"],
             false
         );
-        assert!(integrate_toolbar(&source, "peek-sidebar").is_err());
+        assert!(integrate_toolbar(&source, "peek-sidebar", "tabs-jira-peek").is_err());
     }
 }
 
@@ -850,7 +857,9 @@ fn attached_tabs_copy() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
     let plan = plan_attachment(h, "main", true).unwrap();
     apply_attachment(&plan, h).unwrap();
     let main = h.join("mods/tabs-jira-peek/main.js");
-    let legacy = legacy_toolbars(TOOLBAR, "jira-peek").unwrap().remove(0);
+    let legacy = legacy_toolbars(TOOLBAR, "jira-peek", "tabs-jira-peek")
+        .unwrap()
+        .remove(0);
     fs::write(&main, &legacy).unwrap();
     fs::set_permissions(&main, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
     (home, main, legacy)
@@ -867,33 +876,39 @@ fn repair(h: &Path) -> Result<RepairResult, IntegrationError> {
 }
 #[test]
 fn peek_icon_is_in_both_toolbars_and_legacy_output_matches_python() {
-    let tabs = integrate_toolbar(TOOLBAR, "peek-sidebar").unwrap();
+    let tabs = integrate_toolbar(TOOLBAR, "peek-sidebar", "tabs-jira-peek").unwrap();
     assert!(tabs.contains("import { View, div, svg } from \"gpui-kit\";"));
     assert!(tabs.contains(
-        ".child(h_flex().gap(5).items_center()\n            .child(svg(\"mods/jira-peek/icons/peek.svg\").size(14)).child(\"Jira Peek\")));"
+        ".child(h_flex().gap(5).items_center()\n            .child(svg(\"mods/tabs-jira-peek/peek.svg\").size(14)).child(\"Jira Peek\")));"
     ));
     let present = TOOLBAR.replace("import { View, div }", "import { View, svg, div }");
-    assert!(integrate_toolbar(&present, "peek-sidebar")
-        .unwrap()
-        .contains("import { View, svg, div } from \"gpui-kit\";"));
+    assert!(
+        integrate_toolbar(&present, "peek-sidebar", "tabs-jira-peek")
+            .unwrap()
+            .contains("import { View, svg, div } from \"gpui-kit\";")
+    );
     assert!(integrate_toolbar(
         &TOOLBAR.replace("import { View, div } from \"gpui-kit\";\n", ""),
-        "peek-sidebar"
+        "peek-sidebar",
+        "tabs-jira-peek"
     )
     .is_err());
-    let sheet = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar").unwrap();
+    let sheet = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar", "tabs-jira-peek").unwrap();
     assert!(sheet.contains("h_flex().gap(6).items_center()"));
     assert!(sheet.contains(".accessibility_label(\"Jira Peek\").when(!panelLabels, el => el.tooltip(\"Jira Peek\")).pressed"));
     assert!(sheet.contains(".size(14)).when(panelLabels, el => el.child(\"Jira Peek\"))));"));
     let without = SHEET_TOOLBAR.replace("    const panelLabels = true;\n", "");
-    let kept = integrate_toolbar(&without, "peek-sidebar").unwrap();
+    let kept = integrate_toolbar(&without, "peek-sidebar", "tabs-jira-peek").unwrap();
     assert!(!kept.contains("panelLabels") && kept.contains(".child(\"Jira Peek\")));"));
     for source in [TOOLBAR, SHEET_TOOLBAR, without.as_str()] {
         for panel in ["peek-sidebar", "quoted-\"-peek"] {
-            let expected = oracle("legacy", json!({"source":source,"panel":panel}));
+            let expected = oracle(
+                "legacy",
+                json!({"source":source,"panel":panel,"copy":"tabs-jira-peek"}),
+            );
             assert_eq!(expected["ok"], true);
-            let older = legacy_toolbars(source, panel).unwrap();
-            assert_eq!(older.len(), 1);
+            let older = legacy_toolbars(source, panel, "tabs-jira-peek").unwrap();
+            assert_eq!(older.len(), 2);
             let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
             assert_eq!(
                 expected["value"][0].as_str().unwrap(),
@@ -906,9 +921,88 @@ fn peek_icon_is_in_both_toolbars_and_legacy_output_matches_python() {
             assert!(!String::from_utf8(older[0].clone())
                 .unwrap()
                 .contains("peek.svg"));
+            // 0.22.0 output: the icon came from the bundle, which no longer ships it.
+            assert_eq!(
+                expected["value"][1].as_str().unwrap(),
+                String::from_utf8(older[1].clone()).unwrap()
+            );
+            let second = String::from_utf8(older[1].clone()).unwrap();
+            assert!(second.contains("mods/jira-peek/icons/peek.svg"));
+            assert!(!second.contains("mods/tabs-jira-peek"));
+            assert_ne!(
+                older[1],
+                integrate_toolbar(source, panel, "tabs-jira-peek")
+                    .unwrap()
+                    .into_bytes()
+            );
         }
     }
-    assert!(std::fs::metadata(root().join("mods/jira-peek/icons/peek.svg")).is_ok());
+}
+#[test]
+fn toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle() {
+    // The bundle's mods/jira-peek file set is what 0.21.0 compiled in: no peek or branch icon.
+    for gone in ["icons/peek.svg", "icons/branch.svg"] {
+        assert!(!root().join("mods/jira-peek").join(gone).exists());
+    }
+    let svg = oracle("icon", json!({}));
+    assert_eq!(svg["value"].as_str().unwrap(), PEEK_SVG);
+    let home = fixture(false);
+    let h = home.path();
+    let plan = plan_attachment(h, "main", true).unwrap();
+    let icon = h.join("mods/tabs-jira-peek").join(PEEK_ICON);
+    assert_eq!(plan.files()[&icon], PEEK_SVG.as_bytes());
+    let main =
+        String::from_utf8(plan.files()[&h.join("mods/tabs-jira-peek/main.js")].clone()).unwrap();
+    assert!(main.contains("svg(\"mods/tabs-jira-peek/peek.svg\")"));
+    assert!(!main.contains("icons/peek.svg"));
+    // The generated name, not the source toolbar's, selects the path.
+    let sheet = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar", "work-tabs-jira-peek").unwrap();
+    assert!(sheet.contains("mods/work-tabs-jira-peek/peek.svg"));
+    assert!(integrate_toolbar(TOOLBAR, "peek-sidebar", "bad/name").is_err());
+    // A stock toolbar that already owns peek.svg is not overwritten.
+    let clash = fixture(false);
+    write(clash.path(), "mods/tabs/peek.svg", "<svg/>");
+    assert!(plan_attachment(clash.path(), "main", true).is_err());
+    assert_eq!(
+        oracle("plan", json!({"home":clash.path(),"source":"main"}))["ok"],
+        false
+    );
+    // Attach writes the icon with the copy; a differing icon is a preserved conflict.
+    apply_attachment(&plan, h).unwrap();
+    assert_eq!(fs::read(&icon).unwrap(), PEEK_SVG.as_bytes());
+    assert!(plan_attachment(h, "main", true).is_ok());
+    fs::write(&icon, "<svg>personal</svg>").unwrap();
+    assert!(matches!(
+        plan_attachment(h, "main", true),
+        Err(IntegrationError::Conflict)
+    ));
+    assert!(attachment_conflicts(h, "main")
+        .unwrap()
+        .contains(&PathBuf::from("mods/tabs-jira-peek/peek.svg")));
+}
+#[test]
+fn a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon() {
+    let (home, main, _) = attached_tabs_copy();
+    let h = home.path();
+    let icon = h.join("mods/tabs-jira-peek").join(PEEK_ICON);
+    let older = legacy_toolbars(TOOLBAR, "jira-peek", "tabs-jira-peek").unwrap();
+    // The 0.22.0 copy also lacked the icon file.
+    fs::write(&main, &older[1]).unwrap();
+    fs::remove_file(&icon).unwrap();
+    let report =
+        diagnose_integration(h, Some("main"), ActiveLayout::default(), BundleState::Valid).unwrap();
+    assert_eq!(report.prepared, PreparedIntegration::Outdated);
+    assert!(report.conflicts.is_empty());
+    let repaired = repair(h).unwrap();
+    assert_eq!(repaired.cleanup.updated, vec![main.clone()]);
+    assert_eq!(fs::read(&icon).unwrap(), PEEK_SVG.as_bytes());
+    assert!(String::from_utf8(fs::read(&main).unwrap())
+        .unwrap()
+        .contains("mods/tabs-jira-peek/peek.svg"));
+    assert!(repair(h).unwrap().cleanup.updated.is_empty());
+    let report =
+        diagnose_integration(h, Some("main"), ActiveLayout::default(), BundleState::Valid).unwrap();
+    assert_eq!(report.prepared, PreparedIntegration::Matching);
 }
 #[test]
 fn repair_replaces_an_unmodified_legacy_generated_toolbar_atomically() {

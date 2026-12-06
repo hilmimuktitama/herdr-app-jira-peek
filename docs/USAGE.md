@@ -44,8 +44,8 @@ For an unpublished checkout, build the package with
 `python3 scripts/package-runtime.py`; developer requirements are in the
 [runtime guide](../rust-backend/README.md).
 
-**Installed 0.11.0 or earlier?** Updating from these versions is no longer
-guaranteed. Reinstall from the complete source as described above. From 0.12.0 on, use the
+**Installed 0.13.5 or earlier?** Updating from these versions is no longer
+guaranteed. Reinstall from the complete source as described above. From 0.13.6 on, use the
 installed Rust commands. See [maintenance](MAINTENANCE.md#older-installations).
 
 ## See your first issue

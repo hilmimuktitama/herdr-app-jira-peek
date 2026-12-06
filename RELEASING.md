@@ -60,7 +60,14 @@ and documentation in both directions, and record native/platform gaps.
    production executable and `manage install --source-root ABS --app-home PATH --check`.
    Also exercise the retained Python compatibility installer. Verify bundle hashes and
    run the fictional runtime outside the source checkout. Exercise managed
-   updates from the previous release and historical 0.3.0, repeated updates,
+   updates from the previous release: run `python3 scripts/package-runtime.py`, then
+   `python3 scripts/check-old-updater.py --from vX.Y.Z` with the previous tag. It
+   installs that release into a fresh temporary app home and updates it to this
+   tree with that release's own, already published updater, which accepts only the
+   `mods/jira-peek` file set it compiled in. Add or remove no file there; run it also
+   for every older supported tag a change could touch. It needs network only to fetch
+   the old runtime assets (`--asset-dir`, `--source-dir` and a local tag keep it offline).
+   Also exercise historical 0.3.0, repeated updates,
    settings preservation and backup restore, including shell → Rust → shell → Rust.
    Retain the new helper when restoring old bundles: historical helpers copy files
    without executable modes and cannot safely restore a Rust backup. Verify separate configuration
@@ -126,7 +133,7 @@ with the checks you actually ran before you paste the text into the draft
 pre-release.
 
 Update-from policy: installed versions from `MIN_UPDATE_FROM` in
-`scripts/release.py` (now 0.12.0) and later must update to a new release.
+`scripts/release.py` (now 0.13.6) and later must update to a new release.
 `tests/update_compat_test.py` enforces this. Older installs reinstall with the
 install command. Do not remove legacy files for this reason. Raising
 `MIN_UPDATE_FROM` is a breaking change: put it in the release notes.

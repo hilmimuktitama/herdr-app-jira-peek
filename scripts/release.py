@@ -20,7 +20,7 @@ NOTES_TEMPLATE = "scripts/release-notes-template.md"
 HERDR_APP_MINIMUM = "0.1.10"
 # Oldest installed version whose updater is guaranteed to reach a new release.
 # Raising it is a breaking change: say so in the release notes.
-MIN_UPDATE_FROM = "0.12.0"
+MIN_UPDATE_FROM = "0.13.6"
 DEFAULT_REPOSITORY = "hilmimuktitama/herdr-app-jira-peek"  # public; used without a GitHub origin remote
 TOML_VERSION = re.compile(r'^(\[package\].*?^version = ")([^"]*)(")', re.M | re.S)
 LOCK_VERSION = re.compile(r'(^name = "' + re.escape(CRATE) + r'"\nversion = ")([^"]*)(")', re.M)

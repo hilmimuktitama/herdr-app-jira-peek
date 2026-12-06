@@ -228,7 +228,7 @@ focus wrapper".
 
 ### JP-012 — Copy, Open in Jira and feedback
 
-Click the issue key to open it; Y copies it and Shift+Y copies its link. B (also Copy branch name in the row menu, the compact header More menu and the palette command `copy-branch`) copies `KEY-summary-slug` from the row summary alone, so it works before details load. `issueBranchName` in the model builds it: the allowlisted key as Jira returns it, then the summary folded with Unicode NFKD, combining marks dropped, lowercased and cut to `[a-z0-9]` words joined by hyphens, with the whole name at most 60 characters, cut at a word (a single longer first word is hard cut). A summary with no usable text yields the key alone, and the result always passes `git check-ref-format`. It adds no hover glyph, never sends terminal input and follows the same lease, allowlist, filtered-out, stale-row and Card/Guard rules as Y. Open in Jira and Cmd/Ctrl+Enter open the
+Click the issue key to open it; Y copies it and Shift+Y copies its link. B (also Copy branch name in the row menu, the compact header More menu and the palette command `copy-branch`) copies `KEY-summary-slug` from the row summary alone, so it works before details load. `issueBranchName` in the model builds it: the allowlisted key as Jira returns it, then the summary folded with Unicode NFKD, combining marks dropped, lowercased and cut to `[a-z0-9]` words joined by hyphens, with the whole name at most 60 characters, cut at a word (a single longer first word is hard cut). A summary with no usable text yields the key alone, and the result always passes `git check-ref-format`. The row-menu and More entries show the host's stock `mods/workspace-chrome/git-branch.svg` when `readTextFile`/`appHome` can read it (probed once at init, never during render) and the copy icon otherwise; the bundle ships no branch icon, because an installed updater accepts only the `mods/jira-peek` file set compiled into it. It adds no hover glyph, never sends terminal input and follows the same lease, allowlist, filtered-out, stale-row and Card/Guard rules as Y. Open in Jira and Cmd/Ctrl+Enter open the
 actionable viewed issue through a link validated against the configured origin. Actions target the viewed issue during a
 pin detour. Held browser chords never open repeated tabs.
 
@@ -238,7 +238,7 @@ Copy as Markdown is JP-041. When the host reports selected reader text (not Card
 
 Pinned by `tests/view.test.js`: "stale reader copy, open and refresh handlers report the changed issue without
 retargeting".
-`tests/view.test.js`: "JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary" and the other "JP-012: Copy branch name" tests. `tests/model.test.js`: the `issueBranchName` tests.
+`tests/view.test.js`: "JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary" and the other "JP-012: Copy branch name" tests, including the host-icon present, absent and API-missing cases. `tests/model.test.js`: the `issueBranchName` tests.
 
 ### JP-013 — Issue pin and return
 
@@ -318,11 +318,11 @@ attached copy. The target is overlay, pane, block or none, in that order. × clo
 and a block only when a visible sibling survives outside a stack; a root-only block, stack child, ambiguous pane target, or a tab
 with both a visible attached block and exactly one Peek pane keeps × off. A hidden block is not a target. Session state survives
 hide/show; stock hosts may reset reader scroll. The generated button follows visibility, keeps custom controls and handlers, and matches the host panel buttons: size (tabs: height 26, text 12; sheet-tabs: height 28, text 12.5; not the UI font size)
-and layout, a 14px `mods/jira-peek/icons/peek.svg` icon before the label (gap 5 and 6). On sheet-tabs the label shows only while the
+and layout, a 14px icon before the label (gap 5 and 6). The icon is `mods/<generated-copy>/peek.svg`, written beside the generated `main.js` from the identical `PEEK_SVG` constant in `install-app.py` and `integration.rs`; it is not in the bundle. On sheet-tabs the label shows only while the
 host's `panelLabels` holds, with a tooltip otherwise; a host without that flag keeps the label.
 Never use `mod.open` to reopen an attached panel.
 
-Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `tests/install_test.py`: `test_peek_icon_ships_and_the_toggle_follows_the_host_panel_button_layout`, `test_sheet_toggle_follows_panel_labels_like_the_host_buttons`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
+Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `tests/install_test.py`: `test_peek_icon_ships_with_the_generated_copy_not_the_bundle`, `test_sheet_toggle_follows_panel_labels_like_the_host_buttons`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
 
 ### JP-018 — Personal layout attachment and repair
 
@@ -332,13 +332,13 @@ is chosen only by exact single matches. The Rust and Python planners must stay i
 validated bundle, prepared files, active selection and visible rendering. A generated personal copy with preserved edits is not
 broken. Offline repair changes personal integration files and prints a layout to select; it never switches the active layout.
 A generated personal toolbar copy that is byte-identical to an earlier generator's output
-(`LEGACY_TOGGLES` in `scripts/install-app.py` and `integration.rs`, built from the current stock toolbar; first entry is the
-`ui_font_size` toggle) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
-"older generated toolbar; repair updates it". If the stock toolbar changed since the copy was made, or the copy has any other edit,
+(`LEGACY_TOGGLES` in `scripts/install-app.py` and `integration.rs`, built from the current stock toolbar; the first entry is the
+0.21.0 `ui_font_size` toggle, the second the 0.22.0 toggle whose icon path was `mods/jira-peek/icons/peek.svg`) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
+"older generated toolbar; repair updates it". The generated copy also holds `peek.svg`: a missing one is created, an identical one is kept and a differing one is a preserved conflict like any other generated file; a stock toolbar that already has its own `peek.svg` is unsupported (manual integration). If the stock toolbar changed since the copy was made, or the copy has any other edit,
 nothing matches and it stays a conflict. Rust `manage integration repair` preserves every such conflicting file, changes nothing and returns
 `personal_integration_detected`. The manual guide ships at `mods/jira-peek/docs/PANEL-INTEGRATION.md` with an online fallback.
 
-Pinned by `tests/install_test.py`: `test_attachment_creates_panel_and_toolbar_and_preserves_originals`. `tests/management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`, `test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict`. Legacy replace/conflict: `tests/install_test.py` `test_repair_replaces_an_unmodified_legacy_generated_toolbar_atomically`, `test_a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict`; `rust-backend/tests/integration_planner.rs` of the same names.
+Pinned by `tests/install_test.py`: `test_attachment_creates_panel_and_toolbar_and_preserves_originals`. `tests/management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`, `test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict`. Legacy replace/conflict: `tests/install_test.py` `test_repair_replaces_an_unmodified_legacy_generated_toolbar_atomically`, `test_a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict`; `rust-backend/tests/integration_planner.rs` of the same names, plus `test_a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon` (Python) and `a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon`, `toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle` (Rust).
 
 ### JP-019 — Retired: source highlighting (optional host extension)
 
@@ -607,7 +607,7 @@ state are preserved and the previous full bundle is backed up. Refuse edited, un
 specified regular generated Herdr files as extras. Availability checks are read-only. Explicit versions and downgrades need their
 supported flags.
 
-The Rust installer freezes exact source profiles for the 24 numbered tags from 0.1.0 through 0.10.0; other versions use the current contract, and missing files never select an older profile. Unrecognized mod files are rejected before replacement. Every release keeps each file an older updater reads, because installed updaters build the new release's source tree (`tests/update_compat_test.py` guards frozen per-tag lists; regenerate with `--regenerate`). `rust-backend/build.rs` is intentionally empty because `source_digest` requires it. In-place update is guaranteed from 0.12.0 and later (`MIN_UPDATE_FROM` in `scripts/release.py`); 0.11.0 and earlier reinstall from the complete source, and the legacy Python files stay. Raising the floor is a breaking change for the release notes.
+The Rust installer freezes exact source profiles for the 24 numbered tags from 0.1.0 through 0.10.0; other versions use the current contract, and missing files never select an older profile. Unrecognized mod files are rejected before replacement. Every release keeps each file an older updater reads, because installed updaters build the new release's source tree (`tests/update_compat_test.py` guards frozen per-tag lists; regenerate with `--regenerate`). `rust-backend/build.rs` is intentionally empty because `source_digest` requires it. In-place update is guaranteed from 0.13.6 and later (`MIN_UPDATE_FROM` in `scripts/release.py`); 0.13.5 and earlier reinstall from the complete source (0.12.0 to 0.13.5 already stopped updating when `eraser.svg` joined the file set), and the legacy Python files stay. `UPDATER_EXCEPTIONS` in `tests/update_compat_test.py` names the one release inside the range, 0.22.0, whose updater cannot install later releases. Raising the floor is a breaking change for the release notes.
 
 Pinned by `tests/management_test.py`: `test_frozen_profiles_match_all_locally_tagged_installer_inventories`. `tests/update_compat_test.py`: `test_source_digest_inputs_stay_required`, `test_policy_constant_matches_fixture`.
 

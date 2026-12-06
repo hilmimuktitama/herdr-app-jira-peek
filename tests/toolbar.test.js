@@ -16,7 +16,7 @@ source = source.replace('      .when(enabled.includes("changes"),',
     '      .child(div().id("custom-before").on_click(() => run("custom.before", {})).child("Before"))\\n      .when(enabled.includes("changes"),')
 source = source.replace('      .when(w?.buttons,',
     '      .child(div().id("custom-after").on_click(() => run("custom.after", {})).child("After"))\\n      .when(w?.buttons,')
-print(installer.integrate_toolbar(source, "peek-sidebar"))
+print(installer.integrate_toolbar(source, "peek-sidebar", "tabs-jira-peek"))
 `], { cwd: root, encoding: "utf8" });
 
 function harness(panel) {
@@ -82,7 +82,7 @@ test("generated toggle shows the 14px Peek icon before the label like the host p
   const { children, properties } = harness({ id: "peek-sidebar", hidden: false }).render().nodes.get("panel-jira-peek");
   assert.equal(children.length, 1);
   const [icon, label] = children[0].children;
-  assert.equal(icon.properties.asset, "mods/jira-peek/icons/peek.svg");
+  assert.equal(icon.properties.asset, "mods/tabs-jira-peek/peek.svg");
   assert.equal(icon.properties.size, 14);
   assert.equal(label, "Jira Peek");
   assert.equal(children[0].properties.gap, 5);
@@ -90,7 +90,9 @@ test("generated toggle shows the 14px Peek icon before the label like the host p
   assert.equal(properties.accessibility_label, "Jira Peek");
   assert.equal(generated.match(/from "gpui-kit"/g).length, 1);
   assert.match(generated, /import \{ View, div, svg \} from "gpui-kit";/);
-  assert.equal(existsSync(new URL("../mods/jira-peek/icons/peek.svg", import.meta.url)), true);
+  // The icon ships beside the generated copy, never in the bundle's own file set.
+  assert.equal(existsSync(new URL("../mods/jira-peek/icons/peek.svg", import.meta.url)), false);
+  assert.equal(generated.includes("icons/peek.svg"), false);
 });
 
 test("Jira Peek follows Changes immediately and preserves custom controls and handlers", () => {

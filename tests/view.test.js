@@ -1,7 +1,7 @@
 // Event/state integration only. Native geometry is checked with Computer Use.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import * as model from "../mods/jira-peek/model.js";
 import { seedDemo } from "../mods/jira-peek/demo.js";
 
@@ -20,7 +20,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
   host.layout = { id: "root", children: [{ id: "fixture-peek", content: { mod: "jira-peek" }, size: { px: 360 } }] };
   host.closedOverlays = [];
   host.storage = new Map([["preferences", '{"live":false,"readerFocus":false}']]);
-  host.files = new Map(); host.jobs = []; host.timers = []; host.nestedViews = [];
+  host.files = new Map(Object.entries(options.hostFiles || {})); host.jobs = []; host.timers = []; host.nestedViews = [];
   let active = null;
   const activate = target => {
     if (active === target) return;
@@ -182,6 +182,8 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
       return promise;
     },
     run: options.runApi === false ? undefined : (name, args) => { host.runs.push({ name, args }); }, pickFolder: () => host.folder };
+  if (options.readTextFileApi === false) delete api.readTextFile;
+  if (options.appHomeApi === false) delete api.appHome;
   api.herdr.closeOverlay = id => host.closedOverlays.push(id);
   api.herdr.commands = () => [];
   api.herdr.agents = options.agentsApi === false ? undefined : () => host.agents;
@@ -9206,8 +9208,8 @@ test("right-click context menu on issue rows targets row key without changing se
       assert.ok(nodes.has(id), `${id} rendered`);
     }
     const iconOf = id => descendants(nodes.get(id)).map(n => String(n.properties.asset || "")).find(Boolean) || "";
-    assert.ok(iconOf("ctx-copy-branch").endsWith("/icons/branch.svg"), "Copy branch name has its own icon");
-    assert.notEqual(iconOf("ctx-copy-branch"), iconOf("ctx-copy-key"));
+    // This harness has no stock host branch icon, so Copy branch name keeps the copy icon.
+    assert.equal(iconOf("ctx-copy-branch"), "mods/jira-peek/icons/copy.svg");
 
     // Copy key, link, Markdown, Open, Pin, and Refresh all act on the right-clicked row (DEMO-1038).
     click(h, "ctx-copy-key");
@@ -9437,6 +9439,56 @@ test("Options footer link joins arrow and Tab order after Help and stays inert i
   assert.deepEqual(demo.host.urls, []);
 });
 
+// JP-012: Copy branch name takes the host's stock git-branch icon when it exists, else the copy icon.
+const HOST_BRANCH_ICON = "mods/workspace-chrome/git-branch.svg";
+const HOST_BRANCH_FILE = `/fictional/herdr-app/${HOST_BRANCH_ICON}`;
+async function branchIcons(options) {
+  const h = harness(false, false, { demo: true, ...options });
+  await h.view.hostIconsReady;
+  h.view.demo = false; h.view.pump = () => {};
+  const assetOf = (nodes, id) => descendants(nodes.get(id)).map(n => String(n.properties.asset || "")).find(Boolean);
+  h.view.height = 300; h.view.width = 1200; h.view.headerMenuOpen = true;
+  const compact = assetOf(h.render(), "menu-copy-branch");
+  h.view.headerMenuOpen = false;
+  const key = h.view.model.current.selected;
+  h.view.rowContextMenu = { key, context: h.view.issueContext(), x: 40, y: 120 };
+  for (const item of h.view.rowContextMenuItems(key)) h.view.actionFocus[item.id] ||= h.cx.focus_handle();
+  const row = assetOf(h.render(), "ctx-copy-branch");
+  return { h, compact, row };
+}
+test("JP-012: Copy branch name uses the host git-branch icon when the host ships it", async () => {
+  const { h, compact, row } = await branchIcons({ hostFiles: { [HOST_BRANCH_FILE]: "<svg xmlns=\"http://www.w3.org/2000/svg\"/>" } });
+  assert.equal(compact, HOST_BRANCH_ICON);
+  assert.equal(row, HOST_BRANCH_ICON);
+  assert.deepEqual([...h.view.hostIcons], ["branch"]);
+});
+test("JP-012: Copy branch name keeps the copy icon when the host icon is absent, unreadable or not an SVG", async () => {
+  for (const options of [{}, { hostFiles: { [HOST_BRANCH_FILE]: "not an image" } }]) {
+    const { compact, row } = await branchIcons(options);
+    assert.equal(compact, "mods/jira-peek/icons/copy.svg");
+    assert.equal(row, "mods/jira-peek/icons/copy.svg");
+  }
+  const failing = harness(false, false, { demo: true });
+  failing.host.readFile = () => { throw new Error("fictional read failure"); };
+  failing.view.hostIcons.clear();
+  await failing.view.loadHostIcons();
+  assert.equal(failing.view.hostIcons.size, 0);
+  assert.equal(failing.view.iconAsset("branch"), "mods/jira-peek/icons/copy.svg");
+});
+test("JP-012: Copy branch name falls back when the host lacks readTextFile or appHome", async () => {
+  for (const options of [{ readTextFileApi: false }, { appHomeApi: false }]) {
+    const { compact, row } = await branchIcons({ ...options, hostFiles: { [HOST_BRANCH_FILE]: "<svg/>" } });
+    assert.equal(compact, "mods/jira-peek/icons/copy.svg");
+    assert.equal(row, "mods/jira-peek/icons/copy.svg");
+  }
+});
+test("JP-012: the host icon probe never changes other icons and the bundle ships no branch or peek icon", async () => {
+  const h = harness(false, false, { demo: true, hostFiles: { [HOST_BRANCH_FILE]: "<svg/>" } });
+  await h.view.hostIconsReady;
+  assert.equal(h.view.iconAsset("copy"), "mods/jira-peek/icons/copy.svg");
+  assert.equal(h.view.iconAsset("pin"), "mods/jira-peek/icons/pin.svg");
+  for (const name of ["branch", "peek"]) assert.equal(existsSync(new URL(`../mods/jira-peek/icons/${name}.svg`, import.meta.url)), false);
+});
 // JP-012: Copy branch name needs only the row summary and shares the lease rules
 // of Copy key and Copy link. B is a plain reader shortcut like M.
 test("JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary", () => {
@@ -9455,7 +9507,7 @@ test("JP-012: B, the palette command and the More menu copy KEY-summary-slug fro
   const nodes = h.render();
   assert.equal(nodes.get("menu-copy-branch").properties.disabled[0], false);
   assert.equal(nodes.get("menu-copy-branch").properties.tooltip[0], "Copy branch name (B)");
-  assert.ok(descendants(nodes.get("menu-copy-branch")).some(n => String(n.properties.asset || "").endsWith("/icons/branch.svg")));
+  assert.ok(descendants(nodes.get("menu-copy-branch")).some(n => n.properties.asset === "mods/jira-peek/icons/copy.svg"));
   h.host.clipboard.length = 0;
   click(h, "menu-copy-branch");
   assert.deepEqual(h.host.clipboard, ["DEMO-1042-keep-filters-when-navigating-back"]);

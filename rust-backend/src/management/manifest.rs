@@ -125,8 +125,6 @@ pub const ICONS: &[&str] = &[
     "user-check",
     "search",
     "eraser",
-    "branch",
-    "peek",
 ];
 pub fn inventory() -> BTreeSet<String> {
     MOD.iter()

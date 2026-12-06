@@ -938,9 +938,19 @@ fn changes_in_chain(
 /// Transform only the supported stock builder structure; ambiguous syntax,
 /// aliases and rebinding require manual integration. Relative imports and custom
 /// controls are retained verbatim. This is deliberately not a JavaScript engine.
-pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
-    integrate_toolbar_generation(source, panel_id, None)
+pub fn integrate_toolbar(source: &str, panel_id: &str, copy_id: &str) -> Result<String> {
+    integrate_toolbar_generation(source, panel_id, copy_id, None)
 }
+/// File name of the toggle icon written beside the generated toolbar copy. It does not
+/// live in the bundle, so the bundle's file set stays what older updaters compiled in.
+pub const PEEK_ICON: &str = "peek.svg";
+/// Exact bytes of the toggle icon; the Python installer holds the same constant.
+pub const PEEK_SVG: &str = concat!(
+    r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" "#,
+    r#"stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5.5v16H8"/>"#,
+    r#"<path d="M16 4h2.5v16H16"/><path d="M8.4 10.6Q12 7.6 15.6 10.6"/>"#,
+    "<circle cx=\"12\" cy=\"13.6\" r=\"2.3\" fill=\"currentColor\" stroke=\"none\"/></svg>\n"
+);
 const TOGGLE: &str = r#"      .when(!!find(root, PANEL_ID), el => {
         const peek = find(root, PANEL_ID);
         return el.child(Toggle.new("panel-jira-peek")
@@ -951,7 +961,7 @@ const TOGGLE: &str = r#"      .when(!!find(root, PANEL_ID), el => {
           .on_mouse_down("left", stop)
           .on_change(() => run("layout.toggle", { id: peek.id }))
           .child(h_flex().gap(5).items_center()
-            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+            .child(svg("mods/COPY_ID/peek.svg").size(14)).child("Jira Peek")));
       })
 "#;
 /// Earlier generator outputs, byte for byte. Repair and attach replace a personal copy
@@ -970,20 +980,42 @@ const LEGACY_TOGGLES: &[&str] = &[
           .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
       })
 "#,
+    // 0.22.0: icon read from the bundle's mods/jira-peek/icons, which 0.22.1 no longer ships.
+    r#"      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(12)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id }))
+          .child(h_flex().gap(5).items_center()
+            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+      })
+"#,
 ];
+/// Generations from this index on share the current styling, svg import and sheet variant.
+const STYLED_LEGACY_FROM: usize = 1;
 /// Every earlier generation's output for this stock toolbar, in `LEGACY_TOGGLES` order.
-pub fn legacy_toolbars(source: &str, panel_id: &str) -> Result<Vec<Vec<u8>>> {
+pub fn legacy_toolbars(source: &str, panel_id: &str, copy_id: &str) -> Result<Vec<Vec<u8>>> {
     (0..LEGACY_TOGGLES.len())
         .map(|index| {
-            integrate_toolbar_generation(source, panel_id, Some(index)).map(String::into_bytes)
+            integrate_toolbar_generation(source, panel_id, copy_id, Some(index))
+                .map(String::into_bytes)
         })
         .collect()
 }
 fn integrate_toolbar_generation(
     source: &str,
     panel_id: &str,
+    copy_id: &str,
     legacy: Option<usize>,
 ) -> Result<String> {
+    if !valid_name(copy_id, 100) {
+        return Err(IntegrationError::UnsafePath);
+    }
+    let styled = legacy.is_none_or(|index| index >= STYLED_LEGACY_FROM);
     if source.len() as u64 > FILE_LIMIT {
         return Err(IntegrationError::Limit);
     }
@@ -1044,7 +1076,7 @@ fn integrate_toolbar_generation(
         .captures(source)
         .ok_or(IntegrationError::UnsupportedToolbar)?;
     let kit = kit_re.captures(source);
-    if legacy.is_none() && kit.is_none() {
+    if styled && kit.is_none() {
         return Err(IntegrationError::UnsupportedToolbar);
     }
     let view = view_re
@@ -1173,7 +1205,7 @@ fn integrate_toolbar_generation(
     let mut toggle = legacy
         .map_or(TOGGLE, |index| LEGACY_TOGGLES[index])
         .to_owned();
-    if legacy.is_some() {
+    if !styled {
         if sheet {
             toggle = toggle
                 .replace("find(", "findNode(")
@@ -1210,7 +1242,18 @@ fn integrate_toolbar_generation(
         }
         toggle = toggle.lines().map(|line| format!("  {line}\n")).collect();
     }
-    let toggle = toggle.replace("PANEL_ID", &quoted(panel_id));
+    // One pass, so a name that happens to contain the other token is never rewritten.
+    let panel = quoted(panel_id);
+    let toggle = regex::Regex::new("PANEL_ID|COPY_ID")
+        .unwrap()
+        .replace_all(&toggle, |token: &regex::Captures| {
+            if &token[0] == "PANEL_ID" {
+                panel.clone()
+            } else {
+                copy_id.to_owned()
+            }
+        })
+        .into_owned();
     let changes = anchors[5];
     let mut toolbar = source.replace(changes, &format!("{changes}{toggle}"));
     // Insert the later import first so the earlier offsets stay valid.
@@ -1219,7 +1262,7 @@ fn integrate_toolbar_generation(
         "Toggle",
         imported(&base[1], "Toggle"),
     )];
-    if let (None, Some(kit)) = (legacy, &kit) {
+    if let (true, Some(kit)) = (styled, &kit) {
         imports.push((kit.get(1).unwrap().end(), "svg", imported(&kit[1], "svg")));
     }
     imports.sort_by_key(|item| std::cmp::Reverse(item.0));
@@ -1563,13 +1606,13 @@ pub fn plan_attachment(
         .ok_or(IntegrationError::UnsupportedToolbar)?;
     let stock =
         std::str::from_utf8(&main.bytes).map_err(|_| IntegrationError::UnsupportedToolbar)?;
-    let toolbar = integrate_toolbar(stock, &panel_id)?;
-    let older = legacy_toolbars(stock, &panel_id)?;
     let generated = if toolbar_name == "tabs" {
         "tabs-jira-peek".into()
     } else {
         format!("{source_name}-tabs-jira-peek")
     };
+    let toolbar = integrate_toolbar(stock, &panel_id, &generated)?;
+    let older = legacy_toolbars(stock, &panel_id, &generated)?;
     let target = app_home.join("mods").join(&generated);
     let mut metadata = parse_json(br#"{"place":"none","title":"Tabs with Jira Peek"}"#)?;
     if toolbar_name != "tabs" {
@@ -1587,6 +1630,7 @@ pub fn plan_attachment(
     let mut files = BTreeMap::from([
         (target.join("main.js"), toolbar.into_bytes()),
         (target.join("mod.json"), json_bytes(&metadata, false)),
+        (target.join(PEEK_ICON), PEEK_SVG.as_bytes().to_vec()),
     ]);
     for path in &inventory {
         let relative = path
@@ -1594,6 +1638,9 @@ pub fn plan_attachment(
             .map_err(|_| IntegrationError::UnsafePath)?;
         if relative == Path::new("main.js") || relative == Path::new("mod.json") {
             continue;
+        }
+        if relative == Path::new(PEEK_ICON) {
+            return Err(IntegrationError::UnsupportedToolbar);
         }
         files.insert(
             target.join(relative),

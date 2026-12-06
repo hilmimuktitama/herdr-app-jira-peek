@@ -766,7 +766,7 @@ class AttachmentTests(unittest.TestCase):
                     source.replace('return h_flex().size_full()', 'return h_flex().id("panel-jira-peek").size_full()'))
         for code in variants:
             with self.subTest(code=code[:50]), self.assertRaises(installer.IntegrationError):
-                installer.integrate_toolbar(code, 'peek-sidebar')
+                installer.integrate_toolbar(code, 'peek-sidebar', 'tabs-jira-peek')
 
     def test_shadowed_or_reassigned_stock_bindings_are_unsupported(self):
         self.stock()
@@ -778,10 +778,10 @@ class AttachmentTests(unittest.TestCase):
                             'const custom = 1, run = () => null;', 'function find() { return null; }'):
             source = self.toolbar.replace('    const t = theme();', '    ' + declaration + '\n    const t = theme();')
             with self.subTest(declaration=declaration), self.assertRaisesRegex(installer.IntegrationError, 'stock binding'):
-                installer.integrate_toolbar(source, 'peek-sidebar')
+                installer.integrate_toolbar(source, 'peek-sidebar', 'tabs-jira-peek')
         escaped = self.toolbar.replace('    const t = theme();', '    const \\u0072un = () => null;\n    const t = theme();')
         with self.assertRaisesRegex(installer.IntegrationError, 'Escaped toolbar identifiers'):
-            installer.integrate_toolbar(escaped, 'peek-sidebar')
+            installer.integrate_toolbar(escaped, 'peek-sidebar', 'tabs-jira-peek')
 
     def test_hidden_or_stacked_panel_ancestors_require_manual_integration(self):
         self.personal()
@@ -881,7 +881,7 @@ class AttachmentTests(unittest.TestCase):
         self.stock()
         for extra in ('/*' * 4000, '"unterminated', '{' * 129 + '}' * 129):
             with self.subTest(extra=extra[:20]), self.assertRaises(installer.IntegrationError):
-                installer.integrate_toolbar(self.toolbar + '\n' + extra, 'peek-sidebar')
+                installer.integrate_toolbar(self.toolbar + '\n' + extra, 'peek-sidebar', 'tabs-jira-peek')
 
     def test_toolbar_identity_dependencies_are_refused_without_changing_files(self):
         directory = self.personal()
@@ -1016,39 +1016,54 @@ class AttachmentTests(unittest.TestCase):
         self.install(update=True, attach_layout='main')
         self.assertEqual([path.read_bytes() for path in generated], before)
 
-    ICON = 'svg("mods/jira-peek/icons/peek.svg").size(14)'
+    ICON = 'svg("mods/tabs-jira-peek/peek.svg").size(14)'
 
-    def test_peek_icon_ships_and_the_toggle_follows_the_host_panel_button_layout(self):
-        asset = ROOT / 'mods/jira-peek/icons/peek.svg'
-        self.assertIn('icons/peek.svg', installer.ICON_FILES)
-        self.assertIn('icons/peek.svg', installer.CURRENT_ONLY_ICON_FILES)
-        self.assertTrue(asset.read_text().startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"'))
-        self.assertIn('fill="currentColor"', asset.read_text())
+    def test_peek_icon_ships_with_the_generated_copy_not_the_bundle(self):
+        # The bundle's file set must stay what an older managed updater compiled in.
+        for name in ('peek', 'branch'):
+            self.assertNotIn(f'icons/{name}.svg', installer.ICON_FILES)
+            self.assertNotIn(f'icons/{name}.svg', installer.CURRENT_ONLY_ICON_FILES)
+            self.assertFalse((ROOT / f'mods/jira-peek/icons/{name}.svg').exists())
+        self.assertTrue(installer.PEEK_SVG.startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"'))
+        self.assertIn('fill="currentColor"', installer.PEEK_SVG)
         self.stock()
         target = self.install(attach_layout='main')
-        self.assertEqual((target / 'icons/peek.svg').read_bytes(), asset.read_bytes())
-        code = (self.home / 'mods/tabs-jira-peek/main.js').read_text()
+        self.assertFalse((target / 'icons/peek.svg').exists())
+        copy = self.home / 'mods/tabs-jira-peek'
+        self.assertEqual((copy / 'peek.svg').read_bytes(), installer.PEEK_SVG.encode())
+        code = (copy / 'main.js').read_text()
         self.assertIn('.child(h_flex().gap(5).items_center()\n            .child(' + self.ICON + ').child("Jira Peek"))', code)
-        self.assertEqual(code.count('mods/jira-peek/icons/peek.svg'), 1)
+        self.assertEqual(code.count('peek.svg'), 1)
+        self.assertNotIn('icons/peek.svg', code)
+        # The path follows the generated copy's name and the name is validated.
+        self.assertIn('mods/work-tabs-jira-peek/peek.svg', installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'work-tabs-jira-peek'))
+        with self.assertRaises(installer.IntegrationError):
+            installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'bad/name')
+        # A differing personal peek.svg is a preserved conflict; an identical one is fine.
+        installer.attachment_plan(self.home, 'main')
+        (copy / 'peek.svg').write_text('<svg>personal</svg>')
+        with self.assertRaisesRegex(installer.IntegrationError, 'peek.svg differs and was preserved'):
+            installer.attachment_plan(self.home, 'main')
+        self.assertIn('mods/tabs-jira-peek/peek.svg', self.diagnose_attached('main', 'main'))
         self.assertIn('import { View, div, svg } from "gpui-kit";', code)
         self.assertEqual(code.count('} from "gpui-kit"'), 1)
         # An existing svg import is never duplicated.
         source = self.toolbar.replace('import { View, div }', 'import { View, svg, div }')
-        self.assertIn('import { View, svg, div } from "gpui-kit";', installer.integrate_toolbar(source, 'peek-sidebar'))
+        self.assertIn('import { View, svg, div } from "gpui-kit";', installer.integrate_toolbar(source, 'peek-sidebar', 'tabs-jira-peek'))
         # A toolbar without a gpui-kit import is not a stock toolbar.
         with self.assertRaises(installer.IntegrationError):
-            installer.integrate_toolbar(self.toolbar.replace('import { View, div } from "gpui-kit";\n', ''), 'peek-sidebar')
+            installer.integrate_toolbar(self.toolbar.replace('import { View, div } from "gpui-kit";\n', ''), 'peek-sidebar', 'tabs-jira-peek')
 
     def test_sheet_toggle_follows_panel_labels_like_the_host_buttons(self):
         sheet = (ROOT / 'tests/fixtures/sheet-tabs.js').read_text()
-        code = installer.integrate_toolbar(sheet, 'peek-sidebar')
+        code = installer.integrate_toolbar(sheet, 'peek-sidebar', 'tabs-jira-peek')
         self.assertIn('import { View, div, svg } from "gpui-kit";', code)
         self.assertIn('.accessibility_label("Jira Peek").when(!panelLabels, el => el.tooltip("Jira Peek")).pressed', code)
         self.assertIn('h_flex().gap(6).items_center()', code)
         self.assertIn(self.ICON + ').when(panelLabels, el => el.child("Jira Peek"))', re.sub(r'\)\s+\.child\(svg', ').child(svg', code))
         self.assertNotIn('child("Jira Peek")));', code)
         # A host that does not define panelLabels keeps the label, as an undefined name would throw.
-        without = installer.integrate_toolbar(sheet.replace('    const panelLabels = true;\n', ''), 'peek-sidebar')
+        without = installer.integrate_toolbar(sheet.replace('    const panelLabels = true;\n', ''), 'peek-sidebar', 'tabs-jira-peek')
         self.assertNotIn('panelLabels', without)
         self.assertIn('.child("Jira Peek")));', without)
         self.assertIn('h_flex().gap(6).items_center()', without)
@@ -1064,7 +1079,7 @@ class AttachmentTests(unittest.TestCase):
         self.stock('peek-sidebar')
         self.install(attach_layout='main')
         target = self.home / 'mods/tabs-jira-peek/main.js'
-        legacy = installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 0)
+        legacy = installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'tabs-jira-peek', 0)
         self.assertIn('text_size(settings().ui_font_size)', legacy)
         self.assertNotIn('peek.svg', legacy)
         self.assertIn('import { h_flex, Toggle } from "gpui-base";', legacy)
@@ -1084,7 +1099,7 @@ class AttachmentTests(unittest.TestCase):
         with mock.patch.object(installer, 'native_check'), contextlib.redirect_stdout(stream):
             installer.repair_integration(self.home, 'main')
         self.assertIn('Updated mods/tabs-jira-peek/main.js', stream.getvalue())
-        self.assertEqual(target.read_text(), installer.integrate_toolbar(self.toolbar, 'peek-sidebar'))
+        self.assertEqual(target.read_text(), installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'tabs-jira-peek'))
         self.assertIn('peek.svg', target.read_text())
         self.assertEqual(target.stat().st_mode & 0o777, 0o640)
         self.assertEqual({path: path.read_bytes() for path in others}, others)
@@ -1101,7 +1116,34 @@ class AttachmentTests(unittest.TestCase):
         with contextlib.redirect_stdout(stream):
             installer.install(self.home, update=True, attach_layout='main')
         self.assertIn('Updated mods/tabs-jira-peek/main.js', stream.getvalue())
-        self.assertEqual(target.read_text(), installer.integrate_toolbar(self.toolbar, 'peek-sidebar'))
+        self.assertEqual(target.read_text(), installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'tabs-jira-peek'))
+
+    def test_a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon(self):
+        self.stock('peek-sidebar')
+        self.install(attach_layout='main')
+        copy = self.home / 'mods/tabs-jira-peek'
+        older = installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'tabs-jira-peek', 1)
+        self.assertIn('svg("mods/jira-peek/icons/peek.svg")', older)
+        self.assertNotEqual(older, (copy / 'main.js').read_text())
+        # A 0.22.0 copy has no peek.svg beside it.
+        (copy / 'main.js').write_text(older)
+        (copy / 'peek.svg').unlink()
+        output = self.diagnose_attached('main', 'main')
+        self.assertIn('older generated toolbar; repair updates it', output)
+        self.assertNotIn('Preserve conflicting', output)
+        stream = io.StringIO()
+        with mock.patch.object(installer, 'native_check'), contextlib.redirect_stdout(stream):
+            installer.repair_integration(self.home, 'main')
+        self.assertIn('Updated mods/tabs-jira-peek/main.js', stream.getvalue())
+        self.assertEqual((copy / 'main.js').read_text(), installer.integrate_toolbar(self.toolbar, 'peek-sidebar', 'tabs-jira-peek'))
+        self.assertEqual((copy / 'peek.svg').read_bytes(), installer.PEEK_SVG.encode())
+        # The sheet variant of the 0.22.0 output is recognised the same way.
+        sheet = (ROOT / 'tests/fixtures/sheet-tabs.js').read_text()
+        old_sheet = installer.integrate_toolbar(sheet, 'peek-sidebar', 'main-tabs-jira-peek', 1)
+        self.assertIn('mods/jira-peek/icons/peek.svg', old_sheet)
+        self.assertIn('h_flex().gap(6).items_center()', old_sheet)
+        self.assertIn('import { View, div, svg } from "gpui-kit";', old_sheet)
+        self.assertNotEqual(old_sheet, installer.integrate_toolbar(sheet, 'peek-sidebar', 'main-tabs-jira-peek'))
 
     def test_a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict(self):
         target, legacy = self.attach_legacy_copy(drift='// fictional personal edit\n')
@@ -1130,10 +1172,10 @@ class AttachmentTests(unittest.TestCase):
         self.sheet(mod='worktree-sheet', cloned_from='sheet-tabs')
         self.assertEqual(installer.attachment_plan(self.home, 'main').name, 'main-jira-peek')
         sheet = (ROOT / 'tests/fixtures/sheet-tabs.js').read_text()
-        patched = installer.integrate_toolbar(sheet, 'peek-sidebar')
-        self.assertEqual(installer.integrate_toolbar(sheet, 'peek-sidebar'), patched)
+        patched = installer.integrate_toolbar(sheet, 'peek-sidebar', 'tabs-jira-peek')
+        self.assertEqual(installer.integrate_toolbar(sheet, 'peek-sidebar', 'tabs-jira-peek'), patched)
         with self.assertRaises(installer.IntegrationError):
-            installer.integrate_toolbar(patched, 'peek-sidebar')
+            installer.integrate_toolbar(patched, 'peek-sidebar', 'tabs-jira-peek')
         for broken in (
                 sheet.replace('panelIcons && enabled', 'enabled'),
                 sheet.replace('import { SIDEBAR, findNode }', 'import { SIDEBAR }'),
@@ -1142,7 +1184,7 @@ class AttachmentTests(unittest.TestCase):
                 sheet.replace('const panelIcons = true;', 'const findNode = () => null;'),
                 '// unknown toolbar\n'):
             with self.subTest(broken=broken[:40]), self.assertRaises(installer.IntegrationError):
-                installer.integrate_toolbar(broken, 'peek-sidebar')
+                installer.integrate_toolbar(broken, 'peek-sidebar', 'tabs-jira-peek')
 
     def test_attachment_reuses_existing_panel_id_and_width(self):
         self.stock('fictional-peek')

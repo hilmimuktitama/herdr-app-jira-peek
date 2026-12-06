@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+- Fix updating from 0.21.0 to 0.22.0. An installed updater only accepts a source
+  whose `mods/jira-peek` files equal the list compiled into that updater, and
+  0.22.0 added `icons/branch.svg` and `icons/peek.svg`. The 0.21.0 updater
+  therefore stopped with `unsupported_source_inventory`. It failed safely: the
+  install stayed on 0.21.0 with its settings untouched. The bundle now holds the
+  0.21.0 file set again, so 0.21.0 can update. Copy branch name uses the host's
+  stock `git-branch.svg` icon when Herdr ships it and the copy icon otherwise.
+  The toolbar toggle's Peek icon is written beside the generated toolbar copy
+  (`mods/<copy>/peek.svg`), and repair upgrades a 0.22.0 copy and adds the file.
+  A fresh 0.22.0 install cannot update to this release with its own updater,
+  which still expects the two icons (0.22.0 was public about an hour and no
+  update to it succeeded, so only fresh installs exist). Update it once with the
+  new release's executable, from the new release's folder:
+  `".release-runtime/$asset" manage install --source-root "$PWD" --update --check`.
+- **Breaking:** the update guarantee (`MIN_UPDATE_FROM`) is now 0.13.6, up from
+  0.12.0. Installs from 0.12.0 to 0.13.5 already could not update since the
+  release that added `eraser.svg`; reinstall them once with the same command
+  from a newer release (with `--update`). This documents what already held.
+- New offline guard in `tests/update_compat_test.py` and the
+  `scripts/check-old-updater.py` check: a release must keep every supported
+  updater's file set (RELEASING.md step 3).
+
 ## 0.22.0 experimental — 2026-12-07
 
 - The generated toolbar toggle now matches the host's own panel buttons

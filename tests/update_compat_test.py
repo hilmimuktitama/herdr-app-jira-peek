@@ -18,6 +18,13 @@ would notice:
   writes config.example.sh. It also runs install-app.py and loads
   runtime-bundle.py from the new tag.
 
+* Rust updaters also require the new source's mods/jira-peek file set to EQUAL their
+  own compiled inventory (source.rs validate_current; failure code
+  unsupported_source_inventory). Adding or removing any file there strands every
+  installed release whose compiled list differs. Adding a file the new release needs
+  at runtime beside a generated copy is the safe way: see PEEK_SVG in install-app.py.
+  test_current_bundle_inventory_equals_each_updater_inventory enforces this offline.
+
 Each generation's file set is frozen, with a reason per file, in
 tests/fixtures/update_compat.json so a shallow checkout without tags still
 enforces it. The snapshot is derived from the historical sources of each tag
@@ -52,6 +59,16 @@ def min_update_from():
     return tuple(int(part) for part in match.groups())
 
 
+# Released updaters that cannot install later releases, by decision. Each entry needs a
+# reason and exempts only that tag from the checks below. A new mismatching tag is NOT
+# exempt: extend this table only on an explicit user decision.
+UPDATER_EXCEPTIONS = {
+    "v0.22.0": "Its compiled inventory holds icons/branch.svg and icons/peek.svg, which 0.21.0's "
+               "updater rejects, and updater files must equal the running updater's list exactly. "
+               "It was public about an hour, every update to it failed safely, so only fresh 0.22.0 "
+               "installs exist: they update once with the newer release's executable "
+               "(manage install --source-root \"$PWD\" --update --check).",
+}
 FIRST_RUST_TAG = (0, 12, 0)  # first Rust-era tag; the guarantee floor is MIN_UPDATE_FROM
 PYTHON_TAG = "v0.11.0"
 DIGEST_INPUTS = ("rust-backend/Cargo.toml", "rust-backend/Cargo.lock",
@@ -110,6 +127,26 @@ def rust_files(manifest):
     for name in inventory_extras(manifest):
         files[name] = "manifest.rs inventory(): staged into the bundle"
     return files
+
+
+def compiled_bundle_files(manifest):
+    """mods/jira-peek names a Rust updater compiled in, as validate_current builds `expected`.
+
+    That is inventory() without runtime/, docs/, AGENTS.md and LICENSE, from MOD, ICONS and
+    the fixed extras of the same manifest.rs.
+    """
+    names = set(rust_list(manifest, "MOD"))
+    names |= {f"icons/{name}.svg" for name in rust_list(manifest, "ICONS")}
+    names |= {name for name in inventory_extras(manifest)
+              if not name.startswith(("docs/", "runtime/")) and name not in ("LICENSE", "AGENTS.md")}
+    return {f"mods/jira-peek/{name}" for name in names}
+
+
+def source_bundle_files():
+    """The tree's mods/jira-peek file set; the generated host files are allowed, as in validate_current."""
+    root = ROOT / "mods/jira-peek"
+    found = {path.relative_to(ROOT).as_posix() for path in root.rglob("*") if path.is_file()}
+    return found - {"mods/jira-peek/gpui-kit.d.ts", "mods/jira-peek/jsconfig.json"}
 
 
 def python_files(text):
@@ -226,10 +263,21 @@ class UpdateCompatTests(unittest.TestCase):
                 "scripts/runtime-bundle.py", "scripts/update-app.py")
         self.assertEqual([], [name for name in kept if not (ROOT / name).is_file()])
 
+    def test_updater_exceptions_are_minimal_and_explained(self):
+        """Only the decided tag is exempt; every exception is a real tag with a reason."""
+        self.assertEqual({"v0.22.0"}, set(UPDATER_EXCEPTIONS))
+        for tag, reason in UPDATER_EXCEPTIONS.items():
+            self.assertGreaterEqual(version_key(tag), min_update_from())
+            self.assertGreater(len(reason), 40)
+        # An unknown tag is never exempt, even when it mismatches.
+        self.assertNotIn("v0.22.1", UPDATER_EXCEPTIONS)
+        self.assertEqual(["v0.99.0"], [tag for tag in ["v0.99.0"] if tag not in UPDATER_EXCEPTIONS])
+
     def test_frozen_files_exist(self):
         """Every file a guaranteed updater (>= MIN_UPDATE_FROM) reads must exist in this tree."""
-        missing = sorted({name for name in frozen_files(load_snapshot())
-                          if not (ROOT / name).is_file()})
+        missing = sorted({name for gen in load_snapshot()["generations"] if gen["guaranteed"]
+                          and not set(gen["tags"]) <= set(UPDATER_EXCEPTIONS)
+                          for name in gen["files"] if not (ROOT / name).is_file()})
         self.assertEqual([], missing,
                          "installed updaters would fail on the new release: " + ", ".join(missing))
 
@@ -300,6 +348,26 @@ class UpdateCompatTests(unittest.TestCase):
         text = git("show", f"{PYTHON_TAG}:{INSTALLER}") or ""
         for marker in PYTHON_TEXT_MARKERS:
             self.assertIn(marker, text, f"{PYTHON_TAG} installer no longer references {marker}")
+
+    def test_current_bundle_inventory_equals_each_updater_inventory(self):
+        """A released Rust updater only installs a source whose bundle files equal its own list."""
+        tags = rust_tags()
+        if not tags:
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        actual = source_bundle_files()
+        failures = []
+        for tag in tags:
+            if tag in UPDATER_EXCEPTIONS:
+                continue
+            text = git("show", f"{tag}:{MANIFEST}")
+            if text is None or not runtime_list(text):
+                continue
+            compiled = compiled_bundle_files(text)
+            if compiled != actual:
+                failures.append(f"{tag} compiled inventory differs: needs {sorted(compiled - actual) or '-'}, "
+                                f"source has extra {sorted(actual - compiled) or '-'}")
+        self.assertEqual([], failures, "these installed updaters would fail with "
+                         "unsupported_source_inventory on this tree; see tests/update_compat_test.py")
 
 
 if __name__ == "__main__":

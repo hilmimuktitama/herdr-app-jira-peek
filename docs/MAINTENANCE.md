@@ -6,8 +6,8 @@ use.
 
 ## Update
 
-Version 0.12.0 and newer use the bundled executable and update in place. For
-0.11.0 and earlier, see [older installations](#older-installations). From the
+Version 0.13.6 and newer use the bundled executable and update in place. For
+0.13.5 and earlier, see [older installations](#older-installations). From the
 installed `mods/jira-peek` directory:
 
 ```sh
@@ -106,7 +106,9 @@ automatically; close all copies before removing it. See
 
 ## Older installations
 
-Updating from 0.11.0 and earlier is no longer guaranteed. Reinstall with the
+Updating from 0.13.5 and earlier is no longer guaranteed (0.12.0 to 0.13.5 stopped
+updating once `eraser.svg` joined the file set). Reinstall with the install command
+from a newer release, adding `--update`. Reinstall with the
 install steps in the [usage guide](USAGE.md). The Python helpers remain and may
 still work. From the old
 installed mod directory, use `python3 runtime/update-app.py --check`, then

@@ -172,7 +172,7 @@ class ManagementTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(installer.content_bytes(content))
         legacy = mods / 'tabs-jira-peek/main.js'
-        legacy.write_text(installer.integrate_toolbar(stock, 'jira-peek', 0))
+        legacy.write_text(installer.integrate_toolbar(stock, 'jira-peek', 'tabs-jira-peek', 0))
         tools = self.base / 'tools'; tools.mkdir()
         checker = tools / 'herdr-app'
         checker.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "herdr-app 0.1.16"; '

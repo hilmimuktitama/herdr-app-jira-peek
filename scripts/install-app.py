@@ -31,11 +31,11 @@ MOD_FILES = ("main.js", "model.js", "demo.js", "mod.json", "fields.schema.json")
 WORKSPACE_ICON_FILES = {"icons/" + name + ".svg" for name in ("terminal", "user-check", "search")}
 ICON_FILES = {"icons/" + name + ".svg" for name in (
     "options", "help", "close", "external-link", "link", "refresh", "copy", "check",
-    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser", "branch", "peek",
+    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser",
 )} | WORKSPACE_ICON_FILES
 # Icons introduced after the frozen historical profiles must not invalidate an
 # older managed install during update.
-CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg", "icons/branch.svg", "icons/peek.svg"}
+CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg"}
 AGENT_FILES = {"AGENTS.md", "fields.schema.json"}
 DOC_FILES = {"docs/PANEL-INTEGRATION.md"}
 UPDATE_FILES = {"runtime/install-app.py", "runtime/update-app.py"}
@@ -487,6 +487,13 @@ def changes_in_chain(context, render_scope, returned, position, code, sheet):
             code[:context[-1]].rstrip().endswith(".child"))
 
 
+# The toolbar toggle's icon ships beside the generated toolbar copy, so the bundle's
+# own file set stays what an older managed updater compiled in (see RELEASING.md).
+PEEK_ICON = "peek.svg"
+PEEK_SVG = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+            'stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5.5v16H8"/>'
+            '<path d="M16 4h2.5v16H16"/><path d="M8.4 10.6Q12 7.6 15.6 10.6"/>'
+            '<circle cx="12" cy="13.6" r="2.3" fill="currentColor" stroke="none"/></svg>\n')
 TOGGLE = '''      .when(!!find(root, PANEL_ID), el => {
         const peek = find(root, PANEL_ID);
         return el.child(Toggle.new("panel-jira-peek")
@@ -497,7 +504,7 @@ TOGGLE = '''      .when(!!find(root, PANEL_ID), el => {
           .on_mouse_down("left", stop)
           .on_change(() => run("layout.toggle", { id: peek.id }))
           .child(h_flex().gap(5).items_center()
-            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+            .child(svg("mods/COPY_ID/peek.svg").size(14)).child("Jira Peek")));
       })
 '''
 # Earlier generator outputs, byte for byte. Repair and attach replace a personal copy only
@@ -516,10 +523,29 @@ LEGACY_TOGGLES = (
           .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
       })
 ''',
+    # 0.22.0: icon read from the bundle's mods/jira-peek/icons, which 0.22.1 no longer ships.
+    '''      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(12)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id }))
+          .child(h_flex().gap(5).items_center()
+            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+      })
+''',
 )
+# Generations from this index on share the current styling, svg import and sheet variant.
+STYLED_LEGACY_FROM = 1
 
 
-def integrate_toolbar(source, panel_id, legacy=None):
+def integrate_toolbar(source, panel_id, copy_id, legacy=None):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", copy_id):
+        raise IntegrationError("Generated toolbar name is unsafe; use manual integration in docs/PANEL-INTEGRATION.md")
+    styled = legacy is None or legacy >= STYLED_LEGACY_FROM
     find = '''function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -554,7 +580,7 @@ def integrate_toolbar(source, panel_id, legacy=None):
     kit = re.search(r'^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-kit";$', source, re.M)
     view = re.search(r'^export default class [A-Za-z0-9_]+ extends View \{', source, re.M)
     returns = list(re.finditer(r'^    return h_flex\(\)\.', source, re.M))
-    if (not base or "h_flex" not in base[1].replace(" ", "").split(",") or not host or (legacy is None and not kit) or
+    if (not base or "h_flex" not in base[1].replace(" ", "").split(",") or not host or (styled and not kit) or
             not {"run", "layout", "settings", "theme"} <= set(host[1].replace(" ", "").split(",")) or not view or len(returns) != 1):
         raise IntegrationError("Toolbar imports or View class differ from the stock contract; use manual integration in docs/PANEL-INTEGRATION.md")
     positions = [source.index(anchor) + len(anchor) - len(anchor.lstrip()) for anchor in anchors]
@@ -591,13 +617,13 @@ def integrate_toolbar(source, panel_id, legacy=None):
             any(contexts[position] for position in (base.start(), host.start(), view.start()))):
         raise IntegrationError("Changes must be in the stock render chain; use manual integration in docs/PANEL-INTEGRATION.md")
     panel_id = json.dumps(panel_id)
-    if legacy is not None:
+    if not styled:
         # An earlier generation, kept byte for byte so repair can recognise its own output.
         toggle = LEGACY_TOGGLES[legacy]
         if sheet_ok:
             toggle = "".join("  " + line for line in toggle.replace("find(", "findNode(").splitlines(True))
     else:
-        toggle = TOGGLE
+        toggle = TOGGLE if legacy is None else LEGACY_TOGGLES[legacy]
         if sheet_ok:
             # The sheet toolbar's chain is indented two spaces deeper and uses findNode.
             # Like the host panel buttons it shows the label only while `panelLabels` holds,
@@ -610,10 +636,12 @@ def integrate_toolbar(source, panel_id, legacy=None):
                 toggle = (toggle.replace('.accessibility_label("Jira Peek")', '.accessibility_label("Jira Peek").when(!panelLabels, el => el.tooltip("Jira Peek"))')
                           .replace('.child("Jira Peek")));', '.when(panelLabels, el => el.child("Jira Peek"))));'))
             toggle = "".join("  " + line for line in toggle.splitlines(True))
-    toggle = toggle.replace("PANEL_ID", panel_id)
+    # One pass, so a name that happens to contain the other token is never rewritten.
+    tokens = {"PANEL_ID": panel_id, "COPY_ID": copy_id}
+    toggle = re.sub("PANEL_ID|COPY_ID", lambda token: tokens[token[0]], toggle)
     toolbar = source.replace(changes, changes + toggle)
     # Insert the later import first so the earlier match offsets stay valid.
-    imports = [(base, "Toggle")] + ([(kit, "svg")] if legacy is None else [])
+    imports = [(base, "Toggle")] + ([(kit, "svg")] if styled else [])
     for match, name in sorted(imports, key=lambda item: item[0].start(), reverse=True):
         if name not in match[1].replace(" ", "").split(","):
             toolbar = toolbar[:match.end(1)] + ", " + name + toolbar[match.end(1):]
@@ -705,8 +733,8 @@ def attachment_plan(app_home, source, check_conflicts=True):
     if main not in inputs:
         raise IntegrationError("Toolbar main.js is unavailable; use manual integration in docs/PANEL-INTEGRATION.md")
     stock = inputs[main][1].decode("utf-8")
-    toolbar = integrate_toolbar(stock, panel["id"])
     generated_toolbar = "tabs-jira-peek" if toolbar_name == "tabs" else source + "-tabs-jira-peek"
+    toolbar = integrate_toolbar(stock, panel["id"], generated_toolbar)
     target = safe_path(app_home / "mods" / generated_toolbar)
     metadata = {"place": "none", "title": "Tabs with Jira Peek"}
     if toolbar_name != "tabs" and directory / "mod.json" in inputs:
@@ -719,12 +747,15 @@ def attachment_plan(app_home, source, check_conflicts=True):
     files = {
         target / "main.js": toolbar,
         target / "mod.json": json.dumps(metadata, separators=(",", ":")) + "\n",
+        target / PEEK_ICON: PEEK_SVG,
     }
+    if any(path.name == PEEK_ICON and path.parent == directory for path in inventory):
+        raise IntegrationError("Toolbar already contains peek.svg; use manual integration in docs/PANEL-INTEGRATION.md")
     files.update((safe_path(target / path.relative_to(directory)), inputs[path][1]) for path in inventory
                  if path.name not in ("main.js", "mod.json") or path.parent != directory)
     files[safe_path(app_home / "layouts" / (name + ".json"))] = json.dumps(layout, indent=2) + "\n"
     # A copy equal to an earlier generation's output is ours: repair may replace it.
-    legacy = {target / "main.js": [integrate_toolbar(stock, panel["id"], index).encode("utf-8")
+    legacy = {target / "main.js": [integrate_toolbar(stock, panel["id"], generated_toolbar, index).encode("utf-8")
                                    for index in range(len(LEGACY_TOGGLES))]}
     for path, content in files.items():
         safe_path(path)

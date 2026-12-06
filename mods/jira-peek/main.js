@@ -7,6 +7,10 @@ import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, issue
 import { seedDemo } from "./demo.js";
 
 const ROOT = "mods/jira-peek";
+// Stock host icons a button may use instead of a Jira Peek icon. The bundle must not
+// gain files an older managed updater does not know, so the icon belongs to the host and
+// is probed once at init; without it (or without the file API) the button keeps its fallback.
+const HOST_ICONS = { branch: { asset: "mods/workspace-chrome/git-branch.svg", fallback: "copy" } };
 // Release notes for the installed version. Only a strict semver-like string reaches the URL.
 const RELEASE_RE = /^\d+\.\d+\.\d+$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/;
@@ -210,6 +214,9 @@ export default class JiraPeek extends View {
     this.linkPreview = options?.overlay ? options.linkPreview || null : null;
     // `closed` is the generic controller disposal and async-completion guard.
     this.closed = false;
+    // A button reads this set at render time; a menu opens long after the probe settles.
+    this.hostIcons = new Set();
+    this.hostIconsReady = checking ? Promise.resolve() : this.loadHostIcons();
     // The pane id captured on the host's focus command. Null for a layout
     // block (no pane) and for an overlay.
     this.hostPane = null;
@@ -1068,6 +1075,21 @@ export default class JiraPeek extends View {
     if (!key) return;
     const value = link ? config && issueLink(config.base, key, config.projects) : key;
     if (value) this.copy(value, cx, link ? "Issue link copied" : "Issue key copied");
+  }
+
+  async loadHostIcons() {
+    if (typeof readTextFile !== "function" || typeof appHome !== "function") return;
+    for (const [name, { asset }] of Object.entries(HOST_ICONS)) {
+      try {
+        const text = await readTextFile(`${appHome()}/${asset}`);
+        if (typeof text === "string" && /<svg[\s>]/.test(text)) this.hostIcons.add(name);
+      } catch { /* the fallback icon stays */ }
+    }
+  }
+  iconAsset(icon) {
+    const host = HOST_ICONS[icon];
+    if (!host) return `${ROOT}/icons/${icon}.svg`;
+    return this.hostIcons.has(icon) ? host.asset : `${ROOT}/icons/${host.fallback}.svg`;
   }
 
   // The branch name needs only the row summary, so it works before details load.
@@ -3571,7 +3593,7 @@ export default class JiraPeek extends View {
         }
         this.interact(); action(cx);
       });
-    let glyph = icon ? svg(`${ROOT}/icons/${icon}.svg`).size(iconSize).flex_none() : null;
+    let glyph = icon ? svg(this.iconAsset(icon)).size(iconSize).flex_none() : null;
     if (glyph && options.spin && typeof glyph.spin === "function") glyph = glyph.spin(900);
     const contents = iconOnly ? (glyph || title) : row ? h_flex().w_full().h_full().min_w(0).gap(6).items_center()
       .when(!!glyph, el => el.child(glyph))

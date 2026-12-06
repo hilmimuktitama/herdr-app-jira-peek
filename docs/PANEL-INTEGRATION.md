@@ -184,8 +184,15 @@ Files/Changes in a personal copy.
           .on_mouse_down("left", stop)
           .on_change(() => run("layout.toggle", { id: peek.id }))
           .child(h_flex().gap(5).items_center()
-            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+            .child(svg("mods/tabs-jira-peek/peek.svg").size(14)).child("Jira Peek")));
       })
+   ```
+
+   The icon is a file in your clone, not in the Jira Peek bundle. Save this as
+   `HERDR_APP_HOME/mods/tabs-jira-peek/peek.svg`:
+
+   ```svg
+   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4H5.5v16H8"/><path d="M16 4h2.5v16H16"/><path d="M8.4 10.6Q12 7.6 15.6 10.6"/><circle cx="12" cy="13.6" r="2.3" fill="currentColor" stroke="none"/></svg>
    ```
 
 3. In your personal layout, change only the tabs block's `content.mod` from
