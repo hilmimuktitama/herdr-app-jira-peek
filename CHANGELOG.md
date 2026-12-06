@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- AGENTS.md now holds only the rules no check can enforce. RELEASING, CI,
+  reliability, screenshot and runtime docs point to `verify.py --release
+  --list`, `ci.yml` and `--help` output instead of restating them.
 - The installed agent guide keeps what an end user's agent needs: settings,
   `config.sh` and `fields.json` rules, commands, verify steps and the read-only
   workspace rules (about 69 KB to 20 KB). The usage, maintenance, connection

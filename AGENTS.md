@@ -1,85 +1,62 @@
-# Public repository data policy
+# Agent rules
 
-- Never commit or push real Jira, company, customer, or private personal data.
-  This includes issue keys and content, tenant URLs, identities, terminal
-  output, logs, cache files, configuration, credentials, and screenshot metadata.
-- Use entirely fictional data for examples, fixtures, screenshots, and demos.
-  Do not copy real records and merely rename, blur, or redact their identifiers.
-- Capture documentation screenshots with the isolated fictional fixtures in
-  `docs/screenshots/capture.py`. Never capture a live work session or connected
-  Jira account for publication.
-- Before committing or pushing, inspect the proposed diff and new assets for
-  private data. Visually review screenshots and check their metadata. Replace
-  any questionable sample with a fresh fictional example before publishing.
-- Keep real local configuration and plugin state outside the public repository.
-  Never print credentials or private data while verifying these rules.
+## Public data policy
 
-## Host component names and versions
+- Never commit or push real Jira, company, customer or private personal data:
+  issue keys and content, tenant URLs, identities, terminal output, logs,
+  caches, configuration, credentials, screenshot metadata.
+- Use entirely fictional data; never rename or blur a real record.
+- Capture screenshots only with `docs/screenshots/capture.py` fixtures.
+- Inspect the diff and new assets before you commit, and look at every new
+  screenshot. `scripts/doc-lint.py` scans emails, tenants and image metadata;
+  it does not replace your review.
+- Never print credentials. Keep real local state outside the tree.
 
-This mod requires **herdr-app >= 0.1.10**, the desktop UI/mod host. The separate
-**herdr-core** terminal backend provides **hc**; its version is independent.
-Check `herdr-app --version` for the app and `hc --version` for the core. The
-installer requires `hc` on PATH without enforcing a numeric core minimum.
-Always name the component with its version. Keep **0.1.10** exact; do not
-report **1.10.0** or use a core/TUI version to satisfy the app requirement.
+## Host names
+
+This mod needs **herdr-app >= 0.1.10** (desktop host). **herdr-core** provides
+`hc` and has an independent version; the installer needs `hc` on PATH with no
+numeric minimum. Check `herdr-app --version` and `hc --version`, and name the
+component with each version. Never report the minimum as 1.10.0, and never use
+a core or TUI version to meet the app minimum.
 
 ## Publication scope
 
-Preparing or committing a release does not authorize pushing, changing repository
-visibility, creating a GitHub release, or submitting to a catalog. Follow the
-user's explicit scope and [RELEASING.md](RELEASING.md). A public repository with
-the `herdr-mod` topic is eligible for automatic Herdr catalog indexing; changing
-visibility can therefore publish the mod indirectly. Check existing releases,
-tags and topics before an authorized publication. Never `git push --mirror`;
-push only reviewed branch commits and numbered tags. Never move or delete an
-existing release or tag as routine cleanup.
+Preparing or committing a release does not authorize a push, a visibility
+change, a GitHub release or a catalog submission. Follow the user's explicit
+scope and [RELEASING.md](RELEASING.md). A public repository with the
+`herdr-mod` topic is indexed automatically, so a visibility change can publish
+the mod. Check existing releases, tags and topics before an authorized
+publication. Push only reviewed branch commits and numbered tags. Never mirror-push.
+Never move or delete an existing tag or release. The pre-push hook refuses tag
+deletes, tag moves and unnumbered tags.
 
 ## Product direction
 
 Keep Jira Peek simple, polished and helpful. Improve existing flows, reduce
-choices, and make interactions consistent. Add complexity only for clear user
-benefit. Keep council and delegates within scope. Deferred work stays stopped
-until the user resumes it.
+choices, keep interactions consistent. Add complexity only for clear user
+benefit. Keep council and delegates in scope. Deferred work stays stopped until
+the user resumes it.
 
-## Continuing native app development
+## How to work
 
-Read [README.md](README.md), [RECIPE.md](RECIPE.md), and the installed
-[agent contract](docs/AGENT-GUIDE.md) before changing native behavior. Revalidate
-the current environment and preserve existing uncommitted changes. Use the
-isolated fictional [screenshot fixture](docs/screenshots/README.md) for native
-checks; keep temporary QA evidence and development notes outside the published
-tree. Follow [RELEASING.md](RELEASING.md) for release checks.
-
-Read the [product and feature dictionary](docs/FEATURE-DICTIONARY.md) before
-behavior changes or refactors. Identify affected JP feature IDs and coupled
-contracts, preserve their invariants, and run the relevant regression checks.
-Update the dictionary and related usage/agent guidance in the same change when
-behavior intentionally changes or a feature is added. Report affected IDs,
-verification evidence and remaining gaps; do not claim native interaction or
-live Jira access from unit tests or successful command dispatch alone.
-
-Before editing, run `python3 scripts/verify-plan.py --diff origin/main...HEAD`
-(or `--diff` for uncommitted work) and read the matching rows in
-[RELIABILITY.md](docs/RELIABILITY.md#diff-triggered-reliability-checks).
-Run `python3 scripts/verify.py --fast` while iterating, `--full` before
-handoff, and `--release` for release candidates. `--fast` skips the Python
-suites, runtime build and cargo, so never report it as a release gate.
-`--release` runs the RELEASING.md step 2 local set plus lifecycle
-acceptance; it is not a substitute for the step 3 fresh app home checks,
-native checks or CI. When a change adds or removes a guard listed in
-`scripts/mutation-check.py`, rerun it and add the missing regression instead of
-accepting a survivor.
-
-## CI feedback
-
-Install the tracked pre-push hook once per clone with
-`scripts/install-hooks.sh`. It checks changed shell, Python and JavaScript
-syntax, then runs `verify.py --fast` in about 5 seconds.
-
-Ordinary development branches get selected checks on Linux x64 only; CI-own
-changes force the full four-platform matrix. `main` and tags run every check on
-all four platforms; pull requests and the merge queue are disabled by policy.
-Each `main` push gets its own uncancelled run after the push. The local hook is
-the only pre-push check. Read [CI.md](docs/CI.md) before changing the workflow
-or `scripts/ci_plan.py`; the selector fails closed and the full gate must never
-be narrowed.
+- Read [README.md](README.md), [RECIPE.md](RECIPE.md) and
+  [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) before native changes. Keep
+  uncommitted changes and revalidate the environment. Native checks: the
+  [screenshot fixture](docs/screenshots/README.md); keep QA evidence outside
+  the tree.
+- Read [docs/FEATURE-DICTIONARY.md](docs/FEATURE-DICTIONARY.md) before behavior
+  changes. Name the affected JP IDs. Update the dictionary and usage guidance in
+  the same change.
+- Before editing, run `python3 scripts/verify-plan.py --diff origin/main...HEAD`
+  (or `--diff`) and read the matching rows in
+  [RELIABILITY.md](docs/RELIABILITY.md#diff-triggered-reliability-checks).
+- Run `python3 scripts/verify.py --fast` while iterating (not a release gate),
+  `--full` before handoff, `--release` for release candidates.
+- Rerun `scripts/mutation-check.py` when you add or remove a guard it lists.
+  Add the missing regression; do not accept a survivor.
+- Run `scripts/install-hooks.sh` once per clone; the hook is the only pre-push
+  check. Read [CI.md](docs/CI.md) before you change CI. Never narrow the full
+  gate.
+- Unit tests and command dispatch do not prove native interaction or live Jira
+  access. Report affected IDs, evidence and remaining gaps.

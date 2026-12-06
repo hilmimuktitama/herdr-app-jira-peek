@@ -42,8 +42,7 @@ installation floor. Keyboard pane entry needs **0.1.12 or newer**.
 The focused `--keyboard-entry` fixture verifies `pane.go` entry and a real
 PID-targeted Escape on the isolated host; see
 [the native keyboard check](screenshots/README.md#native-keyboard-entry-and-escape).
-It records entry and Escape separately, and a blocked Escape is never a full
-pass. On **0.1.16** with `hc 0.1.21`, both passed.
+A blocked Escape is never a full pass.
 Reader page keys are not claimed yet: the reader forwards Page Up/Down/Home/End/
 Space to the host scroll container, but the stock host exposes no viewport
 scroll API to mods. Before a release, run the isolated fictional long-description
@@ -51,9 +50,6 @@ check: load a three-screen description, focus the reader, take a screenshot,
 post `PageDown` to the process, take a second screenshot, and require visible
 content movement with no native error. Until it passes, the wheel and
 Cmd/Ctrl+Enter → Jira path are the documented keyboard-only boundary.
-The native rig now prefers the installed desktop bundle on macOS and records
-executable version/hash and bundle metadata. Staged updates or inconsistent
-identity stop the run; see [host selection and provenance](screenshots/README.md).
 Fixture layouts, font cases and fictional content are intentional differences
 from a user's personal layout.
 
@@ -103,11 +99,8 @@ records what to verify, not proof that the current code does it.
 3. Fix the narrow owning layer. Keep source/connection generation checks,
    loaded content on transient failure, and explicit pin/unpin intent. Never
    recover by silently clearing user state or blindly replaying actions.
-4. Run `python3 scripts/verify.py --fast` while iterating. It prints the
-   reliability rows matching changes since `origin/main` (advisory), then runs
-   the cheap table, verifier, release and whitespace checks, then the Node
-   suite. Run `python3 scripts/verify.py --full` before handoff; it adds the
-   runtime build and the Python compatibility suites.
+4. Run `python3 scripts/verify.py --fast` while iterating and `--full` before
+   handoff (see [AGENTS.md](../AGENTS.md); `--help` lists what each runs).
 5. Run the relevant model/controller/view/bridge tests, then the native fixture.
    Check painted content and action targets separately. A correct selected key
    in memory does not prove the retained reader displays it.
@@ -116,69 +109,22 @@ records what to verify, not proof that the current code does it.
    filtering and hide/reopen, and verify clipboard targets. Follow
    [the native walkthrough](screenshots/README.md#pin-interaction-walkthrough).
 
-`--fast` skips the Python suites, the runtime build and cargo; it says so on
-success. Do not report it as a release gate. `--full` is the complete local
-loop, not CI: CI additionally runs cargo fmt/clippy/test, transport and TLS
-suites, parity, lifecycle acceptance and the platform matrix. Native acceptance
-is separate from both. `--full --fixtures DIRECTORY` prepares the fixture
-runtime and runs the seven fixture-backed tests instead of skipping them.
-
-Use `python3 docs/screenshots/capture.py --app --row-stress --output-dir
-/absolute/temporary/qa-directory` on one shell line. It isolates app/core state
-and uses a fictional backend. The rig also disables the Promise row worker and
-checks three queued pin/unpin cycles plus copy feedback using native timer
-callbacks. This proves scheduler fallback, not native pointer dispatch or a
-clipboard paste round-trip.
+`--fast` and `--full` are not CI and not native acceptance. Run
+`python3 docs/screenshots/capture.py --app --row-stress --output-dir
+/absolute/temporary/qa-directory` on one shell line for the row-stress rig; it
+proves scheduler fallback, not native pointer dispatch or a clipboard round-trip.
 
 ## Verifier checks
 
 `python3 scripts/mutation-check.py` removes one guard at a time in a disposable
-copy and requires a named test to fail. It covers origin validation, the
-Markdown cap, custom-field bounds, pin intent, duplicate fields, single
-execution of queued row actions, the native timer call site, the enqueue wake,
-actions queued while draining and the worker drain. `--rust` applies three
-slower Rust mutations: JQL project scoping and the two clear-cache rejection
-guards. A survivor is a verifier gap: add the regression or record why the
-guard is untested. HC-07 was written for M-06. It does not prove coverage and
-is not a CI gate. The harness keeps the Promise row worker dormant in
-`scenarios.test.js`; HC-09 in `worker.test.js` exercises the worker wake and
-drain. A deleted worker drain would spin synchronously, so M-12 models a worker
-that drops actions instead.
+copy and requires a named test to fail; `--rust` adds slower Rust mutations.
+The script lists the guards. A survivor is a verifier gap: add the regression
+or record why the guard is untested. It is not a CI gate.
 
 ## Current findings and remaining work
 
-**Native pane entry and Escape — verified on herdr-app 0.1.16 (JP-014,
-JP-017).** The isolated fictional fixture focuses a terminal, enters the demo
-Peek pane with `pane.go` right, and posts Escape only to the isolated PID with
-`CGEventPostToPid`. It recorded terminal `focused_pane` → Peek pane → terminal
-and the mod received `key: escape`. The same run confirmed the instrumented
-mod's log stayed under the disposable `HERDR_APP_HOME`; the corresponding log
-under `~/.config/herdr-app` was unchanged. This does not synthesize the user's
-entry chord, and pointer, clipboard and live-Jira checks remain separate.
-
-**Queued-action starvation — previously fixed (JP-012–014).** The native
-100 ms wake serviced virtual rows but did not drain queued row actions. With a
-dormant Promise worker, pin and copy remained queued. The wake now also drains
-actions through existing validation. Removing entries before execution prevents
-the worker and timer from applying the same action twice. Idle ticks do not
-redraw or request Jira data. The regression checks repeated pin/unpin, one copy,
-and rejection after the selected target changes.
-
-**Queued pin intent and auxiliary return — fixed (JP-012–013, JP-015).**
-Repeated activations of the selected Pin control before the native wake could
-be executed as opposing toggles. The inline control now retains its requested
-Pin/Unpin value; P remains a toggle. Separately, rejection feedback could close
-Options and let the next obsolete queued action execute. An auxiliary-screen
-revision retires earlier leases across entry and return, for selected and
-explicit row actions. These are separate from the earlier starvation fix.
-
-The deterministic fictional cases in `tests/reliability/scenarios.test.js`
-cover those failures, rapid selection and delayed reads, failed refresh recovery,
-state boundaries and over 10,000 cumulative mock row allocations; HC-07 requires
-each queued entry to execute once when the wake repeats. Run them with
-`node --test tests/reliability/*.test.js`, or the whole fast loop with
-`python3 scripts/verify.py --fast`. A passing mock row or request check still
-requires the separate native walkthrough.
+Deterministic fictional cases live in `tests/reliability/`. A passing mock
+row or request check still requires the separate native walkthrough.
 
 **Blank reader/panel — root cause unconfirmed (JP-008, JP-010, JP-028,
 JP-031–033).** Distinguish these cases during reproduction:

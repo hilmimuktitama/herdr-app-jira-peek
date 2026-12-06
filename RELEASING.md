@@ -46,69 +46,16 @@ and documentation in both directions, and record native/platform gaps.
    python3 scripts/verify.py --release
    ```
 
-   This covers the step 2 local set plus lifecycle acceptance. It does not
-   cover the fresh app home checks in step 3. It stops at the first failed
-   stage (add `--keep-going` to run the rest) and exits non-zero if any stage
-   fails. A missing tool also fails. It needs `cargo`, `rustc`, `node`, `git`,
-   `sh`, `jq`, ShellCheck 0.11.0 (the CI version) and the release tags in the
-   checkout. It ignores inherited `JIRA_PEEK_*` variables and sets only the
-   fixture variables it needs. A skipped test also fails, except the static
-   parity `EXCLUDED` table, which it compares by count.
+   `python3 scripts/verify.py --release --list` prints the stages and the
+   `Not covered:` list; `--help` explains `--keep-going` and the tool
+   requirements. A missing tool, a failed stage or a skipped test fails the
+   run. It does not cover step 3 and does not replace the native fixture or CI.
 
-   It writes fixtures, packaged assets and lint builds to a temporary
-   directory and keeps that directory after a failure. The suites still need
-   the gitignored `.release-runtime` and `rust-backend/target` build products,
-   as `--full` does. `--list` prints the stages. `--release` runs, in this
-   order:
-
-   - `cargo fmt --check`, Clippy with `-D warnings` and `cargo test --locked`
-   - shell syntax and ShellCheck
-   - historical fixture preparation
-   - every `--full` stage: reliability checks, verifier tests, release
-     metadata, whitespace, the production build through `package-runtime.py`,
-     the Node suite, the fixture build (separate target directories) and the
-     Python compatibility suites
-   - packaging to a temporary output, `release.py --check --tag`, the
-     transport and setup protocol tests, parity, lifecycle acceptance and the
-     mutation check
-
-   It prints a stage summary with timings and a `Not covered:` list. It is
-   not a substitute for the native fixture checks or for CI. The commands
-   below are the manual equivalents and the fallback reference:
-
-   ```sh
-   python3 scripts/package-runtime.py
-   node --test tests/*.test.js tests/reliability/*.test.js rust-backend/tests/setup_controller.test.js
-   cargo build --locked --release --features fixture-http --manifest-path rust-backend/Cargo.toml
-   history_parent=$(mktemp -d)
-   history_dir="$history_parent/history"
-   python3 -B scripts/prepare-lifecycle-fixtures.py --output "$history_dir"
-   JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY="$PWD/rust-backend/target/release/jira-peek-bridge" \
-   JIRA_PEEK_LEGACY_SOURCE="$history_dir/v0.9.1" \
-   JIRA_PEEK_HISTORICAL_SOURCES="$history_dir" \
-   PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p '*_test.py' -v
-   JIRA_PEEK_MANAGEMENT_BINARY="$PWD/rust-backend/target/production/release/jira-peek-bridge" \
-   JIRA_PEEK_SOURCE_FIXTURE="$PWD" \
-   JIRA_PEEK_FIXTURE_BINARY="$PWD/rust-backend/target/release/jira-peek-bridge" \
-   JIRA_PEEK_LEGACY_SOURCE_FIXTURE="$history_dir/v0.9.1" \
-   PYTHONDONTWRITEBYTECODE=1 python3 rust-backend/tests/lifecycle_acceptance_test.py -v
-   python3 scripts/release.py --check --tag vX.Y.Z
-   for file in config.example.sh scripts/*.sh; do sh -n "$file" || exit; done
-   shellcheck -s sh -e SC1090 config.example.sh scripts/*.sh
-   git diff --check
-   ```
-
-   Run the complete CI sequence in `.github/workflows/ci.yml`, including frozen
-   historical fixture preparation and all required environment variables for
-   management and lifecycle acceptance. A skipped prerequisite is not a pass.
-   `python3 scripts/verify.py --full` is a quicker local pass over the runtime
-   build and both suites; it does not replace this list, cargo checks,
-   transport/TLS, parity, lifecycle acceptance or the native fixture.
-   Also run Rust formatting, Clippy, unit/parity and production TLS tests. Keep
-   the production target separate from fixture builds.
-
-   Match CI's ShellCheck version. Check local documentation links and notices.
-   The metadata check does not prove an existing tag points at this candidate.
+   Run the complete CI sequence in `.github/workflows/ci.yml` on the exact
+   candidate commit; a skipped prerequisite is not a pass. Keep the production
+   target separate from fixture builds. Match CI's ShellCheck version. Check
+   local documentation links and notices. The metadata check does not prove an
+   existing tag points at this candidate.
 3. Install into a fresh canonical absolute temporary app home with the matching
    production executable and `manage install --source-root ABS --app-home PATH --check`.
    Also exercise the retained Python compatibility installer. Verify bundle hashes and
@@ -164,33 +111,19 @@ and documentation in both directions, and record native/platform gaps.
 ## Later releases
 
 Keep pending notes under `## Unreleased` in [CHANGELOG.md](CHANGELOG.md). Select
-an unused version and prepare it locally, for example:
+an unused version and prepare it locally with
+`python3 scripts/release.py --version X.Y.Z`; see `release.py --help` for what
+it changes. Documents do not pin the current version; `scripts/doc-lint.py`
+(part of `verify.py`) fails on a stale label. Repeat the checks above. Use
+patches for compatible fixes and minors for new features or breaking changes
+during 0.x; explain migrations. Never move a published tag to fix a mistake:
+publish a new version.
 
-```sh
-python3 scripts/release.py --version X.Y.Z
-python3 scripts/release.py --check --tag vX.Y.Z
-```
-
-The helper changes the manifests, the `jira-peek-bridge` crate version in
-`rust-backend/Cargo.toml` and `Cargo.lock`, and the notes only. `--check`
-fails if the crate version differs from the release version. Documents do not pin the current version; `scripts/doc-lint.py` (part of
-`verify.py`) fails on a stale label. Repeat the checks above. Use patches for
-compatible fixes and minors for new features or breaking changes during 0.x;
-explain migrations. Never move a published tag to fix a mistake: publish a new
-version.
-
-Draft the GitHub release notes after the checks pass:
-
-```sh
-python3 scripts/release.py --notes [VERSION] [--output PATH]
-```
-
-It fills [the shared template](scripts/release-notes-template.md) with the
-CHANGELOG section for that version. The default output is
-`jira-peek-release-notes-VERSION.md` in the system temp folder. It never writes
-inside the repository, never overwrites a file and never publishes. Write the
-headline and resolve every TODO line with the checks you actually ran before you
-paste the text into the draft pre-release.
+Draft the GitHub release notes after the checks pass with
+`python3 scripts/release.py --notes [VERSION]`. It never writes inside the
+repository and never publishes. Write the headline and resolve every TODO line
+with the checks you actually ran before you paste the text into the draft
+pre-release.
 
 The updater selects numbered `vMAJOR.MINOR.PATCH` tags, including pre-releases;
 suffixed tags and branch tips are excluded. Version-only checks cannot identify
