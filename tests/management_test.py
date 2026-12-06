@@ -154,6 +154,43 @@ class ManagementTests(unittest.TestCase):
         self.assertIn('Next action: personal integration detected', result.stdout)
         self.assertNotIn('Active integration configured: no', result.stdout)
 
+    def test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict(self):
+        self.install()
+        mods = self.home / 'mods'
+        (mods / 'tabs').mkdir()
+        stock = (ROOT / 'tests/fixtures/tabs.js').read_text()
+        (mods / 'tabs/main.js').write_text(stock)
+        (self.home / 'layouts').mkdir()
+        layout = {'id': 'root', 'type': 'column', 'children': [
+            {'id': 'tabs', 'type': 'block', 'content': {'mod': 'tabs'}},
+            {'id': 'work-body', 'type': 'row', 'children': [
+                {'id': 'terminal', 'type': 'block', 'content': {'tab': 'active'}},
+                {'id': 'jira-peek', 'type': 'block', 'content': {'mod': 'jira-peek'}}]}]}
+        (self.home / 'layouts/main.json').write_text(json.dumps(layout))
+        plan = installer.attachment_plan(self.home, 'main')
+        for path, content in plan.files.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(installer.content_bytes(content))
+        legacy = mods / 'tabs-jira-peek/main.js'
+        legacy.write_text(installer.integrate_toolbar(stock, 'jira-peek', 0))
+        tools = self.base / 'tools'; tools.mkdir()
+        checker = tools / 'herdr-app'
+        checker.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "herdr-app 0.1.16"; '
+                           'else printf \'{"layout":"main-jira-peek","errors":[]}\\n\'; fi\n')
+        checker.chmod(0o700)
+        before = legacy.read_bytes()
+        result = self.run_manage('integration', 'diagnose', '--app-home', self.home, env={'PATH': str(tools)})
+        self.assertIn('older generated toolbar; repair updates it', result.stdout)
+        self.assertIn('generated toolbar copy is from an older Jira Peek', result.stdout)
+        self.assertNotIn('conflict', result.stdout.replace('conflicting files', ''))
+        self.assertNotIn('Preserve conflicting', result.stdout)
+        self.assertEqual(legacy.read_bytes(), before)
+        # An edited copy is a conflict again.
+        legacy.write_text(before.decode() + '// fictional personal edit\n')
+        result = self.run_manage('integration', 'diagnose', '--app-home', self.home, env={'PATH': str(tools)})
+        self.assertNotIn('older generated toolbar', result.stdout)
+        self.assertIn('mods/tabs-jira-peek/main.js', result.stdout)
+
     def test_update_rollback_preserve_personal_settings_and_executable(self):
         self.home.mkdir(); (self.home / 'keys.json').write_text('fictional personal keys')
         self.install('--config-dir', '/fictional/first')

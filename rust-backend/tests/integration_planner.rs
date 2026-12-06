@@ -3,6 +3,7 @@
 mod integration;
 use integration::*;
 use serde_json::{json, Value};
+use std::os::unix::fs::PermissionsExt;
 use std::{
     cell::Cell,
     fs,
@@ -32,6 +33,7 @@ m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 p=json.load(sys.stdin)
 try:
     if sys.argv[1]=='toolbar': value=m.integrate_toolbar(p['source'],p['panel'])
+    elif sys.argv[1]=='legacy': value=[m.integrate_toolbar(p['source'],p['panel'],i) for i in range(len(m.LEGACY_TOGGLES))]
     else:
         home=Path(p['home']); plan=m.attachment_plan(home,p['source'],check_conflicts=p.get('conflicts',True))
         value={str(path.relative_to(home)): m.content_bytes(content).hex() for path,content in plan.files.items()}
@@ -595,7 +597,7 @@ function harness(panel) {
       };
     }}); if(id)nodes.set(id,node); return node;
   };
-  const api={View:class{},div:()=>element(),h_flex:()=>element(),Toggle:{new:element},theme:()=>({}),window:()=>({}),settings:()=>({ui_font_size:13}),shared:()=>['files','changes'],layout:()=>({id:'root',children:panel?[panel]:[]}),run:(command,args)=>{calls.push({command,args});if(command==='layout.toggle'&&args.id===panel?.id)panel.hidden=!panel.hidden;}};
+  const api={View:class{},div:()=>element(),h_flex:()=>element(),Toggle:{new:element},svg:asset=>{const n=element();n.properties.asset=asset;return n;},theme:()=>({}),window:()=>({}),settings:()=>({ui_font_size:13}),shared:()=>['files','changes'],layout:()=>({id:'root',children:panel?[panel]:[]}),run:(command,args)=>{calls.push({command,args});if(command==='layout.toggle'&&args.id===panel?.id)panel.hidden=!panel.hidden;}};
   const Tabs=new Function(...Object.keys(api),generated.replace(/^import .*;\n/gm,'').replace('export default class','return class'))(...Object.values(api));
   return {calls,render(){nodes.clear();return {tree:new Tabs().render(),nodes};}};
 }
@@ -603,6 +605,9 @@ const panel={id:'peek-sidebar',hidden:true,content:{mod:'jira-peek'}};
 const h=harness(panel);let {tree,nodes}=h.render();let button=nodes.get('panel-jira-peek');
 assert.deepEqual(tree.children.map(n=>n.nodeId),['panel-files','panel-changes','panel-jira-peek','custom-q']);
 assert.equal(button.properties.pressed,false);assert.equal(button.properties.accessibility_label,'Jira Peek');
+const row=button.children[0];assert.equal(button.children.length,1);assert.equal(row.properties.gap,5);assert.equal('items_center' in row.properties,true);
+assert.equal(row.children[0].properties.asset,'mods/jira-peek/icons/peek.svg');assert.equal(row.children[0].properties.size,14);assert.equal(row.children[1],'Jira Peek');
+assert.equal(button.properties.text_size,12);assert.equal(button.properties.h,26);assert.equal(button.properties.px,8);assert.equal(button.properties.rounded,6);
 let stopped=false;button.events.on_mouse_down({}, {stop_propagation(){stopped=true;}});assert.equal(stopped,true);
 button.events.on_change();assert.equal(panel.hidden,false);assert.equal(h.render().nodes.get('panel-jira-peek').properties.pressed,true);
 h.render().nodes.get('panel-jira-peek').events.on_change();assert.equal(panel.hidden,true);
@@ -792,6 +797,9 @@ fn sheet_tabs_default_and_clone_match_oracle_and_sit_inside_the_right_margin() {
         .unwrap();
         assert!(toolbar.contains("findNode(root, \"jira-peek\")"));
         assert!(!toolbar.contains(" find("));
+        // JP-017: the toggle matches the sheet-tabs panel buttons.
+        assert!(toolbar.contains(".h(28).px(9).flex_none().rounded(7).text_size(12.5)"));
+        assert!(!toolbar.contains("ui_font_size"));
         assert!(plan
             .files()
             .keys()
@@ -834,4 +842,139 @@ fn sheet_toolbar_transform_matches_oracle_and_fails_closed() {
         );
         assert!(integrate_toolbar(&source, "peek-sidebar").is_err());
     }
+}
+
+fn attached_tabs_copy() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
+    let home = fixture(false);
+    let h = home.path();
+    let plan = plan_attachment(h, "main", true).unwrap();
+    apply_attachment(&plan, h).unwrap();
+    let main = h.join("mods/tabs-jira-peek/main.js");
+    let legacy = legacy_toolbars(TOOLBAR, "jira-peek").unwrap().remove(0);
+    fs::write(&main, &legacy).unwrap();
+    fs::set_permissions(&main, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
+    (home, main, legacy)
+}
+fn repair(h: &Path) -> Result<RepairResult, IntegrationError> {
+    repair_integration(
+        h,
+        "main",
+        true,
+        |operation| operation(),
+        || Ok("fictional managed fingerprint"),
+        |_| Ok(()),
+    )
+}
+#[test]
+fn peek_icon_is_in_both_toolbars_and_legacy_output_matches_python() {
+    let tabs = integrate_toolbar(TOOLBAR, "peek-sidebar").unwrap();
+    assert!(tabs.contains("import { View, div, svg } from \"gpui-kit\";"));
+    assert!(tabs.contains(
+        ".child(h_flex().gap(5).items_center()\n            .child(svg(\"mods/jira-peek/icons/peek.svg\").size(14)).child(\"Jira Peek\")));"
+    ));
+    let present = TOOLBAR.replace("import { View, div }", "import { View, svg, div }");
+    assert!(integrate_toolbar(&present, "peek-sidebar")
+        .unwrap()
+        .contains("import { View, svg, div } from \"gpui-kit\";"));
+    assert!(integrate_toolbar(
+        &TOOLBAR.replace("import { View, div } from \"gpui-kit\";\n", ""),
+        "peek-sidebar"
+    )
+    .is_err());
+    let sheet = integrate_toolbar(SHEET_TOOLBAR, "peek-sidebar").unwrap();
+    assert!(sheet.contains("h_flex().gap(6).items_center()"));
+    assert!(sheet.contains(".accessibility_label(\"Jira Peek\").when(!panelLabels, el => el.tooltip(\"Jira Peek\")).pressed"));
+    assert!(sheet.contains(".size(14)).when(panelLabels, el => el.child(\"Jira Peek\"))));"));
+    let without = SHEET_TOOLBAR.replace("    const panelLabels = true;\n", "");
+    let kept = integrate_toolbar(&without, "peek-sidebar").unwrap();
+    assert!(!kept.contains("panelLabels") && kept.contains(".child(\"Jira Peek\")));"));
+    for source in [TOOLBAR, SHEET_TOOLBAR, without.as_str()] {
+        for panel in ["peek-sidebar", "quoted-\"-peek"] {
+            let expected = oracle("legacy", json!({"source":source,"panel":panel}));
+            assert_eq!(expected["ok"], true);
+            let older = legacy_toolbars(source, panel).unwrap();
+            assert_eq!(older.len(), 1);
+            let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            assert_eq!(
+                expected["value"][0].as_str().unwrap(),
+                String::from_utf8(older[0].clone()).unwrap()
+            );
+            assert!(!hex(&older[0]).is_empty());
+            assert!(String::from_utf8(older[0].clone())
+                .unwrap()
+                .contains("text_size(settings().ui_font_size)"));
+            assert!(!String::from_utf8(older[0].clone())
+                .unwrap()
+                .contains("peek.svg"));
+        }
+    }
+    assert!(std::fs::metadata(root().join("mods/jira-peek/icons/peek.svg")).is_ok());
+}
+#[test]
+fn repair_replaces_an_unmodified_legacy_generated_toolbar_atomically() {
+    let (home, main, legacy) = attached_tabs_copy();
+    let h = home.path();
+    let active = ActiveLayout::default();
+    let report = diagnose_integration(h, Some("main"), active, BundleState::Valid).unwrap();
+    assert_eq!(report.prepared, PreparedIntegration::Outdated);
+    assert_eq!(report.next_action, NextAction::UpdateGenerated);
+    assert!(report.conflicts.is_empty());
+    assert_eq!(fs::read(&main).unwrap(), legacy);
+    let before = tree(h);
+    let repaired = repair(h).unwrap();
+    assert_eq!(repaired.cleanup.updated, vec![main.clone()]);
+    let expected = plan_attachment(h, "main", true).unwrap();
+    assert_eq!(fs::read(&main).unwrap(), expected.files()[&main]);
+    assert!(String::from_utf8(fs::read(&main).unwrap())
+        .unwrap()
+        .contains("peek.svg"));
+    assert_eq!(
+        fs::metadata(&main).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    let after = tree(h);
+    for (path, bytes) in before {
+        if path != main.strip_prefix(h).unwrap() {
+            assert_eq!(after[&path], bytes);
+        }
+    }
+    assert!(fs::read_dir(main.parent().unwrap()).unwrap().all(|e| !e
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .starts_with(".jira-peek-attach-")));
+    assert!(repair(h).unwrap().cleanup.updated.is_empty());
+    let report =
+        diagnose_integration(h, Some("main"), ActiveLayout::default(), BundleState::Valid).unwrap();
+    assert_eq!(report.prepared, PreparedIntegration::Matching);
+}
+#[test]
+fn a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict() {
+    let (home, main, mut legacy) = attached_tabs_copy();
+    let h = home.path();
+    legacy.extend_from_slice(b"// fictional personal edit\n");
+    fs::write(&main, &legacy).unwrap();
+    let before = tree(h);
+    assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
+    assert_eq!(tree(h), before);
+    let report =
+        diagnose_integration(h, Some("main"), ActiveLayout::default(), BundleState::Valid).unwrap();
+    assert_eq!(report.prepared, PreparedIntegration::PartialOrConflicting);
+    assert_eq!(report.next_action, NextAction::PreserveConflicts);
+    assert_eq!(
+        report.conflicts,
+        vec![PathBuf::from("mods/tabs-jira-peek/main.js")]
+    );
+    // A host toolbar that changed since the copy was generated no longer reproduces the legacy bytes.
+    let (home, main, legacy) = attached_tabs_copy();
+    let h = home.path();
+    write(
+        h,
+        "mods/tabs/main.js",
+        format!("{TOOLBAR}\n// fictional host update\n"),
+    );
+    let before = tree(h);
+    assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
+    assert_eq!(tree(h), before);
+    assert_eq!(fs::read(&main).unwrap(), legacy);
 }

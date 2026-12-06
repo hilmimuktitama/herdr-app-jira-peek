@@ -82,8 +82,10 @@ runtime/jira-peek-bridge manage integration repair --layout YOUR_LAYOUT
 Diagnosis without a layout inspects the active layout; repair defaults to `main`.
 Pass the original source layout, not its generated copy. Output reports managed,
 personal or missing configuration, and names a generated copy's recorded stock
-origin beside the current `herdr-app` version. Repair preserves conflicting
-personal files, changes nothing and returns `personal_integration_detected`.
+origin beside the current `herdr-app` version. Repair replaces a generated
+toolbar that is byte-identical to an earlier Jira Peek's output for the current
+stock toolbar (`LEGACY_TOGGLES`; prints `Updated`). It preserves every other
+conflicting personal file, changes nothing and returns `personal_integration_detected`.
 Select the printed layout when repair succeeds. Manual steps, compatible
 toolbars and the Python-era flags for 0.11.0 and earlier are in the
 [toolbar guide](PANEL-INTEGRATION.md). The installed copy is at

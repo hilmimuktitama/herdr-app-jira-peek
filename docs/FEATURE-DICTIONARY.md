@@ -317,10 +317,12 @@ The personal toolbar button toggles its actual attached block ID. **×** hides t
 attached copy. The target is overlay, pane, block or none, in that order. × closes a pane only when the tab keeps another pane,
 and a block only when a visible sibling survives outside a stack; a root-only block, stack child, ambiguous pane target, or a tab
 with both a visible attached block and exactly one Peek pane keeps × off. A hidden block is not a target. Session state survives
-hide/show; stock hosts may reset reader scroll. The generated button follows visibility and keeps custom controls and handlers.
+hide/show; stock hosts may reset reader scroll. The generated button follows visibility, keeps custom controls and handlers, and matches the host panel buttons: size (tabs: height 26, text 12; sheet-tabs: height 28, text 12.5; not the UI font size)
+and layout, a 14px `mods/jira-peek/icons/peek.svg` icon before the label (gap 5 and 6). On sheet-tabs the label shows only while the
+host's `panelLabels` holds, with a tooltip otherwise; a host without that flag keeps the label.
 Never use `mod.open` to reopen an attached panel.
 
-Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging". `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
+Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `tests/install_test.py`: `test_peek_icon_ships_and_the_toggle_follows_the_host_panel_button_layout`, `test_sheet_toggle_follows_panel_labels_like_the_host_buttons`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
 
 ### JP-018 — Personal layout attachment and repair
 
@@ -329,10 +331,14 @@ existing Peek block's ID and width, and refuses duplicate IDs, conflicting files
 is chosen only by exact single matches. The Rust and Python planners must stay identical. Diagnosis is read-only and separates
 validated bundle, prepared files, active selection and visible rendering. A generated personal copy with preserved edits is not
 broken. Offline repair changes personal integration files and prints a layout to select; it never switches the active layout.
-Rust `manage integration repair` preserves every conflicting file, changes nothing and returns
+A generated personal toolbar copy that is byte-identical to an earlier generator's output
+(`LEGACY_TOGGLES` in `scripts/install-app.py` and `integration.rs`, built from the current stock toolbar; first entry is the
+`ui_font_size` toggle) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
+"older generated toolbar; repair updates it". If the stock toolbar changed since the copy was made, or the copy has any other edit,
+nothing matches and it stays a conflict. Rust `manage integration repair` preserves every such conflicting file, changes nothing and returns
 `personal_integration_detected`. The manual guide ships at `mods/jira-peek/docs/PANEL-INTEGRATION.md` with an online fallback.
 
-Pinned by `tests/install_test.py`: `test_attachment_creates_panel_and_toolbar_and_preserves_originals`. `tests/management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`.
+Pinned by `tests/install_test.py`: `test_attachment_creates_panel_and_toolbar_and_preserves_originals`. `tests/management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`, `test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict`. Legacy replace/conflict: `tests/install_test.py` `test_repair_replaces_an_unmodified_legacy_generated_toolbar_atomically`, `test_a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict`; `rust-backend/tests/integration_planner.rs` of the same names.
 
 ### JP-019 — Retired: source highlighting (optional host extension)
 

@@ -9,6 +9,7 @@ export default class SheetTabs extends View {
     const t = theme();
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     const enabled = shared("workspace.panels") ?? ["files", "changes"];
+    const panelLabels = true;
     const panelIcons = true;
     const stop = (_e, cx) => cx.stop_propagation();
     const panelButton = (id, label, icon) => div().id(`panel-${id}`).child(label);

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -38,6 +39,7 @@ function harness(panel) {
   };
   const api = {
     View: class {}, div: () => element(), h_flex: () => element(), Toggle: { new: element },
+    svg: asset => { const node = element(); node.properties.asset = asset; return node; },
     theme: () => ({}), window: () => ({}), settings: () => ({ ui_font_size: 13 }),
     shared: () => ["files", "changes"], layout: () => ({ id: "root", children: panel ? [panel] : [] }),
     run: (command, args) => {
@@ -68,6 +70,27 @@ test("generated toggle follows visibility, toggles the actual panel and stops to
   button.events.on_change();
   assert.equal(panel.hidden, true);
   assert.equal(h.render().nodes.get("panel-jira-peek").properties.pressed, false);
+});
+
+test("generated toggle matches the host panel button size, not the UI font size", () => {
+  const { properties } = harness({ id: "peek-sidebar", hidden: false }).render().nodes.get("panel-jira-peek");
+  assert.deepEqual([properties.h, properties.px, properties.rounded, properties.text_size], [26, 8, 6, 12]);
+  assert.equal(generated.includes("ui_font_size"), false);
+});
+
+test("generated toggle shows the 14px Peek icon before the label like the host panel buttons", () => {
+  const { children, properties } = harness({ id: "peek-sidebar", hidden: false }).render().nodes.get("panel-jira-peek");
+  assert.equal(children.length, 1);
+  const [icon, label] = children[0].children;
+  assert.equal(icon.properties.asset, "mods/jira-peek/icons/peek.svg");
+  assert.equal(icon.properties.size, 14);
+  assert.equal(label, "Jira Peek");
+  assert.equal(children[0].properties.gap, 5);
+  assert.equal("items_center" in children[0].properties, true);
+  assert.equal(properties.accessibility_label, "Jira Peek");
+  assert.equal(generated.match(/from "gpui-kit"/g).length, 1);
+  assert.match(generated, /import \{ View, div, svg \} from "gpui-kit";/);
+  assert.equal(existsSync(new URL("../mods/jira-peek/icons/peek.svg", import.meta.url)), true);
 });
 
 test("Jira Peek follows Changes immediately and preserves custom controls and handlers", () => {

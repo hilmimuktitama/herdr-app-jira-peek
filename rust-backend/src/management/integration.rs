@@ -187,6 +187,8 @@ pub struct AttachmentPlan {
     files: BTreeMap<PathBuf, Vec<u8>>,
     inputs: BTreeMap<PathBuf, Option<Snapshot>>,
     directories: BTreeMap<PathBuf, Vec<PathBuf>>,
+    /// Earlier generator outputs per target: an exact match is ours and may be replaced.
+    legacy: BTreeMap<PathBuf, Vec<Vec<u8>>>,
 }
 impl AttachmentPlan {
     /// Capture after a planner has computed bytes. Source snapshots must be those
@@ -197,6 +199,27 @@ impl AttachmentPlan {
         files: BTreeMap<PathBuf, Vec<u8>>,
         inputs: BTreeMap<PathBuf, Option<Snapshot>>,
         directories: BTreeMap<PathBuf, Vec<PathBuf>>,
+        check_conflicts: bool,
+    ) -> Result<Self> {
+        Self::from_parts_with_legacy(
+            name,
+            home,
+            files,
+            inputs,
+            directories,
+            BTreeMap::new(),
+            check_conflicts,
+        )
+    }
+    /// As `from_parts`, also naming earlier generator outputs per target. An existing
+    /// file equal to one of them is ours and is replaced instead of preserved.
+    pub fn from_parts_with_legacy(
+        name: String,
+        home: PathBuf,
+        files: BTreeMap<PathBuf, Vec<u8>>,
+        inputs: BTreeMap<PathBuf, Option<Snapshot>>,
+        directories: BTreeMap<PathBuf, Vec<PathBuf>>,
+        legacy: BTreeMap<PathBuf, Vec<Vec<u8>>>,
         check_conflicts: bool,
     ) -> Result<Self> {
         safe_path(&home)?;
@@ -214,6 +237,7 @@ impl AttachmentPlan {
             files,
             inputs,
             directories,
+            legacy,
         };
         let mut size = 0usize;
         for (path, bytes) in &plan.files {
@@ -227,7 +251,10 @@ impl AttachmentPlan {
             size = size
                 .checked_add(bytes.len())
                 .ok_or(IntegrationError::Limit)?;
-            if check_conflicts && optional_snapshot(path)?.is_some_and(|s| s.bytes != *bytes) {
+            if check_conflicts
+                && optional_snapshot(path)?
+                    .is_some_and(|s| s.bytes != *bytes && !plan.is_legacy(path, &s.bytes))
+            {
                 return Err(IntegrationError::Conflict);
             }
         }
@@ -236,6 +263,12 @@ impl AttachmentPlan {
         }
         validate_attachment(&plan)?;
         Ok(plan)
+    }
+    /// True when `existing` is the exact output of an earlier generator version.
+    fn is_legacy(&self, path: &Path, existing: &[u8]) -> bool {
+        self.legacy
+            .get(path)
+            .is_some_and(|older| older.iter().any(|bytes| bytes == existing))
     }
     #[cfg(test)]
     pub fn files(&self) -> &BTreeMap<PathBuf, Vec<u8>> {
@@ -294,6 +327,32 @@ where
     File::open(parent)?.sync_all()?;
     Ok(())
 }
+/// Atomically replace a file that still holds an earlier generation's exact output.
+fn replace_legacy(path: &Path, bytes: &[u8], plan: &AttachmentPlan) -> Result<()> {
+    let before = integration_snapshot(path)?;
+    if !plan.is_legacy(path, &before.bytes) {
+        return Err(IntegrationError::Conflict);
+    }
+    let parent = path.parent().ok_or(IntegrationError::UnsafePath)?;
+    let mut staged = tempfile::Builder::new()
+        .prefix(&format!(".jira-peek-attach-{}-", std::process::id()))
+        .suffix(".tmp")
+        .tempfile_in(parent)?;
+    staged.write_all(bytes)?;
+    staged
+        .as_file()
+        .set_permissions(std::os::unix::fs::PermissionsExt::from_mode(
+            before.identity.2 & 0o7777,
+        ))?;
+    staged.as_file().sync_all()?;
+    safe_path(path)?;
+    if integration_snapshot(path)? != before {
+        return Err(IntegrationError::Conflict);
+    }
+    staged.persist(path).map_err(|_| IntegrationError::Io)?;
+    File::open(parent)?.sync_all()?;
+    Ok(())
+}
 /// Partial completion is retained on failure; retry is idempotent. Never undo
 /// published files, which may already be referenced or edited by the user.
 #[cfg(test)]
@@ -348,7 +407,14 @@ where
     });
     for (path, bytes) in ordered {
         validate_attachment(plan)?;
-        publish_file(path, bytes)?;
+        let outdated = optional_snapshot(path)?
+            .is_some_and(|s| s.bytes != *bytes && plan.is_legacy(path, &s.bytes));
+        if outdated {
+            replace_legacy(path, bytes, plan)?;
+            cleanup.updated.push(path.clone());
+        } else {
+            publish_file(path, bytes)?;
+        }
     }
     validate_attachment(plan)?;
     for (path, bytes) in &plan.files {
@@ -362,6 +428,8 @@ where
 pub struct CleanupReport {
     pub removed: usize,
     pub preserved: usize,
+    /// Generated copies from an earlier Jira Peek that were replaced.
+    pub updated: Vec<PathBuf>,
 }
 /// Reclaim only complete, private aliases owned by this user with a dead creator.
 /// Unknown or partial staging files are preserved. Never rewrite a final target.
@@ -869,6 +937,51 @@ fn changes_in_chain(
 /// aliases and rebinding require manual integration. Relative imports and custom
 /// controls are retained verbatim. This is deliberately not a JavaScript engine.
 pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
+    integrate_toolbar_generation(source, panel_id, None)
+}
+const TOGGLE: &str = r#"      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(12)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id }))
+          .child(h_flex().gap(5).items_center()
+            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+      })
+"#;
+/// Earlier generator outputs, byte for byte. Repair and attach replace a personal copy
+/// only when it equals one of these built from the current stock toolbar. When the
+/// generated toggle changes, move the old `TOGGLE` here instead of editing it.
+const LEGACY_TOGGLES: &[&str] = &[
+    // 0.21.0 and earlier: followed the UI font size, no icon, one size for both toolbars.
+    r#"      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(settings().ui_font_size)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
+      })
+"#,
+];
+/// Every earlier generation's output for this stock toolbar, in `LEGACY_TOGGLES` order.
+pub fn legacy_toolbars(source: &str, panel_id: &str) -> Result<Vec<Vec<u8>>> {
+    (0..LEGACY_TOGGLES.len())
+        .map(|index| {
+            integrate_toolbar_generation(source, panel_id, Some(index)).map(String::into_bytes)
+        })
+        .collect()
+}
+fn integrate_toolbar_generation(
+    source: &str,
+    panel_id: &str,
+    legacy: Option<usize>,
+) -> Result<String> {
     if source.len() as u64 > FILE_LIMIT {
         return Err(IntegrationError::Limit);
     }
@@ -917,6 +1030,8 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
         regex::Regex::new(r#"(?m)^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-base";$"#).unwrap();
     let host_re =
         regex::Regex::new(r#"(?m)^import \{ ([A-Za-z0-9_, ]+) \} from "herdr";$"#).unwrap();
+    let kit_re =
+        regex::Regex::new(r#"(?m)^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-kit";$"#).unwrap();
     let view_re =
         regex::Regex::new(r"(?m)^export default class [A-Za-z0-9_]+ extends View \{").unwrap();
     let return_re = regex::Regex::new(r"(?m)^    return h_flex\(\)\.").unwrap();
@@ -926,6 +1041,10 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     let host = host_re
         .captures(source)
         .ok_or(IntegrationError::UnsupportedToolbar)?;
+    let kit = kit_re.captures(source);
+    if legacy.is_none() && kit.is_none() {
+        return Err(IntegrationError::UnsupportedToolbar);
+    }
     let view = view_re
         .find(source)
         .ok_or(IntegrationError::UnsupportedToolbar)?;
@@ -1049,31 +1168,63 @@ pub fn integrate_toolbar(source: &str, panel_id: &str) -> Result<String> {
     {
         return Err(IntegrationError::UnsupportedToolbar);
     }
-    let mut toggle = r#"      .when(!!find(root, PANEL_ID), el => {
-        const peek = find(root, PANEL_ID);
-        return el.child(Toggle.new("panel-jira-peek")
-          .accessibility_label("Jira Peek").pressed(!peek.hidden)
-          .h(26).px(8).flex_none().rounded(6).text_size(settings().ui_font_size)
-          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
-          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
-          .on_mouse_down("left", stop)
-          .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
-      })
-"#
-    .to_owned();
-    if sheet {
+    let mut toggle = legacy
+        .map_or(TOGGLE, |index| LEGACY_TOGGLES[index])
+        .to_owned();
+    if legacy.is_some() {
+        if sheet {
+            toggle = toggle
+                .replace("find(", "findNode(")
+                .lines()
+                .map(|line| format!("  {line}\n"))
+                .collect();
+        }
+    } else if sheet {
         // The sheet toolbar's chain is indented two spaces deeper and has no local `find`.
+        // Like the host panel buttons it shows the label only while `panelLabels` holds,
+        // and a tooltip otherwise; a host without that flag keeps the label.
         toggle = toggle
             .replace("find(", "findNode(")
-            .lines()
-            .map(|line| format!("  {line}\n"))
-            .collect();
+            .replace(
+                ".h(26).px(8).flex_none().rounded(6).text_size(12)",
+                ".h(28).px(9).flex_none().rounded(7).text_size(12.5)",
+            )
+            .replace("gap(5)", "gap(6)");
+        let label_scope = regex::Regex::new(r"(?m)^    const panelLabels = ")
+            .unwrap()
+            .find(source);
+        if label_scope.is_some_and(|m| {
+            source.find(anchors[1]).unwrap() < m.start() && m.start() < positions[5]
+        }) {
+            toggle = toggle
+                .replace(
+                    r#".accessibility_label("Jira Peek")"#,
+                    r#".accessibility_label("Jira Peek").when(!panelLabels, el => el.tooltip("Jira Peek"))"#,
+                )
+                .replace(
+                    r#".child("Jira Peek")));"#,
+                    r#".when(panelLabels, el => el.child("Jira Peek"))));"#,
+                );
+        }
+        toggle = toggle.lines().map(|line| format!("  {line}\n")).collect();
     }
     let toggle = toggle.replace("PANEL_ID", &quoted(panel_id));
     let changes = anchors[5];
     let mut toolbar = source.replace(changes, &format!("{changes}{toggle}"));
-    if !imported(&base[1], "Toggle") {
-        toolbar.insert_str(base.get(1).unwrap().end(), ", Toggle");
+    // Insert the later import first so the earlier offsets stay valid.
+    let mut imports = vec![(
+        base.get(1).unwrap().end(),
+        "Toggle",
+        imported(&base[1], "Toggle"),
+    )];
+    if let (None, Some(kit)) = (legacy, &kit) {
+        imports.push((kit.get(1).unwrap().end(), "svg", imported(&kit[1], "svg")));
+    }
+    imports.sort_by_key(|item| std::cmp::Reverse(item.0));
+    for (end, name, present) in imports {
+        if !present {
+            toolbar.insert_str(end, &format!(", {name}"));
+        }
     }
     if toolbar.len() as u64 > FILE_LIMIT {
         return Err(IntegrationError::Limit);
@@ -1408,10 +1559,10 @@ pub fn plan_attachment(
         .get(&directory.join("main.js"))
         .and_then(Option::as_ref)
         .ok_or(IntegrationError::UnsupportedToolbar)?;
-    let toolbar = integrate_toolbar(
-        std::str::from_utf8(&main.bytes).map_err(|_| IntegrationError::UnsupportedToolbar)?,
-        &panel_id,
-    )?;
+    let stock =
+        std::str::from_utf8(&main.bytes).map_err(|_| IntegrationError::UnsupportedToolbar)?;
+    let toolbar = integrate_toolbar(stock, &panel_id)?;
+    let older = legacy_toolbars(stock, &panel_id)?;
     let generated = if toolbar_name == "tabs" {
         "tabs-jira-peek".into()
     } else {
@@ -1451,12 +1602,13 @@ pub fn plan_attachment(
         app_home.join("layouts").join(format!("{name}.json")),
         json_bytes(&source.layout, true),
     );
-    AttachmentPlan::from_parts(
+    AttachmentPlan::from_parts_with_legacy(
         name,
         app_home.into(),
         files,
         source.inputs,
-        BTreeMap::from([(directory, inventory)]),
+        BTreeMap::from([(directory.clone(), inventory)]),
+        BTreeMap::from([(target.join("main.js"), older)]),
         check_conflicts,
     )
 }
@@ -1539,7 +1691,7 @@ fn planned_conflicts(plan: &AttachmentPlan, app_home: &Path) -> Result<Vec<PathB
     let mut conflicts = Vec::new();
     for (path, bytes) in &plan.files {
         if let Some(snapshot) = optional_snapshot(path)? {
-            if snapshot.bytes != *bytes {
+            if snapshot.bytes != *bytes && !plan.is_legacy(path, &snapshot.bytes) {
                 conflicts.push(
                     path.strip_prefix(app_home)
                         .map_err(|_| IntegrationError::UnsafePath)?
@@ -1549,6 +1701,18 @@ fn planned_conflicts(plan: &AttachmentPlan, app_home: &Path) -> Result<Vec<PathB
         }
     }
     Ok(conflicts)
+}
+/// Generated copies that equal an earlier generator's output; repair replaces them.
+fn planned_outdated(plan: &AttachmentPlan) -> Result<usize> {
+    let mut outdated = 0;
+    for (path, bytes) in &plan.files {
+        if optional_snapshot(path)?
+            .is_some_and(|s| s.bytes != *bytes && plan.is_legacy(path, &s.bytes))
+        {
+            outdated += 1;
+        }
+    }
+    Ok(outdated)
 }
 /// Only the sanitized layout name and error presence survive status parsing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1572,6 +1736,8 @@ pub fn parse_active_layout(data: &[u8]) -> ActiveLayout {
 pub enum PreparedIntegration {
     None,
     Matching,
+    /// The generated toolbar is an earlier Jira Peek's exact output; repair updates it.
+    Outdated,
     PartialOrConflicting,
     ExistsUnverified,
     Unverified,
@@ -1594,6 +1760,7 @@ pub enum NextAction {
     Repair,
     SelectLayout,
     PreserveConflicts,
+    UpdateGenerated,
     InspectHostErrors,
     VerifyButton,
     PersonalIntegration,
@@ -1671,7 +1838,7 @@ pub fn diagnose_integration(
             .join("main.js")
             .is_file()
     });
-    let inspect = || -> Result<(AttachmentPlan, usize, Vec<PathBuf>)> {
+    let inspect = || -> Result<(AttachmentPlan, usize, Vec<PathBuf>, usize)> {
         let plan = plan_attachment(app_home, name, false)?;
         let mut existing = 0;
         for path in plan.files.keys() {
@@ -1680,8 +1847,9 @@ pub fn diagnose_integration(
             }
         }
         let conflicts = planned_conflicts(&plan, app_home)?;
+        let outdated = planned_outdated(&plan)?;
         validate_attachment(&plan)?;
-        Ok((plan, existing, conflicts))
+        Ok((plan, existing, conflicts, outdated))
     };
     match inspect() {
         Err(error) => {
@@ -1705,10 +1873,12 @@ pub fn diagnose_integration(
             };
             report.next_action = NextAction::ManualIntegration;
         }
-        Ok((plan, existing, conflicts)) => {
-            let prepared = existing == plan.files.len() && conflicts.is_empty();
+        Ok((plan, existing, conflicts, outdated)) => {
+            let prepared = existing == plan.files.len() && conflicts.is_empty() && outdated == 0;
             report.prepared = if prepared {
                 PreparedIntegration::Matching
+            } else if outdated > 0 && conflicts.is_empty() {
+                PreparedIntegration::Outdated
             } else if existing > 0 {
                 PreparedIntegration::PartialOrConflicting
             } else {
@@ -1741,6 +1911,7 @@ pub fn diagnose_integration(
                     NextAction::PersonalIntegration
                 }
                 BundleState::Valid if !conflicts.is_empty() => NextAction::PreserveConflicts,
+                BundleState::Valid if outdated > 0 => NextAction::UpdateGenerated,
                 BundleState::Valid if prepared => NextAction::SelectLayout,
                 BundleState::Valid => NextAction::Repair,
             };
@@ -1961,7 +2132,8 @@ mod failure_tests {
             report,
             CleanupReport {
                 removed: 1,
-                preserved: 1
+                preserved: 1,
+                ..CleanupReport::default()
             }
         );
         assert!(!orphan.exists());

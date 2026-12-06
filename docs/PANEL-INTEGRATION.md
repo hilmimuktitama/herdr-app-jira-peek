@@ -137,7 +137,12 @@ A personal clone stays yours and is not updated with stock `tabs` or
 "version": "..."}`. Diagnose prints that origin beside the current `herdr-app`
 version. If the host has moved on, diff the stock `mods/tabs/main.js` against
 your copy and carry over changes deliberately. Repair preserves the personal
-copy and reports the conflict instead of refreshing it.
+copy and reports the conflict instead of refreshing it. The one exception is a
+generated `tabs-jira-peek` (or `-tabs-jira-peek`) toolbar that is byte-identical
+to what an earlier Jira Peek would have generated from the current stock toolbar:
+repair and attach replace it atomically with the current output and print
+`Updated`. Any other difference, including a stock toolbar that changed since the
+copy was generated, stays a preserved conflict.
 
 ### Manual integration
 
@@ -162,7 +167,7 @@ Files/Changes in a personal copy.
    ```
 
 2. In `HERDR_APP_HOME/mods/tabs-jira-peek/main.js`, add `Toggle` to the
-   existing `gpui-base` import. Insert this chain immediately after the
+   existing `gpui-base` import and `svg` to the `gpui-kit` import. Insert this chain immediately after the
    Files/Changes buttons, before the window buttons. The stock mod already
    supplies `find`, `root`, `t`, `stop`, `settings` and `run`.
 
@@ -172,13 +177,14 @@ Files/Changes in a personal copy.
         return el.child(Toggle.new("panel-jira-peek")
           .accessibility_label("Jira Peek").pressed(!peek.hidden)
           .h(26).px(8).flex_none().rounded(6)
-          .text_size(settings().ui_font_size)
+          .text_size(12)
           .bg(peek.hidden ? t.chrome : t.selected)
           .text_color(peek.hidden ? t.muted : t.foreground)
           .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
           .on_mouse_down("left", stop)
           .on_change(() => run("layout.toggle", { id: peek.id }))
-          .child("Jira Peek"));
+          .child(h_flex().gap(5).items_center()
+            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
       })
    ```
 

@@ -34,6 +34,13 @@ fn prepared(home: &Path, result: &panel::AttachmentPlan, cleanup: &panel::Cleanu
         "Prepared personal layout {}. Existing source layout and keys were preserved.",
         result.name
     );
+    for path in &cleanup.updated {
+        let relative = path.strip_prefix(home).unwrap_or(path);
+        println!(
+            "Updated {}: it matched an older generated Jira Peek toolbar and was replaced atomically.",
+            relative.display()
+        );
+    }
     if cleanup.removed > 0 {
         println!(
             "Removed {} verified abandoned staging files.",
@@ -251,6 +258,7 @@ pub fn diagnose(home: &Path, source: Option<&str>) -> Result<()> {
     let state = match report.prepared {
         panel::PreparedIntegration::None => "none",
         panel::PreparedIntegration::Matching => "matching files",
+        panel::PreparedIntegration::Outdated => "older generated toolbar; repair updates it",
         panel::PreparedIntegration::PartialOrConflicting => {
             "partial or conflicting files; preserved"
         }
@@ -295,6 +303,10 @@ pub fn diagnose(home: &Path, source: Option<&str>) -> Result<()> {
             "Next action: preserve the existing bundle and local edits before reinstalling."
         ),
         panel::NextAction::Repair | panel::NextAction::ChooseSource => {
+            repair_guidance(home, source, false)
+        }
+        panel::NextAction::UpdateGenerated => {
+            println!("Next action: the generated toolbar copy is from an older Jira Peek; repair replaces it with the current one.");
             repair_guidance(home, source, false)
         }
         panel::NextAction::SelectLayout => {

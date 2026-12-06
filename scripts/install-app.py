@@ -31,11 +31,11 @@ MOD_FILES = ("main.js", "model.js", "demo.js", "mod.json", "fields.schema.json")
 WORKSPACE_ICON_FILES = {"icons/" + name + ".svg" for name in ("terminal", "user-check", "search")}
 ICON_FILES = {"icons/" + name + ".svg" for name in (
     "options", "help", "close", "external-link", "link", "refresh", "copy", "check",
-    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser", "branch",
+    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser", "branch", "peek",
 )} | WORKSPACE_ICON_FILES
 # Icons introduced after the frozen historical profiles must not invalidate an
 # older managed install during update.
-CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg", "icons/branch.svg"}
+CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg", "icons/branch.svg", "icons/peek.svg"}
 AGENT_FILES = {"AGENTS.md", "fields.schema.json"}
 DOC_FILES = {"docs/PANEL-INTEGRATION.md"}
 UPDATE_FILES = {"runtime/install-app.py", "runtime/update-app.py"}
@@ -47,7 +47,7 @@ REQUIRED_FILES |= RUST_FILES
 HERDR_GENERATED = {"gpui-kit.d.ts", "jsconfig.json"}
 MANUAL_INTEGRATION_URL = ("https://github.com/hilmimuktitama/herdr-app-jira-peek/blob/main/"
                           "docs/PANEL-INTEGRATION.md#manual-integration")
-AttachmentPlan = namedtuple("AttachmentPlan", "name files inputs directories", defaults=(None,))
+AttachmentPlan = namedtuple("AttachmentPlan", "name files inputs directories legacy", defaults=(None, None))
 
 
 def isolated_environment(base):
@@ -487,7 +487,39 @@ def changes_in_chain(context, render_scope, returned, position, code, sheet):
             code[:context[-1]].rstrip().endswith(".child"))
 
 
-def integrate_toolbar(source, panel_id):
+TOGGLE = '''      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(12)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id }))
+          .child(h_flex().gap(5).items_center()
+            .child(svg("mods/jira-peek/icons/peek.svg").size(14)).child("Jira Peek")));
+      })
+'''
+# Earlier generator outputs, byte for byte. Repair and attach replace a personal copy only
+# when it equals one of these built from the current stock toolbar. When the generated
+# toggle changes, move the old TOGGLE here (with its token form) instead of editing it.
+LEGACY_TOGGLES = (
+    # 0.21.0 and earlier: followed the UI font size, no icon, one size for both toolbars.
+    '''      .when(!!find(root, PANEL_ID), el => {
+        const peek = find(root, PANEL_ID);
+        return el.child(Toggle.new("panel-jira-peek")
+          .accessibility_label("Jira Peek").pressed(!peek.hidden)
+          .h(26).px(8).flex_none().rounded(6).text_size(settings().ui_font_size)
+          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
+          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
+          .on_mouse_down("left", stop)
+          .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
+      })
+''',
+)
+
+
+def integrate_toolbar(source, panel_id, legacy=None):
     find = '''function find(node, id) {
   if (node?.id === id) return node;
   for (const child of node?.children ?? []) {
@@ -519,9 +551,10 @@ def integrate_toolbar(source, panel_id):
         raise IntegrationError("Toolbar already contains a Jira Peek toggle; review its existing target using docs/PANEL-INTEGRATION.md")
     base = re.search(r'^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-base";$', source, re.M)
     host = re.search(r'^import \{ ([A-Za-z0-9_, ]+) \} from "herdr";$', source, re.M)
+    kit = re.search(r'^import \{ ([A-Za-z0-9_, ]+) \} from "gpui-kit";$', source, re.M)
     view = re.search(r'^export default class [A-Za-z0-9_]+ extends View \{', source, re.M)
     returns = list(re.finditer(r'^    return h_flex\(\)\.', source, re.M))
-    if (not base or "h_flex" not in base[1].replace(" ", "").split(",") or not host or
+    if (not base or "h_flex" not in base[1].replace(" ", "").split(",") or not host or (legacy is None and not kit) or
             not {"run", "layout", "settings", "theme"} <= set(host[1].replace(" ", "").split(",")) or not view or len(returns) != 1):
         raise IntegrationError("Toolbar imports or View class differ from the stock contract; use manual integration in docs/PANEL-INTEGRATION.md")
     positions = [source.index(anchor) + len(anchor) - len(anchor.lstrip()) for anchor in anchors]
@@ -558,24 +591,32 @@ def integrate_toolbar(source, panel_id):
             any(contexts[position] for position in (base.start(), host.start(), view.start()))):
         raise IntegrationError("Changes must be in the stock render chain; use manual integration in docs/PANEL-INTEGRATION.md")
     panel_id = json.dumps(panel_id)
-    toggle = '''      .when(!!find(root, PANEL_ID), el => {
-        const peek = find(root, PANEL_ID);
-        return el.child(Toggle.new("panel-jira-peek")
-          .accessibility_label("Jira Peek").pressed(!peek.hidden)
-          .h(26).px(8).flex_none().rounded(6).text_size(settings().ui_font_size)
-          .bg(peek.hidden ? t.chrome : t.selected).text_color(peek.hidden ? t.muted : t.foreground)
-          .hover(s => s.bg(t.hover)).focus(s => s.bg(t.selected))
-          .on_mouse_down("left", stop)
-          .on_change(() => run("layout.toggle", { id: peek.id })).child("Jira Peek"));
-      })
-'''
-    if sheet_ok:
-        # The sheet toolbar's chain is indented two spaces deeper and uses findNode.
-        toggle = "".join("  " + line for line in toggle.replace("find(", "findNode(").splitlines(True))
+    if legacy is not None:
+        # An earlier generation, kept byte for byte so repair can recognise its own output.
+        toggle = LEGACY_TOGGLES[legacy]
+        if sheet_ok:
+            toggle = "".join("  " + line for line in toggle.replace("find(", "findNode(").splitlines(True))
+    else:
+        toggle = TOGGLE
+        if sheet_ok:
+            # The sheet toolbar's chain is indented two spaces deeper and uses findNode.
+            # Like the host panel buttons it shows the label only while `panelLabels` holds,
+            # and a tooltip otherwise; a host without that flag keeps the label.
+            toggle = (toggle.replace("find(", "findNode(")
+                      .replace(".h(26).px(8).flex_none().rounded(6).text_size(12)", ".h(28).px(9).flex_none().rounded(7).text_size(12.5)")
+                      .replace("gap(5)", "gap(6)"))
+            label_scope = re.search(r"^    const panelLabels = ", source, re.M)
+            if label_scope and source.index(anchors[1]) < label_scope.start() < positions[-1]:
+                toggle = (toggle.replace('.accessibility_label("Jira Peek")', '.accessibility_label("Jira Peek").when(!panelLabels, el => el.tooltip("Jira Peek"))')
+                          .replace('.child("Jira Peek")));', '.when(panelLabels, el => el.child("Jira Peek"))));'))
+            toggle = "".join("  " + line for line in toggle.splitlines(True))
     toggle = toggle.replace("PANEL_ID", panel_id)
     toolbar = source.replace(changes, changes + toggle)
-    if "Toggle" not in base[1].replace(" ", "").split(","):
-        toolbar = toolbar[:base.end(1)] + ", Toggle" + toolbar[base.end(1):]
+    # Insert the later import first so the earlier match offsets stay valid.
+    imports = [(base, "Toggle")] + ([(kit, "svg")] if legacy is None else [])
+    for match, name in sorted(imports, key=lambda item: item[0].start(), reverse=True):
+        if name not in match[1].replace(" ", "").split(","):
+            toolbar = toolbar[:match.end(1)] + ", " + name + toolbar[match.end(1):]
     return toolbar
 
 
@@ -663,7 +704,8 @@ def attachment_plan(app_home, source, check_conflicts=True):
     main = directory / "main.js"
     if main not in inputs:
         raise IntegrationError("Toolbar main.js is unavailable; use manual integration in docs/PANEL-INTEGRATION.md")
-    toolbar = integrate_toolbar(inputs[main][1].decode("utf-8"), panel["id"])
+    stock = inputs[main][1].decode("utf-8")
+    toolbar = integrate_toolbar(stock, panel["id"])
     generated_toolbar = "tabs-jira-peek" if toolbar_name == "tabs" else source + "-tabs-jira-peek"
     target = safe_path(app_home / "mods" / generated_toolbar)
     metadata = {"place": "none", "title": "Tabs with Jira Peek"}
@@ -681,13 +723,17 @@ def attachment_plan(app_home, source, check_conflicts=True):
     files.update((safe_path(target / path.relative_to(directory)), inputs[path][1]) for path in inventory
                  if path.name not in ("main.js", "mod.json") or path.parent != directory)
     files[safe_path(app_home / "layouts" / (name + ".json"))] = json.dumps(layout, indent=2) + "\n"
+    # A copy equal to an earlier generation's output is ours: repair may replace it.
+    legacy = {target / "main.js": [integrate_toolbar(stock, panel["id"], index).encode("utf-8")
+                                   for index in range(len(LEGACY_TOGGLES))]}
     for path, content in files.items():
         safe_path(path)
         if len(content_bytes(content)) > 4 * 1024 * 1024:
             raise IntegrationError("Generated integration file is oversized; existing files were preserved")
-        if check_conflicts and path.exists() and integration_snapshot(path)[1] != content_bytes(content):
+        if (check_conflicts and path.exists() and integration_snapshot(path)[1] != content_bytes(content) and
+                integration_snapshot(path)[1] not in legacy.get(path, ())):
             raise IntegrationError("Personal file " + path.relative_to(app_home).as_posix() + " differs and was preserved. Use a separately named personal toolbar for manual integration; see docs/PANEL-INTEGRATION.md")
-    return AttachmentPlan(name, files, inputs, {directory: inventory})
+    return AttachmentPlan(name, files, inputs, {directory: inventory}, legacy)
 
 
 def cleanup_attachment_staging(directory, contents):
@@ -708,6 +754,33 @@ def cleanup_attachment_staging(directory, contents):
                 print("Unverified toolbar staging file preserved; review temporary files before manual cleanup.")
         except OSError:
             pass  # Live or uninspectable creator: never reclaim its file.
+
+
+def replace_legacy(path, content, previous):
+    """Atomically replace a file that still holds an earlier generation's exact output."""
+    snapshot = integration_snapshot(path)
+    if snapshot[1] not in previous:
+        raise ValueError("Personal integration changed; existing files were preserved")
+    fd, name = tempfile.mkstemp(prefix=f".jira-peek-attach-{os.getpid()}-", suffix=".tmp", dir=path.parent)
+    staged = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content_bytes(content))
+            stream.flush()
+            os.fchmod(stream.fileno(), stat.S_IMODE(snapshot[0][2]))
+            os.fsync(stream.fileno())
+        safe_path(path)
+        if integration_snapshot(path) != snapshot:
+            raise ValueError("Personal integration changed; existing files were preserved")
+        os.replace(staged, path)
+    finally:
+        if staged.exists():
+            staged.unlink()
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def publish_attachment(path, content):
@@ -743,12 +816,21 @@ def attach(plan, app_home):
     for directory in {path.parent for path in plan.files}:
         if directory.is_dir():
             cleanup_attachment_staging(directory, {content_bytes(content) for path, content in plan.files.items() if path.parent == directory})
+    updated = []
     for path, content in plan.files.items():
         validate_attachment(plan)
-        publish_attachment(path, content)
+        previous = (plan.legacy or {}).get(path, ())
+        existing = integration_snapshot(path)[1] if path.exists() else None
+        if existing in previous and existing != content_bytes(content):
+            replace_legacy(path, content, previous)
+            updated.append("mods/" + path.parent.name + "/" + path.name)
+        else:
+            publish_attachment(path, content)
     validate_attachment(plan)
     if any(integration_snapshot(path)[1] != content_bytes(content) for path, content in plan.files.items()):
         raise ValueError("Personal integration changed before completion; existing files were preserved")
+    for path in updated:
+        print("Updated " + path + ": it matched an older generated Jira Peek toolbar and was replaced atomically.")
     print("Integration ready. Prepared layout " + plan.name + " from " + next(iter(plan.inputs)).stem + ". Active layout was not changed; activation is unverified. Select it in Herdr's Layout menu, or run:")
     print(selection_command(app_home, plan.name))
 
@@ -904,8 +986,11 @@ def diagnose_integration(app_home, source=None):
         print("Source Jira Peek panel ID: " + (json.dumps(panel) if panel else "none (repair adds one) or ambiguous"))
         plan = attachment_plan(home, source, check_conflicts=False)
         existing = {path: integration_snapshot(path)[1] for path in plan.files if path.exists()}
-        conflicts = [path for path, data in existing.items() if data != content_bytes(plan.files[path])]
-        prepared = len(existing) == len(plan.files) and not conflicts
+        stale = [path for path, data in existing.items()
+                 if data != content_bytes(plan.files[path]) and data in plan.legacy.get(path, ())]
+        conflicts = [path for path, data in existing.items()
+                     if data != content_bytes(plan.files[path]) and path not in stale]
+        prepared = len(existing) == len(plan.files) and not conflicts and not stale
         validate_attachment(plan)
     except (OSError, ValueError) as error:
         reason = str(error) if isinstance(error, IntegrationError) else "Layout or toolbar could not be read safely."
@@ -920,6 +1005,7 @@ def diagnose_integration(app_home, source=None):
     else:
         print("Automatic integration support: supported stock toolbar structure (native validation runs during repair)")
         print("Prepared integration layout: " + (plan.name + " (matching files)" if prepared else
+              plan.name + " (older generated toolbar; repair updates it)" if stale and not conflicts else
               plan.name + " (partial or conflicting files; preserved)" if existing else "none"))
         configured = active == plan.name and prepared and not errors
         personal = active_personal and not configured and not errors and bool(conflicts)
@@ -951,6 +1037,8 @@ def diagnose_integration(app_home, source=None):
                            manual_integration_guidance(home, source))
         elif conflicts:
             action = "Preserve conflicting " + ", ".join(path.relative_to(home).as_posix() for path in conflicts) + ". " + manual_integration_guidance(home, source)
+        elif stale:
+            action = "The generated toolbar copy is from an older Jira Peek; repair replaces it with the current one. " + repair_guidance(home, source, current_helper=True)
         else:
             action = repair_guidance(home, source, current_helper=True)
         print("Next action: " + action)
