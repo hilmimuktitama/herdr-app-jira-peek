@@ -230,6 +230,9 @@ function childText(node) {
   return (node?.childNodes || []).flatMap(childText);
 }
 
+// The reader drops a projected heading's rule and blank line.
+const readerProse = value => String(value).replace(/\n────────\n\n/g, "\n");
+
 function readerText(h) {
   const { source, current } = h.view.model;
   return childText(h.render().get(`reader-${h.view.epoch}-${source}-${current.selected}`));
@@ -3179,11 +3182,11 @@ test("deferred, failed and empty comments retain the complete issue and a usable
   issue.comments = []; issue.commentsTotal = 0; issue.commentsDeferred = true;
   h.view.commentsOpen = true;
   let text = readerText(h);
-  assert.ok(text.includes(issue.description)); assert.ok(text.includes("Loading comments…"));
+  assert.ok(text.includes(readerProse(issue.description))); assert.ok(text.includes("Loading comments…"));
   assert.deepEqual(childText(h.render().get("comments-toggle")), ["Comments", "C"]);
   issue.commentsError = "permission_denied";
   text = readerText(h);
-  assert.ok(text.includes(issue.description)); assert.ok(text.includes("Jira denied access to comments."));
+  assert.ok(text.includes(readerProse(issue.description))); assert.ok(text.includes("Jira denied access to comments."));
   assert.ok(h.render().get("comments-retry"));
   issue.commentsError = ""; issue.commentsDeferred = false; issue.commentsLoaded = true;
   assert.ok(readerText(h).includes("No comments."));
@@ -3193,7 +3196,7 @@ test("deferred, failed and empty comments retain the complete issue and a usable
 test("unsupported content and deferred retry are explained without hiding the description", () => {
   const h = harness(); const issue = h.view.model.details.get("DEMO-1042");
   issue.unsupportedContent = true;
-  assert.ok(readerText(h).includes(issue.description));
+  assert.ok(readerText(h).includes(readerProse(issue.description)));
   assert.ok(readerText(h).includes("Some content is unsupported here. Open in Jira for the full issue."));
   h.view.model.details.delete("DEMO-1042"); h.view.model.retryAfter = h.view.now() + 30000;
   assert.deepEqual(childText(h.render().get("jira-freshness")), ["Waiting to retry…"]);
@@ -3849,7 +3852,7 @@ test("browsing exposes four complete rows normally and keeps the selected previe
   // The already selected issue is readable without an Enter or second click.
   assert.equal(previewParent.properties.invisible, undefined);
   assert.equal(nodes.has("jira-issue-summary"), true);
-  assert.ok(readerText(h).includes(h.view.model.details.get(h.view.model.current.selected).description));
+  assert.ok(readerText(h).includes(readerProse(h.view.model.details.get(h.view.model.current.selected).description)));
   h.view.handle.focus(); nodes.get("issue-list").events.on_key_down(h.key("enter"), h.cx);
   assert.equal((!h.view.issuesExpanded), true);
   assert.equal(h.view.readerHandle.is_focused(), true);
@@ -7292,6 +7295,10 @@ test("readerTextHtml lays text out as proportional prose and keeps structure", (
   assert.equal(html("&lt;b&gt; & \"'"), "<div>&amp;lt;b&amp;gt; &amp; &quot;&#39;</div>", "entities round-trip as literal text");
   assert.equal(html("a\u0000b"), "<div>ab</div>");
   assert.equal(/<(?!\/?(div|br)>)/.test(html("<img src=x onerror=1>\n<br>")), false, "only div and br tags are emitted");
+  assert.equal(html("intro\n\nGoals\n────────\n\n• one\n• two"), "<div>intro<br><br>Goals<br>• one<br>• two</div>",
+    "a projected heading drops its rule and gap and sits on top of its section");
+  assert.equal(html("<i>\n────────\n\nx"), "<div>&lt;i&gt;<br>x</div>", "heading text stays escaped");
+  assert.equal(html("a\n\n────────\n\nb"), "<div>a<br><br>────────<br><br>b</div>", "a standalone divider stays literal");
 });
 
 test("Copy quote turns a copied &nbsp; (U+00A0) back into a normal space", () => {

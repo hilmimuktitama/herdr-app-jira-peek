@@ -67,7 +67,7 @@ test('HC-03 A B A cached rows align painted description and action targets after
       assert.ok(childText(frame.get('jira-selected-result')).includes(key));
       assert.ok(childText(frame.get('jira-selected-result')).includes(issue.summary));
       assert.ok(childText(frame.get('jira-selected-result')).includes(h.view.statusText(issue.status)));
-      assert.ok(h.host.textViews.some(v => v.properties.textViewText.includes(issue.description)));
+      assert.ok(h.host.textViews.some(v => v.properties.textViewText.includes(String(issue.description).replace(/\n────────\n\n/g, "\n"))));
       frame.get('quick-copy-key').events.on_click({},h.cx); h.view.rowWakeTimer.fire();
       assert.equal(h.host.clipboard.at(-1),key);
       h.render().get('open').events.on_click({},h.cx); h.view.rowWakeTimer.fire();

@@ -141,12 +141,27 @@ function expandReaderTabs(line) {
   return out;
 }
 
+// The bridge projects a Jira heading as its text over a "────────" rule and a
+// blank line. The reader drops that rule and gap so a heading sits directly
+// above what it introduces. It adds no markup: herdr-app 0.1.20's TextView
+// paints <b>/<strong> at the regular weight. A standalone rule (Jira's
+// divider) and every other line stay literal text.
+const HEADING_RULE = "────────";
 function readerTextHtml(value) {
   const blocks = [];
-  let current = [];
-  for (const raw of String(value ?? "").replace(/\r\n?/g, "\n").split("\n")) {
+  let current = [], heading = false;
+  const lines = String(value ?? "").replace(/\r\n?/g, "\n").split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const raw = lines[index];
+    if (raw.trim() && lines[index + 1] === HEADING_RULE && raw !== HEADING_RULE) {
+      if (current.length) blocks.push(current);
+      current = [escapeReaderText(expandReaderTabs(raw.trim()))];
+      heading = true; index++;
+      continue;
+    }
     const line = escapeReaderText(expandReaderTabs(raw));
-    if (!line.trim()) { if (current.length) blocks.push(current); current = []; continue; }
+    if (!line.trim()) { if (current.length && !heading) { blocks.push(current); current = []; } continue; }
+    heading = false;
     current.push(line.replace(/^ +| {2,}/g, run => Array.from(run, (_c, i) => (i % 2 === 0 ? "&nbsp;" : " ")).join("")));
   }
   if (current.length) blocks.push(current);
@@ -5732,9 +5747,9 @@ export default class JiraPeek extends View {
       // The complete default title always scrolls. It cannot consume the
       // fixed action area or disappear behind a truncated result summary.
       const summaryTitle = title ? v_flex().id("jira-issue-summary").min_w(0).flex_none()
-        .font_semibold().text_size(this.readerTitleSize).line_height(1.3)
+        .font_semibold().text_size(this.readerTitleSize).line_height(1.22)
         .child(this.readerTextView(this.readerTextId(selected, "summary-title"), title.value, t,
-          { size: this.readerTitleSize, lineHeight: 1.3, semibold: true })) : null;
+          { size: this.readerTitleSize, lineHeight: 1.22, semibold: true })) : null;
       const progress = issueFailed ? "" : refreshQueued ? "Refresh queued…"
         : issueBusy ? issue ? "Refreshing the issue…" : "Loading issue…"
           : issueWaiting ? "Waiting to retry…" : issueDebounced ? "Loading issue…"
