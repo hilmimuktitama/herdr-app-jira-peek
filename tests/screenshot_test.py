@@ -532,6 +532,17 @@ class InteractionExpectationTests(unittest.TestCase):
     def test_terminal_link_gap_is_recorded_not_claimed(self):
         self.assertIn("not exercised natively", capture.TERMINAL_LINK_GAP)
 
+    def test_latest_release_seed_is_opt_in_and_fixture_only(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(capture.os.environ, {}, clear=False):
+            capture.os.environ.pop("JIRA_PEEK_FIXTURE_LATEST_RELEASE", None)
+            capture.seed_latest_release(tmp)
+            self.assertFalse((Path(tmp) / "data").exists())
+            capture.os.environ["JIRA_PEEK_FIXTURE_LATEST_RELEASE"] = "9.9.0"
+            capture.seed_latest_release(tmp)
+            seeded = json.loads((Path(tmp) / "data/jira-peek/latest-release.json").read_text())
+            self.assertEqual(seeded, {"latest": "9.9.0", "checked": "2030-01-01"})
+
     def test_non_macos_interaction_run_fails_instead_of_passing(self):
         with patch.object(capture.sys, "platform", "linux"):
             result, failures = capture.capture_interaction_evidence(None, {}, None, Path("/x"), Path("/x"), Path("/x"), "a")

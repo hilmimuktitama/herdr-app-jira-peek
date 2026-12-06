@@ -100,6 +100,10 @@ python3 docs/screenshots/capture.py --interaction-check --output-dir /absolute/t
 
 macOS only (CoreGraphics, `pbpaste`/`pbcopy`). The full `--output-dir` run also
 includes it. The focused run is `complete:false` and never a release gate.
+Set `JIRA_PEEK_FIXTURE_LATEST_RELEASE=<x.y.z>` (fictional, newer than the
+installed version) to seed the isolated home's update-hint cache before Options
+opens, then look for `Update available: <x.y.z>` in `interaction-options.png`
+(JP-015). Unset, the run is the control case with no hint.
 
 - **Pointer Pin, Unpin, Pin (JP-013).** Three presses on the reader's pin; each
   passes only when the pinned key changes as expected.

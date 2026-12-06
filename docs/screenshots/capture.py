@@ -1313,6 +1313,17 @@ def interaction_layout(address):
     }
 
 
+def seed_latest_release(home):
+    """Opt-in QA seed: JIRA_PEEK_FIXTURE_LATEST_RELEASE=<x.y.z> writes the fictional update-hint cache
+    into the isolated app home only. Unset (the default) leaves the control case untouched."""
+    latest = os.environ.get("JIRA_PEEK_FIXTURE_LATEST_RELEASE")
+    if not latest:
+        return
+    target = Path(home) / "data/jira-peek/latest-release.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"latest": latest, "checked": "2030-01-01"}))
+
+
 def capture_interaction_evidence(app, env, process, home, output_dir, base, address):
     """Native pointer Pin/Unpin/Pin, Copy as Markdown clipboard read-back, and What's new URL.
 
@@ -1446,6 +1457,7 @@ def capture_interaction_evidence(app, env, process, home, output_dir, base, addr
             check("clipboardRestored", read_clipboard() == saved, "text clipboard content restored")
 
         # What's new: open Options, press the footer link, read the intercepted URL.
+        seed_latest_release(home)
         subprocess.run([app, "do", "jira-peek.options"], env=env, capture_output=True, timeout=10)
         state, opened = wait_interaction_state(home, lambda s: s.get("moreOpen") and s.get("installedVersion"), timeout=6)
         check("optionsOpen", opened, {"moreOpen": state.get("moreOpen"), "installedVersion": state.get("installedVersion")})
