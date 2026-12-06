@@ -35,6 +35,12 @@
       "words": "jira clipboard url"
     },
     {
+      "title": "Copy branch name",
+      "command": "jira-peek.copy-branch",
+      "group": "Jira Peek",
+      "words": "jira clipboard git branch worktree"
+    },
+    {
       "title": "Refresh issue",
       "command": "jira-peek.refresh",
       "group": "Jira Peek",

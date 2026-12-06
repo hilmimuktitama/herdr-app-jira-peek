@@ -66,6 +66,36 @@ export function issueLink(base, input, projects) {
   return key ? `${base}/browse/${key}` : null;
 }
 
+export const BRANCH_NAME_MAX = 60;
+
+// Git ref rules (git check-ref-format) that a slug of [a-z0-9-] after a Jira key
+// could still break. The guard stays so a future slug change cannot copy a bad ref.
+function validBranchName(name) {
+  return typeof name === "string" && name.length > 0 && name.length <= 255 &&
+    !/[\x00-\x20\x7f~^:?*[\\]/.test(name) && !name.includes("..") && !name.includes("@{") &&
+    !name.startsWith("-") && !name.startsWith(".") && !name.endsWith(".") && !name.endsWith("/") &&
+    name !== "@" && !name.split("/").some(part => !part || part.startsWith(".") || part.endsWith(".lock"));
+}
+
+// KEY-summary-slug, at most BRANCH_NAME_MAX characters, cut at a word boundary.
+// The caller must pass a key that parseIssueKey already accepted; a malformed
+// key returns null. A summary with no [a-z0-9] returns the key alone.
+export function issueBranchName(key, summary) {
+  if (typeof key !== "string" || !/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) return null;
+  const words = (typeof summary === "string" ? summary : "").normalize("NFKD").replace(/\p{M}+/gu, "")
+    .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  let name = key;
+  for (const word of words) {
+    if (name.length + 1 + word.length > BRANCH_NAME_MAX) {
+      // A first word longer than the budget still gets a hard cut.
+      if (name === key && key.length + 1 < BRANCH_NAME_MAX) name = `${key}-${word}`.slice(0, BRANCH_NAME_MAX).replace(/-+$/, "");
+      break;
+    }
+    name += `-${word}`;
+  }
+  return validBranchName(name) ? name : validBranchName(key) ? key : null;
+}
+
 export function statusIsDone(status) {
   return /done|closed|resolved/i.test(String(status ?? ""));
 }

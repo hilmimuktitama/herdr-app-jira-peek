@@ -91,7 +91,8 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
 - **Keyboard.** **? Keys** shows the compact loop and **More shortcuts** the rest;
   [key bindings](keys.json) stay opt-in. [Details](docs/USAGE.md#keyboard).
 - **Pin and copy.** **P** pins the viewed issue, **K** returns to it, and
-  **Y / Shift+Y** copies the key or link. [Details](docs/USAGE.md#copy-or-pin).
+  **Y / Shift+Y** copies the key or link, and **B** copies a git branch name.
+  [Details](docs/USAGE.md#copy-or-pin); [start work from an issue](docs/USAGE.md#start-work-from-an-issue).
 - **Arrange fields.** **Options → Fields** orders, labels, shows or hides fields
   per connection. [Details](docs/USAGE.md#arrange-fields).
 

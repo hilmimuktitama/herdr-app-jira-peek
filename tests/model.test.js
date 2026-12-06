@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PeekModel, extractKeys, focusedSource, issueLink, parseIssueKey, uiPreferences, MAX_KEYS, MAX_SOURCES } from "../mods/jira-peek/model.js";
+import { spawnSync } from "node:child_process";
+import { PeekModel, extractKeys, focusedSource, issueLink, issueBranchName, BRANCH_NAME_MAX, parseIssueKey, uiPreferences, MAX_KEYS, MAX_SOURCES } from "../mods/jira-peek/model.js";
 
 const config = { projects: ["ABC", "DEF"], base: "https://jira.example.test", ttl: 10, limit: 20, context: "one" };
 function model() { const m = new PeekModel(); m.reset(config); m.useSource("t1"); m.follow(); return m; }
@@ -533,4 +534,59 @@ test("a pinned issue moves to the front when metadata starts matching and return
   m.select("ABC-2"); m.toggleIssuePin("ABC-2");
   assert.deepEqual(m.rows(), ["ABC-2", "ABC-1", "ABC-3"]);
   assert.equal(m.current.selected, "ABC-2");
+});
+
+test("issueBranchName builds KEY-slug names and keeps the key as Jira returns it", () => {
+  assert.equal(issueBranchName("ABC-123", "Fix login redirect"), "ABC-123-fix-login-redirect");
+  assert.equal(issueBranchName("ABC-7", "[BE] Fix  the   API (v2)!"), "ABC-7-be-fix-the-api-v2");
+  assert.equal(issueBranchName("ABC-7", "  --Leading and trailing...  "), "ABC-7-leading-and-trailing");
+  assert.equal(issueBranchName("ABC-7", "Release notes.lock"), "ABC-7-release-notes-lock");
+  assert.equal(issueBranchName("ABC-7", "Trailing dots..."), "ABC-7-trailing-dots");
+  assert.equal(issueBranchName("ABC-7", "a/b\\c:d?e*f~g^h[i@{j"), "ABC-7-a-b-c-d-e-f-g-h-i-j");
+  assert.equal(issueBranchName("A_B2-10", "x"), "A_B2-10-x");
+});
+
+test("issueBranchName folds unicode and drops emoji and symbols", () => {
+  assert.equal(issueBranchName("ABC-1", "Café résumé naïve"), "ABC-1-cafe-resume-naive");
+  assert.equal(issueBranchName("ABC-1", "ＦＵＬＬ ｗｉｄｔｈ ①"), "ABC-1-full-width-1");
+  assert.equal(issueBranchName("ABC-1", "Ship it 🚀 now 🎉"), "ABC-1-ship-it-now");
+  assert.equal(issueBranchName("ABC-1", "Crash on 日本語 input"), "ABC-1-crash-on-input");
+  assert.equal(issueBranchName("ABC-1", "e\u0301 combining"), "ABC-1-e-combining");
+});
+
+test("issueBranchName returns the key alone when the summary has no usable text", () => {
+  for (const summary of ["", "   ", "!!! ... ???", "🚀🎉", "日本語", "---", null, undefined, 42, {}]) {
+    assert.equal(issueBranchName("ABC-9", summary), "ABC-9", String(summary));
+  }
+});
+
+test("issueBranchName caps at 60 characters at a word boundary, hard cutting only one long word", () => {
+  const long = issueBranchName("ABC-123", "Make the login redirect honour the original destination after an expired session");
+  assert.equal(long, "ABC-123-make-the-login-redirect-honour-the-original");
+  assert.ok(long.length <= BRANCH_NAME_MAX);
+  const exact = `ABC-1-${"a".repeat(BRANCH_NAME_MAX - 6)}`;
+  assert.equal(issueBranchName("ABC-1", "a".repeat(BRANCH_NAME_MAX - 6)), exact);
+  assert.equal(exact.length, BRANCH_NAME_MAX);
+  assert.equal(issueBranchName("ABC-1", `${"a".repeat(BRANCH_NAME_MAX - 6)} b`), exact, "a word that would pass the cap is dropped whole");
+  const hard = issueBranchName("ABC-1", "x".repeat(200));
+  assert.equal(hard, `ABC-1-${"x".repeat(BRANCH_NAME_MAX - 6)}`);
+  assert.equal(issueBranchName("ABC-1", `${"x".repeat(200)} tail`), hard);
+  assert.ok(!issueBranchName(`ABC-${"1".repeat(56)}`, "word").endsWith("-"));
+  assert.equal(issueBranchName(`ABC-${"1".repeat(56)}`, "word"), `ABC-${"1".repeat(56)}`);
+});
+
+test("issueBranchName rejects a malformed key and always yields a valid git ref", () => {
+  for (const key of ["abc-1", "ABC", "ABC-", "-ABC-1", "ABC-1/..", "ABC-1 x", "../ABC-1", "", null, undefined, 7])
+    assert.equal(issueBranchName(key, "Fix"), null, String(key));
+  const summaries = ["[BE] Fix", "a..b", ".hidden", "-dash", "end.lock", "x@{y}", "tab\tnew\nline", "A".repeat(300), "🚀", "Café.lock.", "a/b"];
+  const probe = spawnSync("git", ["check-ref-format", "--branch", "ok"], { encoding: "utf8" });
+  for (const summary of summaries) {
+    const name = issueBranchName("ABC-5", summary);
+    assert.match(name, /^ABC-5(-[a-z0-9]+)*$/);
+    assert.ok(name.length <= BRANCH_NAME_MAX);
+    if (probe.status === 0) {
+      assert.equal(spawnSync("git", ["check-ref-format", "--branch", name]).status, 0, name);
+      assert.equal(spawnSync("git", ["check-ref-format", `refs/heads/${name}`]).status, 0, name);
+    }
+  }
 });

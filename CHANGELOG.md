@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Copy branch name: press **B**, or use the row right-click menu, the compact
+  header **More** menu or the Command Palette, to copy a git branch name such as
+  `ABC-123-fix-login-redirect` from the key and row summary (60 characters
+  maximum, cut at a word; the key alone when the summary has no usable text).
+  It is read-only, needs no loaded details and sends no terminal input. USAGE
+  adds a short "Start work from an issue" guide. No setting changes.
+
 ## 0.21.0 experimental — 2026-12-07
 
 - Optional Attachments field: add `attachment` in Fields to list each file's

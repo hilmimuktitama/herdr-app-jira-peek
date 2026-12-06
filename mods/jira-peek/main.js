@@ -3,7 +3,7 @@ import * as gpuiBase from "gpui-base";
 import { h_flex, v_flex, Button, Toggle, Scrollbar, v_virtual_list, Input, InputState, VirtualListScrollHandle, TextView } from "gpui-base";
 import * as herdr from "herdr";
 import { appHome, exec, hc, focused, terminals, panes, theme, settings, props, layout, readTextFile, writeTextFile, watchFolder, pickFolder, nextCommand, run } from "herdr";
-import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, parseIssueKey, statusColor, statusIsDone, uiPreferences, readerPreferences, displayDate, FIELD_NAMES, FIELD_SECTIONS, MAX_LAYOUT_FIELDS, validFieldId, defaultFieldLayout, readFieldLayout, parseFieldFile, connectionFieldLayout, updateFieldFile, requestedReaderFields, placedFields, issueAsMarkdown, linkedIssueData, presentationMode, stackTitleVisible, splitRailWidth, readerMaxWidth } from "./model.js";
+import { DiscoveryModel, PeekModel, focusedSource, extractKeys, issueLink, issueBranchName, parseIssueKey, statusColor, statusIsDone, uiPreferences, readerPreferences, displayDate, FIELD_NAMES, FIELD_SECTIONS, MAX_LAYOUT_FIELDS, validFieldId, defaultFieldLayout, readFieldLayout, parseFieldFile, connectionFieldLayout, updateFieldFile, requestedReaderFields, placedFields, issueAsMarkdown, linkedIssueData, presentationMode, stackTitleVisible, splitRailWidth, readerMaxWidth } from "./model.js";
 import { seedDemo } from "./demo.js";
 
 const ROOT = "mods/jira-peek";
@@ -21,6 +21,7 @@ const BINDING_LABELS = {
   "source-mine": "My work source", "source-search": "Search Jira source",
   "copy-issue": "Copy as Markdown", leave: "Leave Peek", pin: "Pin issue",
   unpin: "Unpin issue", "copy-key": "Copy issue key", "copy-link": "Copy issue link",
+  "copy-branch": "Copy branch name",
   "toggle-issues": "Issues list / reader",
   open: "Open in Jira", comments: "Comments", details: "Details", options: "Options",
   help: "Keyboard shortcuts", search: "Focus the filter", peek: "Focus Peek",
@@ -60,8 +61,8 @@ const DETAILS_FIELD_GAP = 10;
 const FRESHNESS_FULL_EM = 15.7;
 const FRESHNESS_COMPACT_EM = 11.5;
 const ISSUE_ACTIONS = new Set(["quick-copy-key", "quick-copy-link", "quick-refresh", "quick-pin", "open", "retry-refresh",
-  "copy-key", "copy-link", "copy-issue", "copy-quote", "refresh", "comments-toggle", "comments-retry", "details-toggle", "linked-toggle", "linked-more",
-  "menu-copy-key", "menu-copy-link", "menu-copy-issue", "menu-open", "menu-refresh", "card-open", "card-copy-key", "card-pin"]);
+  "copy-key", "copy-link", "copy-branch", "copy-issue", "copy-quote", "refresh", "comments-toggle", "comments-retry", "details-toggle", "linked-toggle", "linked-more",
+  "menu-copy-key", "menu-copy-link", "menu-copy-branch", "menu-copy-issue", "menu-open", "menu-refresh", "card-open", "card-copy-key", "card-pin"]);
 const MESSAGES = {
   configuration_missing: "Set up Jira or choose an existing configuration folder.",
   connection_changed: "Your connection changed. Reconnect to load its current issues.",
@@ -253,11 +254,11 @@ export default class JiraPeek extends View {
       "pin", "follow", "unseen", "reader-focus", "more", "scan", "history", "live-refresh",
       "quick-pin", "pinned-return", "whats-new",
       "connection", "clear-cache", "clear-list", "menu-options", "choose-config", "reconnect", "refresh", "retry-refresh", "open",
-      "copy-key", "copy-link", "copy-issue", "copy-quote", "quick-copy-key", "quick-copy-link", "quick-refresh", "clear-filter", "results-clear-filter", "comments-toggle", "comments-retry", "details-toggle", "dismiss-note", "undo-filter-clear", "empty-scan", "dismiss-lookup", "setup-open", "setup-back", "setup-save",
+      "copy-key", "copy-link", "copy-branch", "copy-issue", "copy-quote", "quick-copy-key", "quick-copy-link", "quick-refresh", "clear-filter", "results-clear-filter", "comments-toggle", "comments-retry", "details-toggle", "dismiss-note", "undo-filter-clear", "empty-scan", "dismiss-lookup", "setup-open", "setup-back", "setup-save",
       "setup-token-link", "setup-scoped", "setup-retry", "settings-back", "settings-choose", "settings-reconnect",
       "help", "shortcuts", "help-back", "help-token-link", "options-back", "hide", "fields", "fields-back", "fields-apply", "fields-reset", "fields-empty", "fields-add", "fields-path", "fields-linked", "linked-toggle", "linked-more",
-      "reader-issues", "menu-copy-key", "menu-copy-link", "menu-copy-issue", "menu-open", "menu-refresh",
-      "ctx-copy-key", "ctx-copy-link", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh",
+      "reader-issues", "menu-copy-key", "menu-copy-link", "menu-copy-branch", "menu-copy-issue", "menu-open", "menu-refresh",
+      "ctx-copy-key", "ctx-copy-link", "ctx-copy-branch", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh",
       "card-open", "card-copy-key", "card-pin", "card-retry", "card-reconnect", "card-setup", "card-choose-config", "guard-setup",
       ...LINKED_KEY_IDS,
     ].map(id => [id, cx.focus_handle()]));
@@ -588,6 +589,7 @@ export default class JiraPeek extends View {
     else if (command === "comments-retry") this.loadComments(cx, true);
     else if (command === "details") this.toggleDetails(cx);
     else if (command === "copy-key" || command === "copy-link") this.copyIssue(command === "copy-link", cx);
+    else if (command === "copy-branch") this.copyBranch(cx);
     else if (command === "copy-issue") this.copyIssueMarkdown(cx);
     else if (command === "open") this.openIssue(cx);
     cx.notify();
@@ -976,6 +978,7 @@ export default class JiraPeek extends View {
     if (action === "open") this.openIssue(cx);
     else if (action === "copy-key") this.copyIssue(false, cx);
     else if (action === "copy-link") this.copyIssue(true, cx);
+    else if (action === "copy-branch") this.copyBranch(cx);
     else if (action === "copy-issue") this.copyIssueMarkdown(cx);
     else if (action === "pin") this.toggleIssuePin(cx);
     else if (action === "pin-issue" || action === "unpin-issue") this.toggleIssuePin(cx, action === "pin-issue");
@@ -1067,6 +1070,18 @@ export default class JiraPeek extends View {
     if (value) this.copy(value, cx, link ? "Issue link copied" : "Issue key copied");
   }
 
+  // The branch name needs only the row summary, so it works before details load.
+  branchNameFor(key) {
+    const config = this.model.config;
+    if (!key || !config || parseIssueKey(config.base, key, config.projects) !== key) return null;
+    return issueBranchName(key, this.model.metadata.get(key)?.summary ?? this.model.details.get(key)?.summary);
+  }
+
+  copyBranch(cx) {
+    const name = this.branchNameFor(this.issueActionKey());
+    if (name) this.copy(name, cx, "Branch name copied");
+  }
+
   copyIssueMarkdown(cx) {
     const key = this.issueActionKey(), config = this.model.config;
     const unavailable = () => {
@@ -1123,7 +1138,7 @@ export default class JiraPeek extends View {
       cx.stop_propagation(); return true;
     }
     const issueShortcut = ["cmd-enter", "ctrl-enter", "shift-y"].includes(shortcut) ||
-      (!this.hasKeyModifiers(e) && ["y", "r", "p", "c", "d", "l", "m"].includes(pressed));
+      (!this.hasKeyModifiers(e) && ["y", "r", "p", "c", "d", "l", "m", "b"].includes(pressed));
     if (this.helpTopic) {
       const key = String(e.key || "").toLowerCase();
       if ((!this.hasKeyModifiers(e) && ["escape", "?"].includes(key)) || String(e.keystroke || "").toLowerCase() === "shift-/") {
@@ -1333,7 +1348,7 @@ export default class JiraPeek extends View {
       this.handleCommand("copy-link", cx); cx.stop_propagation(); return true;
     }
     if (modified) return false;
-    if (["f", "n", "c", "d", "l", "p", "k", "i", "m"].includes(key)) {
+    if (["f", "n", "c", "d", "l", "p", "k", "i", "m", "b"].includes(key)) {
       if (!e.is_held) {
         if (key === "f" && !this.demo && this.model.source && this.model.source !== "manual") this.follow(cx);
         else if (key === "n") this.readNew(cx);
@@ -1344,6 +1359,7 @@ export default class JiraPeek extends View {
         else if (key === "k") this.returnToPin(cx);
         else if (key === "i") this.toggleIssuesKeyboard(cx);
         else if (key === "m") this.performIssueAction("copy-issue", cx);
+        else if (key === "b") this.performIssueAction("copy-branch", cx);
       }
       cx.stop_propagation(); return true;
     }
@@ -1960,6 +1976,7 @@ export default class JiraPeek extends View {
       items.push(
         { id: "menu-copy-key", enabled: !!actionable },
         { id: "menu-copy-link", enabled: !!actionable && !!link },
+        { id: "menu-copy-branch", enabled: !!this.branchNameFor(actionable) },
         { id: "menu-copy-issue", enabled: canCopyIssue },
         { id: "menu-open", enabled: !!actionable && !!link && !this.demo },
         { id: "menu-refresh", enabled: !!actionable && !this.demo },
@@ -3928,6 +3945,7 @@ export default class JiraPeek extends View {
     const rows = more ? [
       ["⌘/Ctrl+Enter", "Open in Jira", "Command or Control plus Enter opens in Jira"],
       ["Y / ⇧Y", "Copy key / link", "Y copies the issue key; Shift plus Y copies the link"],
+      ["B", "Copy branch name", "B copies a git branch name made from the key and summary"],
       ["M", "Copy as Markdown", "M copies the issue as Markdown"],
       ["I", "Issues list / reader", "I swaps the list and reader"],
       ["C / D", "Comments / details", "C opens comments; D opens details"],
@@ -3943,6 +3961,7 @@ export default class JiraPeek extends View {
       ["Enter", "Read in Peek", "Enter"],
       ...(this.focusableHost ? [["Host pane chord", "Enter Peek", "the host's pane navigation chord; Command Option Right on macOS", true]] : []),
       ["I", "Issues list / reader", "I"], ["Y / ⇧Y", "Copy key / link", "Y copies the issue key; Shift plus Y copies the link"],
+      ["B", "Copy branch name", "B copies a git branch name made from the key and summary"],
       ["M", "Copy as Markdown", "M copies the issue as Markdown"],
       ["⌘/Ctrl+Enter", "Open in Jira", "Command or Control plus Enter opens in Jira"],
       ["PgUp / PgDn", "Page the issue list", "Page Up and Page Down page the issue list"],
@@ -4240,6 +4259,7 @@ export default class JiraPeek extends View {
     const link = key && config ? issueLink(config.base, key, config.projects) : null;
     const issue = key ? this.model.details.get(key) : null;
     const canCopyIssue = !!link && !!issue && issue.key === key;
+    const branchName = this.branchNameFor(key);
     const canPin = !!this.model.source && this.model.source !== "manual";
     const pinned = this.model.current?.pinnedIssueKey === key;
     return [
@@ -4247,6 +4267,8 @@ export default class JiraPeek extends View {
         label: `Copy issue key ${key}`, help: `Copy ${key}` },
       { id: "ctx-copy-link", title: "Copy link", icon: "link", enabled: !!link,
         label: link ? `Copy link to ${key}` : "Copy link unavailable", help: `Copy link to ${key}` },
+      { id: "ctx-copy-branch", title: "Copy branch name", icon: "branch", enabled: !!branchName,
+        label: branchName ? `Copy branch name ${branchName}` : "Copy branch name unavailable", help: "Copy branch name" },
       { id: "ctx-copy-issue", title: "Copy as Markdown", icon: "copy", enabled: canCopyIssue,
         label: canCopyIssue ? `Copy ${key} as Markdown` : `Copy ${key} as Markdown; load issue details first`,
         help: "Copy as Markdown" },
@@ -4340,6 +4362,11 @@ export default class JiraPeek extends View {
       if (!link) { this.issueActionUnavailable(cx); return; }
       this.model.browse();
       this.copy(link, cx, "Issue link copied", link, key);
+    } else if (item.id === "ctx-copy-branch") {
+      const name = this.branchNameFor(key);
+      if (!name) { this.issueActionUnavailable(cx); return; }
+      this.model.browse();
+      this.copy(name, cx, "Branch name copied", name, key);
     } else if (item.id === "ctx-copy-issue") {
       const issue = this.model.details.get(key);
       const markdown = link && issue && issue.key === key ? issueAsMarkdown(issue, this.currentFieldLayout(), link, config.base) : null;
@@ -4668,6 +4695,7 @@ export default class JiraPeek extends View {
               const link = actionable && this.model.config && issueLink(this.model.config.base, actionable, this.model.config.projects);
               const issue = actionable && this.model.details.get(actionable);
               const canCopyIssue = !!link && !!issue && issue.key === actionable;
+              const branchName = this.branchNameFor(actionable);
               const copyMarkdown = () => this.button("menu-copy-issue", "Copy as Markdown", cx => {
                 this.headerMenuOpen = false; this.performIssueAction("copy-issue", cx);
               }, t, { row: true, icon: "copy", disabled: !canCopyIssue,
@@ -4684,6 +4712,11 @@ export default class JiraPeek extends View {
                 }, t, { row: true, icon: "link", disabled: !actionable || !link,
                   label: actionable && link ? `Copy link to ${actionable}` : "Copy link; select a matching issue with a Jira link",
                   help: "Copy issue link" }))
+                .child(this.button("menu-copy-branch", "Copy branch name", cx => {
+                  this.headerMenuOpen = false; this.performIssueAction("copy-branch", cx);
+                }, t, { row: true, icon: "branch", disabled: !branchName,
+                  label: branchName ? `Copy branch name ${branchName}` : "Copy branch name; select a matching issue first",
+                  help: "Copy branch name (B)" }))
                 .child(copyMarkdown())
                 .child(this.button("menu-open", "Open in Jira", cx => {
                   this.headerMenuOpen = false; this.performIssueAction("open", cx);

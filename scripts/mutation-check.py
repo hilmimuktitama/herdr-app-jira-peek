@@ -213,6 +213,22 @@ MUTANTS = [
         "test": "tests/view.test.js",
         "expect": "the header menu exposes Clear list without taking filter width",
     },
+    {
+        "id": "M-25",
+        "file": "mods/jira-peek/model.js",
+        "old": "if (name.length + 1 + word.length > BRANCH_NAME_MAX) {",
+        "new": "if (name.length + 1 + word.length > BRANCH_NAME_MAX + 40) {",
+        "test": "tests/model.test.js",
+        "expect": "issueBranchName caps at 60 characters",
+    },
+    {
+        "id": "M-26",
+        "file": "mods/jira-peek/main.js",
+        "old": "if (!key || !config || parseIssueKey(config.base, key, config.projects) !== key) return null;\n    return issueBranchName(",
+        "new": "if (!key || !config) return null;\n    return issueBranchName(",
+        "test": "tests/view.test.js",
+        "expect": "Copy branch name falls back to the key",
+    },
 ]
 
 RUST_MUTANTS = [

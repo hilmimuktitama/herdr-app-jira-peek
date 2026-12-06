@@ -273,7 +273,7 @@ The host's `commands` list covers built-ins; this table is the mod's list.
 | `browse` | Focus the visible field and select its text, or return to the terminal |
 | `comments` / `details` | Toggle the selected issue's disclosures |
 | `comments-retry` | Retry a failed deferred comment load |
-| `copy-key` / `copy-link` / `copy-issue` / `open` | Copy selection or loaded issue Markdown to clipboard / open it in Jira |
+| `copy-key` / `copy-link` / `copy-branch` / `copy-issue` / `open` | Copy the selected key, link or git branch name (`KEY-summary-slug`, from the row summary), or loaded issue Markdown, to the clipboard / open it in Jira |
 | `fields` / `connection` / `options` / `help` | Open the corresponding screen |
 | `setup` | Open the existing connection setup form |
 | `back` | Return from Options/general Help to Issues; form Help returns to its form; discards an unsaved field draft when leaving Fields |
@@ -281,7 +281,7 @@ The host's `commands` list covers built-ins; this table is the mod's list.
 
 Herdr delivers mod commands to **shown copies**, not to a uniquely addressed
 panel. Inspect visible copies before an action; use native layout commands to
-show the intended panel. `mod.json` also declares 12 Command Palette entries
+show the intended panel. `mod.json` also declares 13 Command Palette entries
 that use these same handlers.
 
 - An OK CLI reply acknowledges dispatch, not successful Jira loading.

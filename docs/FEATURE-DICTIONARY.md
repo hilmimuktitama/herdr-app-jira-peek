@@ -228,7 +228,7 @@ focus wrapper".
 
 ### JP-012 — Copy, Open in Jira and feedback
 
-Click the issue key to open it; Y copies it and Shift+Y copies its link. Open in Jira and Cmd/Ctrl+Enter open the
+Click the issue key to open it; Y copies it and Shift+Y copies its link. B (also Copy branch name in the row menu, the compact header More menu and the palette command `copy-branch`) copies `KEY-summary-slug` from the row summary alone, so it works before details load. `issueBranchName` in the model builds it: the allowlisted key as Jira returns it, then the summary folded with Unicode NFKD, combining marks dropped, lowercased and cut to `[a-z0-9]` words joined by hyphens, with the whole name at most 60 characters, cut at a word (a single longer first word is hard cut). A summary with no usable text yields the key alone, and the result always passes `git check-ref-format`. It adds no hover glyph, never sends terminal input and follows the same lease, allowlist, filtered-out, stale-row and Card/Guard rules as Y. Open in Jira and Cmd/Ctrl+Enter open the
 actionable viewed issue through a link validated against the configured origin. Actions target the viewed issue during a
 pin detour. Held browser chords never open repeated tabs.
 
@@ -238,6 +238,7 @@ Copy as Markdown is JP-041. When the host reports selected reader text (not Card
 
 Pinned by `tests/view.test.js`: "stale reader copy, open and refresh handlers report the changed issue without
 retargeting".
+`tests/view.test.js`: "JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary" and the other "JP-012: Copy branch name" tests. `tests/model.test.js`: the `issueBranchName` tests.
 
 ### JP-013 — Issue pin and return
 
@@ -291,7 +292,7 @@ Below the version row, a muted plain-text line `Update available: <latest>` show
 than the same `x.y.z`. The line is not a link, action or focus stop, and nothing checks for updates automatically. A missing,
 malformed or non-strict file, or demo mode, hides it.
 
-Help opens collapsed with labelled groups. Each row is one short sentence that does not restate a visible label; the shortcut list has no footer note and the macOS pane chord lives in Keyboard browsing. **? Keys** leads with daily keys and puts the rest under More shortcuts, including copy-safety guidance; More shortcuts reads the live Herdr binding list, and hosts without the keys API omit it. Form Help keeps drafts. Delayed callbacks never focus covered or unmounted inputs, and reader shortcuts never act behind auxiliary screens.
+Help opens collapsed with labelled groups. Each row is one short sentence that does not restate a visible label; the shortcut list has no footer note and the macOS pane chord lives in Keyboard browsing. **? Keys** leads with daily keys (including Y / Shift+Y and B) and puts the rest under More shortcuts, including copy-safety guidance; More shortcuts reads the live Herdr binding list, and hosts without the keys API omit it. Form Help keeps drafts. Delayed callbacks never focus covered or unmounted inputs, and reader shortcuts never act behind auxiliary screens.
 
 Connection entry focuses the header Back. Set up Jira promotes Cancel, **Test & save**, Retry and **Help** into the shared header
 row. A busy form keeps root focus and cannot be dismissed.

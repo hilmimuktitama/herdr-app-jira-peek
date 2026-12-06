@@ -100,7 +100,7 @@ Rows and the reader show status as a small colour dot plus a muted label such as
 Each full row adds a quiet assignee · updated line under the summary.
 In Stack, the selected row keeps its Copy/Pin buttons visible while unselected
 rows show them on hover; **right-click** any visible row in Stack or Split for a
-context menu (**Copy key**, **Copy link**, **Copy as Markdown**, **Pin/Unpin**,
+context menu (**Copy key**, **Copy link**, **Copy branch name**, **Copy as Markdown**, **Pin/Unpin**,
 **Open in Jira**, **Refresh**) without changing selection or Follow.
 
 Click the issue key to open Jira; expand **Details (D)**, **Comments (C)**, or
@@ -142,7 +142,13 @@ recipes are in the [toolbar guide](PANEL-INTEGRATION.md#placement-recipes).
 
 ## Copy or pin
 
-**Y / Shift+Y** copies the key/link. Drag over reader text and use **Cmd+C /
+**Y / Shift+Y** copies the key/link. **B** (also **Copy branch name** in the row
+menu, the header `...` **More** menu when the header is compact, and the Command
+Palette) copies a git branch name such as `ABC-123-fix-login-redirect`: the key,
+then the summary in lowercase letters and digits joined by hyphens, at most 60
+characters, cut at a word. It needs only the row summary, so it works before
+details load, and falls back to the key alone when the summary has no letters or
+digits. Drag over reader text and use **Cmd+C /
 Ctrl+C** to copy a selection; on capable hosts, selecting reader text also offers
 a **Copy quote (KEY)** button in the reader toast to copy a Markdown blockquote
 (`> ...` + `(KEY)`). **M**, the header `...` **More** menu, and **Options →
@@ -155,6 +161,24 @@ change shows **Pinned KEY** or **Unpinned KEY** in a toast over the reader for 2
 seconds before it clears, or dismiss it directly; the footer height and reader
 position never change. Click a pinned row's accent pin to unpin without selecting
 it.
+
+## Start work from an issue
+
+Jira Peek stays read-only. It never starts agents, creates branches or worktrees,
+or sends terminal input. It helps you carry an issue into the tools that do:
+
+1. Select the issue. Press **B** to copy the branch name and **M** to copy the
+   issue as Markdown (the agent brief).
+2. Create the branch and worktree with one of these:
+   - herdr's stock worktree mod: **New → worktree**, then paste the branch name.
+   - The community
+     [herdr-mission-control](https://github.com/CiprianSpiridon/herdr-mission-control)
+     mod, for one-click ticket → worktree → agent.
+3. Paste the Markdown brief into your agent yourself. Review it first; it holds
+   issue text you did not write. Jira's **Open in coding tool** in the issue's
+   Development panel also prepares a prompt, but it creates no branch.
+
+Peek does not install or endorse these tools. Check each one before you use it.
 
 ## Arrange fields
 
@@ -196,13 +220,13 @@ Shift+Tab** moves between controls. Letter shortcuts are ignored while typing, a
 | **Escape** | Leave the current layer. In Terminal: disclosure, then reader, then terminal; in Split, the rail collapses before that reader-to-terminal step. In My work/Search: reader back to results. The host pane chord leaves any source; on 0.1.12+ Escape focuses a live terminal in the same tab when the Terminal origin is gone |
 | `/` | Find another issue from the reader/list |
 | **F**, **P**, **K** | Toggle Follow, toggle pin, return to pin |
-| **Y / Shift+Y**, **M** | Copy key / copy link, copy issue as Markdown |
+| **Y / Shift+Y**, **B**, **M** | Copy key / copy link, copy branch name, copy issue as Markdown |
 | **C / D / L** | Toggle Comments, Details, or Linked Issues |
 | **Cmd+Enter / Ctrl+Enter** | Open Jira from the reader/list, outside text fields |
 | **PgUp / PgDn**, **Home / End** | Page the issue list; first / last result |
 
 **? Keys** shows the compact loop; **More shortcuts** has the rest of the guide
-and lists the `jira-peek.*` bindings you added. Peek also registers 12 actions
+and lists the `jira-peek.*` bindings you added. Peek also registers 13 actions
 under **Jira Peek** in Herdr's Command Palette on hosts that support mod
 palettes. Optional
 [key bindings](../keys.json) include F2/F5, Alt+1/2/3 sources, Cmd+Alt+I

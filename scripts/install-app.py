@@ -31,11 +31,11 @@ MOD_FILES = ("main.js", "model.js", "demo.js", "mod.json", "fields.schema.json")
 WORKSPACE_ICON_FILES = {"icons/" + name + ".svg" for name in ("terminal", "user-check", "search")}
 ICON_FILES = {"icons/" + name + ".svg" for name in (
     "options", "help", "close", "external-link", "link", "refresh", "copy", "check",
-    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser",
+    "chevron-right", "chevron-down", "more", "pin", "play", "pause", "eraser", "branch",
 )} | WORKSPACE_ICON_FILES
 # Icons introduced after the frozen historical profiles must not invalidate an
 # older managed install during update.
-CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg"}
+CURRENT_ONLY_ICON_FILES = {"icons/eraser.svg", "icons/branch.svg"}
 AGENT_FILES = {"AGENTS.md", "fields.schema.json"}
 DOC_FILES = {"docs/PANEL-INTEGRATION.md"}
 UPDATE_FILES = {"runtime/install-app.py", "runtime/update-app.py"}

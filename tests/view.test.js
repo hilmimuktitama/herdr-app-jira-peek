@@ -1852,17 +1852,19 @@ test("short Split More lists every painted item in focus order", () => {
   // Demo disables Open and Refresh; both keep their painted row and slot.
   assert.deepEqual(h.view.headerMenuItems(),
     [{ id: "menu-copy-key", enabled: true }, { id: "menu-copy-link", enabled: true },
-      { id: "menu-copy-issue", enabled: true },
+      { id: "menu-copy-branch", enabled: true }, { id: "menu-copy-issue", enabled: true },
       { id: "menu-open", enabled: false }, { id: "menu-refresh", enabled: false },
       { id: "menu-options", enabled: true }]);
   assert.equal(h.view.actionFocus["menu-copy-key"].is_focused(), true, "initial focus reaches the first issue action");
   let nodes = h.render();
-  for (const [id, disabled] of [["menu-copy-key", false], ["menu-copy-link", false], ["menu-copy-issue", false],
+  for (const [id, disabled] of [["menu-copy-key", false], ["menu-copy-link", false], ["menu-copy-branch", false], ["menu-copy-issue", false],
     ["menu-open", true], ["menu-refresh", true]]) {
     assert.equal(nodes.get(id).properties.disabled?.[0], disabled, `${id} disabled state`);
   }
   assert.equal(h.dispatch("down"), true);
   assert.equal(h.view.actionFocus["menu-copy-link"].is_focused(), true);
+  assert.equal(h.dispatch("down"), true);
+  assert.equal(h.view.actionFocus["menu-copy-branch"].is_focused(), true);
   assert.equal(h.dispatch("down"), true);
   assert.equal(h.view.actionFocus["menu-copy-issue"].is_focused(), true);
   assert.equal(h.dispatch("down"), true);
@@ -1877,8 +1879,8 @@ test("short Split More lists every painted item in focus order", () => {
   // A real Terminal source adds Clear list after the issue actions.
   h.view.demo = false;
   assert.deepEqual(h.view.headerMenuItems().map(item => item.id),
-    ["menu-copy-key", "menu-copy-link", "menu-copy-issue", "menu-open", "menu-refresh", "clear-list", "menu-options"]);
-  assert.deepEqual(h.view.headerMenuItems().map(item => item.enabled), [true, true, true, true, true, true, true]);
+    ["menu-copy-key", "menu-copy-link", "menu-copy-branch", "menu-copy-issue", "menu-open", "menu-refresh", "clear-list", "menu-options"]);
+  assert.deepEqual(h.view.headerMenuItems().map(item => item.enabled), [true, true, true, true, true, true, true, true]);
 });
 
 test("Card and Guard paint a raised surface inside the host block", () => {
@@ -1977,7 +1979,7 @@ test("short Split chrome drops the header grid and keeps the four actions in Mor
   assert.equal(nodes.has("jira-list-resize"), false);
   nodes.get("more").events.on_click({}, h.cx);
   nodes = h.render();
-  for (const id of ["menu-copy-key", "menu-copy-link", "menu-open", "menu-refresh"]) assert.ok(nodes.has(id), id);
+  for (const id of ["menu-copy-key", "menu-copy-link", "menu-copy-branch", "menu-open", "menu-refresh"]) assert.ok(nodes.has(id), id);
   assert.equal(h.view.compactChrome, true);
   h.view.height = 800;
   assert.equal(h.view.compactChrome, false);
@@ -5755,6 +5757,8 @@ test("agent commands route existing actions without submitting terminal input", 
   h.view.handleCommand("reader", h.cx); assert.equal((!h.view.issuesExpanded), true);
   h.view.handleCommand("copy-key", h.cx); assert.equal(h.host.clipboard.at(-1), h.view.model.current.selected);
   h.view.handleCommand("copy-link", h.cx); assert.match(h.host.clipboard.at(-1), /^https:\/\/jira\.example\.test\/browse\//);
+  h.view.handleCommand("copy-branch", h.cx); assert.match(h.host.clipboard.at(-1), /^DEMO-\d+-[a-z0-9-]+$/);
+  assert.deepEqual(h.host.runs, []);
 });
 
 test("Options arrows skip disabled rows and modified keys and global commands do not leak", () => {
@@ -6562,7 +6566,7 @@ test("shortcut help opens directly, navigates topics with arrows, and returns to
   h.dispatch("/", { shift: true });
   assert.equal(h.view.helpExpanded, "Keyboard");
   assert.ok(h.render().has("jira-shortcuts"));
-  for (const label of ["Find an issue", "Read in Peek", "Back / leave", "Pin / return", "Issues list / reader", "Copy as Markdown", "Open in Jira", "Enter Peek"]) {
+  for (const label of ["Find an issue", "Read in Peek", "Back / leave", "Pin / return", "Issues list / reader", "Copy branch name", "Copy as Markdown", "Open in Jira", "Enter Peek"]) {
     assert.ok(childText(h.render().get("jira-shortcuts")).includes(label), label);
   }
   assert.ok(childText(h.render().get("jira-shortcuts")).includes("Host pane chord"));
@@ -6570,7 +6574,7 @@ test("shortcut help opens directly, navigates topics with arrows, and returns to
   assert.ok(h.view.helpSections().find(([title]) => title === "Keyboard browsing")[1].includes("⌘⌥→ on macOS"), "the macOS chord stays in Help");
   const shortcutRows = descendants(h.render().get("jira-shortcuts"))
     .filter(node => node.properties.role?.[0] === "group");
-  assert.equal(shortcutRows.length, 11);
+  assert.equal(shortcutRows.length, 12);
   assert.ok(shortcutRows.every(node => node.properties.accessibility_label?.[0]),
     "every shortcut row keeps a group role and an accessible name");
   assert.equal(childText(h.render().get("jira-shortcuts")).includes("Comments / details"), false);
@@ -8538,7 +8542,7 @@ test("the host pane chord is plain text, not a boxed keycap", () => {
   assert.deepEqual(keycapRow.childNodes.at(-1).properties.py, [1], "the boxed keycap keeps its padding");
   const shortcuts = nodes.get("jira-shortcuts");
   assert.equal(childText(shortcuts).join("").includes("Letter keys stay"), false, "the footer note is gone");
-  assert.equal(shortcuts.childNodes.length, 11, "the rows are the only children; no empty footer row");
+  assert.equal(shortcuts.childNodes.length, 12, "the rows are the only children; no empty footer row");
 });
 
 test("Setup keeps one header row with Back, Test & save and Help", () => {
@@ -8832,7 +8836,7 @@ test("footer Esc hint describes what Escape will actually do next", () => {
 test("mod.json palette entries match Herdr command palette schema and handled jira-peek commands", () => {
   const definition = JSON.parse(readFileSync(new URL("../mods/jira-peek/mod.json", import.meta.url), "utf8"));
   assert.ok(Array.isArray(definition.palette));
-  assert.equal(definition.palette.length, 12, "USAGE.md documents 12 Command Palette actions");
+  assert.equal(definition.palette.length, 13, "USAGE.md documents 13 Command Palette actions");
   const commands = definition.palette.map(entry => entry.command);
   assert.equal(new Set(commands).size, commands.length, "palette entries must not duplicate commands");
   for (const entry of definition.palette) {
@@ -8874,7 +8878,7 @@ test("every mod.json palette command has a handler and the handled set covers it
   // so a palette entry cannot be dropped silently.
   const binding = ["toggle-issues", "leave"];
   for (const name of binding) assert.ok(handled.has(name) && !palette.has(name), `${name} is handled and binding-only`);
-  assert.deepEqual([...palette].sort(), ["copy-issue", "copy-key", "copy-link", "follow", "open", "options", "refresh",
+  assert.deepEqual([...palette].sort(), ["copy-branch", "copy-issue", "copy-key", "copy-link", "follow", "open", "options", "refresh",
     "scan", "source-mine", "source-search", "source-terminal", "unseen"]);
 });
 
@@ -9198,9 +9202,12 @@ test("right-click context menu on issue rows targets row key without changing se
     assert.equal(s.selected, selected, "opening context menu must not change selection");
     assert.equal(s.follow, true, "opening context menu must not pause Follow");
     assert.ok(childText(menu).includes(other));
-    for (const id of ["ctx-copy-key", "ctx-copy-link", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh"]) {
+    for (const id of ["ctx-copy-key", "ctx-copy-link", "ctx-copy-branch", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh"]) {
       assert.ok(nodes.has(id), `${id} rendered`);
     }
+    const iconOf = id => descendants(nodes.get(id)).map(n => String(n.properties.asset || "")).find(Boolean) || "";
+    assert.ok(iconOf("ctx-copy-branch").endsWith("/icons/branch.svg"), "Copy branch name has its own icon");
+    assert.notEqual(iconOf("ctx-copy-branch"), iconOf("ctx-copy-key"));
 
     // Copy key, link, Markdown, Open, Pin, and Refresh all act on the right-clicked row (DEMO-1038).
     click(h, "ctx-copy-key");
@@ -9213,6 +9220,13 @@ test("right-click context menu on issue rows targets row key without changing se
     h.render();
     click(h, "ctx-copy-link");
     assert.match(h.host.clipboard.at(-1), new RegExp(`/browse/${other}$`));
+
+    nodes = h.render();
+    nodes.get(`row-hover-${other}`).mouseDown.right({ position: { x: 40, y: 120 } }, h.cx);
+    h.render();
+    click(h, "ctx-copy-branch");
+    assert.equal(h.host.clipboard.at(-1), `${other}-add-an-empty-results-state`);
+    assert.equal(s.selected, selected, "Copy branch name acts on the row without selecting it");
 
     nodes = h.render();
     nodes.get(`row-hover-${other}`).mouseDown.right({ position: { x: 40, y: 120 } }, h.cx);
@@ -9421,4 +9435,97 @@ test("Options footer link joins arrow and Tab order after Help and stays inert i
   assert.equal(link.properties.disabled[0], true);
   assert.equal(demo.view.openReleaseNotes(demo.cx), false);
   assert.deepEqual(demo.host.urls, []);
+});
+
+// JP-012: Copy branch name needs only the row summary and shares the lease rules
+// of Copy key and Copy link. B is a plain reader shortcut like M.
+test("JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  const key = h.view.model.current.selected;
+  assert.equal(key, "DEMO-1042");
+  h.view.model.details.delete(key); // no loaded details: the row summary is enough
+  h.view.handle.focus(); h.dispatch("b");
+  assert.deepEqual(h.host.clipboard, ["DEMO-1042-keep-filters-when-navigating-back"]);
+  assert.equal(h.view.copyNote, "Branch name copied");
+  h.view.handleCommand("copy-branch", h.cx);
+  assert.equal(h.host.clipboard.at(-1), "DEMO-1042-keep-filters-when-navigating-back");
+  h.view.height = 300; h.view.width = 1200;
+  h.view.headerMenuOpen = true;
+  assert.equal(h.view.compactChrome, true);
+  const nodes = h.render();
+  assert.equal(nodes.get("menu-copy-branch").properties.disabled[0], false);
+  assert.equal(nodes.get("menu-copy-branch").properties.tooltip[0], "Copy branch name (B)");
+  assert.ok(descendants(nodes.get("menu-copy-branch")).some(n => String(n.properties.asset || "").endsWith("/icons/branch.svg")));
+  h.host.clipboard.length = 0;
+  click(h, "menu-copy-branch");
+  assert.deepEqual(h.host.clipboard, ["DEMO-1042-keep-filters-when-navigating-back"]);
+  assert.equal(h.view.headerMenuOpen, false);
+  assert.deepEqual(h.host.runs, [], "Copy branch name never sends terminal input");
+  assert.deepEqual(h.host.urls, []);
+});
+
+test("JP-012: Copy branch name falls back to the key, follows a changed summary and rejects invalid keys", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  const key = h.view.model.current.selected;
+  h.view.model.metadata.get(key).summary = "🚀 !!!";
+  h.view.handleCommand("copy-branch", h.cx);
+  assert.equal(h.host.clipboard.at(-1), key);
+  h.view.model.metadata.get(key).summary = "[BE] Fix  login: redirect";
+  h.view.handleCommand("copy-branch", h.cx);
+  assert.equal(h.host.clipboard.at(-1), `${key}-be-fix-login-redirect`);
+  assert.equal(h.view.branchNameFor("OTHER-1"), null, "a key outside the allowlist has no branch name");
+  assert.equal(h.view.branchNameFor("demo-1042"), null);
+  assert.equal(h.view.branchNameFor(null), null);
+});
+
+test("JP-012: Copy branch name is disabled for excluded selections and retired row menus", () => {
+  const h = harness(); h.view.demo = false; h.view.model.pinned = true;
+  h.view.search(h.cx); h.view.input.edit("no fictional match");
+  assert.equal(h.view.headerMenuItems().find(item => item.id === "menu-copy-branch")?.enabled ?? false, false);
+  h.view.handleCommand("copy-branch", h.cx);
+  h.view.handle.focus(); h.dispatch("b");
+  assert.deepEqual(h.host.clipboard, [], "a filtered-out selection copies nothing");
+  assert.equal(h.view.branchNameFor(h.view.issueActionKey()), null);
+
+  const stale = harness(); stale.view.demo = false; stale.view.pump = () => {};
+  stale.view.issuesExpanded = true; stale.view.select("DEMO-1042", stale.cx, false, false);
+  stale.render().get("row-hover-DEMO-1038").mouseDown.right({}, stale.cx);
+  const staleClick = stale.render().get("ctx-copy-branch").events.on_click;
+  stale.view.openOptions(stale.cx); stale.view.closeOptions(stale.cx);
+  staleClick({}, stale.cx);
+  assert.deepEqual(stale.host.clipboard, [], "a retired menu cannot copy");
+  assert.match(stale.view.note, /no longer available/);
+
+  const gone = harness(); gone.view.demo = false; gone.view.pump = () => {};
+  gone.view.issuesExpanded = true; gone.view.select("DEMO-1042", gone.cx, false, false);
+  gone.render().get("row-hover-DEMO-1038").mouseDown.right({}, gone.cx);
+  const goneClick = gone.render().get("ctx-copy-branch").events.on_click;
+  gone.view.search(gone.cx); gone.view.input.edit("Cache catalog");
+  gone.render();
+  goneClick({}, gone.cx);
+  assert.deepEqual(gone.host.clipboard, [], "a row that no longer matches the filter copies nothing");
+});
+
+test("JP-012: Copy branch name works in demo mode and across sources like Copy key", () => {
+  const demo = harness(); assert.equal(demo.view.demo, true);
+  demo.view.handleCommand("copy-branch", demo.cx);
+  assert.equal(demo.host.clipboard.at(-1), "DEMO-1042-keep-filters-when-navigating-back");
+  assert.equal(demo.view.rowContextMenuItems("DEMO-1038").find(item => item.id === "ctx-copy-branch").enabled, true);
+  for (const source of ["mine", "search"]) {
+    const h = harness(); h.view.demo = false; h.view.pump = () => {};
+    h.view.switchWorkspace(source, h.cx);
+    const items = h.view.rowContextMenuItems("DEMO-1038");
+    assert.equal(items.find(item => item.id === "ctx-copy-branch").enabled, true, source);
+    assert.deepEqual(items.map(item => item.id).slice(0, 3), ["ctx-copy-key", "ctx-copy-link", "ctx-copy-branch"], source);
+  }
+});
+
+test("JP-012: B stays plain text in inputs and is ignored with modifiers", () => {
+  const h = harness(); h.view.demo = false;
+  h.view.search(h.cx);
+  h.dispatch("b");
+  assert.deepEqual(h.host.clipboard, [], "typing B in the filter never copies");
+  h.view.typing = false; h.view.handle.focus();
+  h.dispatch("b", { shift: true }); h.dispatch("b", { platform: true }); h.dispatch("b", { control: true }); h.dispatch("b", { alt: true });
+  assert.deepEqual(h.host.clipboard, [], "modified B is not Copy branch name");
 });

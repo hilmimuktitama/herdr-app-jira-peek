@@ -65,7 +65,7 @@ Custom layouts stay intact. While Paused, newly captured or newly matching
 issues join the bottom automatically. The existing row order and list height
 stay stable during arrivals; selection and scroll stay put. Live metadata
 filtering and the 200-issue limit may remove rows. The key opens Jira without a logo.
-Copy key, Copy link and Pin appear as one group on the hovered row; its actions
+Copy key, Copy link and Pin appear as one group on the hovered row (Copy branch name lives in the right-click menu and More, not on the row); its actions
 work without selecting it first. The pinned row keeps its accent pin visible
 and keyboard-focused controls stay visible. Loading/queued progress and
 “Refreshing…” sit immediately left of Refresh. While busy, its tooltip retains the last fetch time; the visible timestamp
