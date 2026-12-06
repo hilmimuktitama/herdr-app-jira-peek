@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New tests pin behavior that the feature dictionary promised but no test
+  checked: auto-refresh pauses only when the host reports the window as
+  inactive or hidden, every palette action has a handler, a new key settles on a
+  second sighting 250 ms later with one extra confirmation, passive scans keep
+  the preview, and Retry-After is clamped to 1–86400 seconds (30 by default).
 - The native screenshot rig now checks a real pointer Pin → Unpin → Pin, reads
   Copy as Markdown back from the clipboard, and checks the What’s new URL through
   a fixture-only `open_url` interception, so no browser opens. A run that loses

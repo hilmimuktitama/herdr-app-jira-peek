@@ -315,6 +315,50 @@ test("explicit screen confirmation retains its suppression bypass without starti
   assert.equal(state.reads.length, count);
 });
 
+test("JP-002: one extra confirmation is scheduled and the confirmation read never schedules another", async () => {
+  const { view, state, cx } = harness(); view.pump = () => {}; view.now = () => 1000;
+  view.model.browse();
+  const confirmations = () => state.timers.filter(timer => timer.ms === 250).length;
+  view.scan(cx); state.reads[0].resolve({ code: 0, stdout: "ABC-24" }); await turn();
+  assert.ok(view.confirmRead, "the first sighting schedules one confirmation");
+  assert.equal(confirmations(), 1);
+  // The confirmation sees a still-unsettled (longer, streamed) key: no second timer.
+  view.now = () => 1250;
+  state.timers.filter(timer => timer.ms === 250).at(-1).fire();
+  assert.equal(state.reads.length, 2);
+  state.reads[1].resolve({ code: 0, stdout: "ABC-2456" }); await turn();
+  assert.equal(confirmations(), 1, "the confirmation never schedules another confirmation");
+  assert.equal(view.confirmRead, null);
+  assert.deepEqual(view.model.current.keys, [], "the changed key stays unsettled");
+  assert.equal(state.reads.length, 2, "no polling loop starts");
+});
+
+test("JP-001: passive scans keep the preview, and an in-flight read does not repaint Options or disable Scan", async () => {
+  const { view, state, cx } = harness(); view.now = () => 1000;
+  view.model.merge(["ABC-1", "ABC-2"]);
+  view.model.accept({ key: "ABC-1", summary: "Harbor" });
+  view.model.metadata.set("ABC-2", { key: "ABC-2", summary: "Orchard" });
+  view.issuesExpanded = true;
+  view.input.set_value("orchard"); view.inputChanged(cx);
+  assert.equal(view.model.current.selected, "ABC-2");
+  const requests = state.requests.length;
+  for (const stdout of ["fictional idle terminal", "ABC-1 ABC-2", "ABC-1 ABC-2", ""]) {
+    view.scan(cx); state.reads.at(-1).resolve({ code: 0, stdout }); await turn();
+    assert.equal(view.model.current.selected, "ABC-2", `passive scan of ${JSON.stringify(stdout)} keeps the preview`);
+    assert.equal(view.input.value(), "orchard");
+    assert.deepEqual(view.model.rows(), ["ABC-2"]);
+  }
+  assert.equal(state.requests.length, requests, "passive scans start no new preview request");
+  view.moreOpen = true;
+  const settled = state.notifications;
+  view.scan(cx);
+  assert.equal(view.scanning !== null, true, "the read is in flight");
+  assert.equal(view.optionAvailability().scan, true, "an in-flight read leaves Scan screen enabled");
+  assert.equal(state.notifications, settled, "an in-flight read does not repaint Options");
+  state.reads.at(-1).resolve({ code: 0, stdout: "" }); await turn();
+  assert.equal(state.notifications, settled, "an unchanged completion does not repaint Options");
+});
+
 test("cleared batches release only their pending shared markers while occupied issue slots settle", async () => {
   const { view, state, cx } = harness();
   view.model.merge(["ABC-1", "ABC-2"]); view.model.accept({ key: "ABC-1", summary: "Selected" }); view.pump(cx);

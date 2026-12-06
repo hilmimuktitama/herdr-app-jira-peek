@@ -222,7 +222,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
     render().get("jira-peek").events.on_key_down(key(value, modifiers), cx);
     return cx.stopped;
   };
-  return { view, cx, render, key, dispatch, host };
+  return { view, cx, render, key, dispatch, host, api };
 }
 
 function childText(node) {
@@ -5419,6 +5419,23 @@ test("hidden windows (visible false) pause refresh like inactive ones; absent vi
   assert.equal(old.view.idlePaused, true);
 });
 
+test("JP-029: windowIsInactive pauses only on active === false or visible === false", () => {
+  const h = harness();
+  const check = win => { h.api.herdr.window = typeof win === "function" ? win : () => win; return h.view.windowIsInactive(); };
+  assert.equal(check({ visible: false }), true);
+  assert.equal(check({ active: false }), true);
+  assert.equal(check({ active: true, visible: false }), true);
+  assert.equal(check({ active: true, visible: true }), false);
+  assert.equal(check({ active: true }), false, "a missing visible field never pauses");
+  assert.equal(check({ visible: undefined }), false);
+  assert.equal(check({ visible: null }), false, "only the boolean false pauses");
+  assert.equal(check({ visible: 0 }), false);
+  assert.equal(check({}), false);
+  assert.equal(check(null), false, "a null window never pauses");
+  assert.equal(check(undefined), false);
+  assert.equal(check(() => { throw new Error("host failure"); }), false, "a throwing host never pauses");
+});
+
 test("mouse back button acts like the back command only when Back would act", () => {
   const h = harness();
   const press = () => { const node = h.render().get("jira-peek"); assert.equal(typeof node.mouseDown.back, "function"); node.mouseDown.back({}, h.cx); };
@@ -8660,7 +8677,8 @@ test("footer Esc hint describes what Escape will actually do next", () => {
 
 test("mod.json palette entries match Herdr command palette schema and handled jira-peek commands", () => {
   const definition = JSON.parse(readFileSync(new URL("../mods/jira-peek/mod.json", import.meta.url), "utf8"));
-  assert.ok(Array.isArray(definition.palette) && definition.palette.length >= 7);
+  assert.ok(Array.isArray(definition.palette));
+  assert.equal(definition.palette.length, 12, "USAGE.md documents 12 Command Palette actions");
   const commands = definition.palette.map(entry => entry.command);
   assert.equal(new Set(commands).size, commands.length, "palette entries must not duplicate commands");
   for (const entry of definition.palette) {
@@ -8680,6 +8698,51 @@ test("mod.json palette entries match Herdr command palette schema and handled ji
   h.view.pump = () => {};
   h.view.handleCommand("source-mine", h.cx);
   assert.equal(h.view.workspaceSource, "mine");
+});
+
+// The handler registry is the command chain inside handleCommand. Read its
+// literal names from the source so a new palette or binding entry without a
+// handler fails here.
+function handledCommands() {
+  const start = code.indexOf("  handleCommand(command, cx) {");
+  const end = code.indexOf("\n  }\n", start);
+  assert.ok(start > 0 && end > start, "handleCommand is locatable");
+  const body = code.slice(start, end);
+  return new Set([...body.matchAll(/command === "([a-z-]+)"/g)].map(m => m[1]));
+}
+
+test("every mod.json palette command has a handler and the handled set covers it exactly", () => {
+  const definition = JSON.parse(readFileSync(new URL("../mods/jira-peek/mod.json", import.meta.url), "utf8"));
+  const palette = new Set(definition.palette.map(entry => entry.command.replace(/^jira-peek\./, "")));
+  const handled = handledCommands();
+  for (const name of palette) assert.ok(handled.has(name), `palette command ${name} has a handler`);
+  // Handled-but-not-palette commands are host bindings or agent commands; pin them
+  // so a palette entry cannot be dropped silently.
+  const binding = ["toggle-issues", "leave"];
+  for (const name of binding) assert.ok(handled.has(name) && !palette.has(name), `${name} is handled and binding-only`);
+  assert.deepEqual([...palette].sort(), ["copy-issue", "copy-key", "copy-link", "follow", "open", "options", "refresh",
+    "scan", "source-mine", "source-search", "source-terminal", "unseen"]);
+});
+
+test("jira-peek.leave is bound in keys.json, handled by handleCommand and dispatches leave()", () => {
+  const keys = JSON.parse(readFileSync(new URL("../keys.json", import.meta.url), "utf8"));
+  const section = keys["mod:jira-peek"];
+  assert.ok(section, "keys.json declares the mod:jira-peek section");
+  assert.equal(section["cmd-alt-left"], "jira-peek.leave");
+  // Every declared binding maps to a handled command.
+  const handled = handledCommands();
+  for (const action of new Set(Object.values(section))) {
+    assert.match(action, /^jira-peek\.[a-z-]+$/);
+    assert.ok(handled.has(action.slice("jira-peek.".length)), `${action} has a handler`);
+  }
+  // main.js receives the command without the prefix; "leave" reaches leave().
+  const h = harness();
+  let left = 0; h.view.leave = () => { left++; };
+  h.view.handleCommand("leave", h.cx);
+  assert.equal(left, 1);
+  // A mod binding appears in More shortcuts with its friendly label.
+  h.host.keys = [{ section: "mod:jira-peek", keys: "cmd-alt-left", action: "jira-peek.leave" }];
+  assert.deepEqual(h.view.herdrBindings(), [{ keys: "cmd-alt-left", label: "Leave Peek" }]);
 });
 
 test("GPU-native spin and loop loading animations activate in-flight and degrade safely when absent", () => {

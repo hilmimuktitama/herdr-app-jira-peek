@@ -146,6 +146,22 @@ test("screen discovery settles complete exact keys without retaining a streamed 
   assert.equal(m.current.selected, "ABC-24", "known keys are immediately usable");
 });
 
+test("JP-002: a new key settles only on a second observation at least 250ms after the first", () => {
+  const m = model();
+  assert.equal(m.observeScreen("ABC-7", 1000).confirm, true, "a first sighting asks for one confirmation");
+  assert.deepEqual(m.current.keys, []);
+  m.observeScreen("ABC-7", 1249);
+  assert.deepEqual(m.current.keys, [], "249ms apart does not settle");
+  m.observeScreen("ABC-7", 1250);
+  assert.deepEqual(m.current.keys, ["ABC-7"], "250ms apart settles");
+  // A same-instant repeat is not a second observation.
+  const n = model();
+  n.observeScreen("ABC-8", 0); n.observeScreen("ABC-8", 0);
+  assert.deepEqual(n.current.keys, []);
+  // Once settled, the key is not asked to confirm again.
+  assert.equal(m.observeScreen("ABC-7", 1300).confirm, false);
+});
+
 test("clear waits for a fresh baseline and preserves Follow or Paused on fresh arrivals", () => {
   for (const follow of [true, false]) {
     const m = model(); m.merge(["ABC-1"]); m.current.follow = follow;

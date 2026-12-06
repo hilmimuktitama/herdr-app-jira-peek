@@ -136,6 +136,25 @@ class ProductionTransport(unittest.TestCase):
         self.assertEqual(self.call("discover", self.context, "mine", "", "")["error"],"connection_changed")
         self.assertFalse(list((self.root / "state").rglob("ABC-1.json")))
 
+    def test_rate_limit_retry_after_is_clamped_and_defaults_to_thirty_seconds(self):
+        # The fixture cannot set headers, so wrap its handler to append them.
+        handler = self.fixture.server.RequestHandlerClass
+        original = handler.end_headers
+        headers = []
+        def end_headers(this):
+            for line in headers: this.send_header("Retry-After", line)
+            original(this)
+        handler.end_headers = end_headers
+        self.addCleanup(setattr, handler, "end_headers", original)
+        self.fixture.hook = lambda call: (429, {})
+        for sent, expected in (([], 30), (["abc"], 30), (["-5"], 30), (["1.5"], 30), (["Wed, 21 Oct 2026 07:28:00 GMT"], 30),
+                               (["0"], 1), (["1"], 1), (["45"], 45), (["86400"], 86400), (["86401"], 86400),
+                               (["99999999999"], 86400), (["  7  "], 7), (["12", "bogus"], 12)):
+            headers[:] = sent
+            result = self.call("discover", self.context, "mine", "", "")
+            self.assertEqual(result["error"], "rate_limited", sent)
+            self.assertEqual(result["retryAfter"], expected, sent)
+
     def test_discovery_completion_is_rejected_after_clear_epoch(self):
         def change_epoch(call):
             self.assertTrue(self.call("clear", self.context)["ok"])
