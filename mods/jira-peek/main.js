@@ -8,6 +8,7 @@ import { seedDemo } from "./demo.js";
 
 const ROOT = "mods/jira-peek";
 // Release notes for the installed version. Only a strict semver-like string reaches the URL.
+const RELEASE_RE = /^\d+\.\d+\.\d+$/;
 const VERSION_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,32})?$/;
 const RELEASE_NOTES_URL = "https://github.com/hilmimuktitama/herdr-app-jira-peek/releases/tag/v";
 // The list shows at most four rows; allow two more for native overdraw.
@@ -73,6 +74,15 @@ const MESSAGES = {
 
 // The host exposes focusable pane landing from 0.1.12. Ignore any suffix so a
 // prerelease of a supported version still enables the local keyboard hints.
+// True when `latest` (strict x.y.z) is newer than `installed` (x.y.z with an optional
+// suffix). A suffixed install counts as older than the same x.y.z. Never throws.
+function isNewerRelease(latest, installed) {
+  if (typeof latest !== "string" || typeof installed !== "string" || !RELEASE_RE.test(latest) || !VERSION_RE.test(installed)) return false;
+  const a = latest.split(".").map(Number), b = installed.split("-")[0].split(".").map(Number);
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return installed.includes("-");
+}
+
 function hostVersionAtLeast(value, minimum) {
   const parse = text => {
     const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(text ?? ""));
@@ -1998,7 +2008,7 @@ export default class JiraPeek extends View {
     this.releaseReaderTextFocus();
     if (!this.helpTopic && !this.moreOpen) this.rememberMainFocus();
     this.helpTopic = null; this.moreOpen = true;
-    this.loadInstalledVersion(cx);
+    this.loadInstalledVersion(cx); this.loadLatestRelease(cx);
     this.focusOptionsStart(this.optionAvailability()); cx.notify();
   }
 
@@ -2018,6 +2028,25 @@ export default class JiraPeek extends View {
       this.installedVersion = version; cx.notify();
     })();
   }
+
+  // `update --check` caches the newest numbered release. Nothing here uses the
+  // network. A missing or malformed file only hides the hint.
+  loadLatestRelease(cx) {
+    if (this.latestLoading) return;
+    this.latestLoading = true;
+    (async () => {
+      let latest = null;
+      try {
+        const cached = JSON.parse(await readTextFile(`${appHome()}/data/jira-peek/latest-release.json`) || "{}");
+        if (typeof cached.latest === "string" && RELEASE_RE.test(cached.latest)) latest = cached.latest;
+      } catch { /* the hint stays hidden */ }
+      this.latestLoading = false;
+      if (this.closed || latest === this.latestVersion) return;
+      this.latestVersion = latest; cx.notify();
+    })();
+  }
+
+  updateAvailable() { return !this.demo && isNewerRelease(this.latestVersion, this.installedVersion); }
 
   releaseNotesAvailable() { return !!this.installedVersion && !this.demo; }
 
@@ -4053,7 +4082,10 @@ export default class JiraPeek extends View {
             quiet: true, dense: true, disabled: !this.releaseNotesAvailable(),
             label: `What’s new in Jira Peek ${this.installedVersion}; opens the release notes in your browser`,
             help: "Open the release notes in your browser",
-          }).flex_none().text_size(this.metaTextSize).when(!this.demo, link => link.text_color(t.muted))))));
+          }).flex_none().text_size(this.metaTextSize).when(!this.demo, link => link.text_color(t.muted)))))
+      .when(!!this.installedVersion && this.updateAvailable(), el => el
+        .child(div().id("jira-peek-update").w_full().min_w(0).flex_none().px(8).truncate()
+          .text_size(this.metaTextSize).text_color(t.muted).child(`Update available: ${this.latestVersion}`))));
   }
 
   syncDisclosures() {

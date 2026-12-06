@@ -368,6 +368,30 @@ class ManagementTests(unittest.TestCase):
         self.run_manage('update', '--app-home', self.home, '--version', '1.2.3-preview', env=env, ok=False)
         self.run_manage('update', '--app-home', self.home, '--version', UNAVAILABLE_VERSION, env=env, ok=False)
 
+    def test_update_check_records_highest_strict_release_for_the_options_hint(self):
+        env, plan, log, release = self.updater_fixture()
+        cache = self.home / 'data/jira-peek/latest-release.json'
+        plan.write_text(json.dumps({'tags': ['v0.9.0', 'v' + NEXT_VERSION, 'v999.0.0-preview', 'v01.0.0'], 'sha': 'a'*40}))
+        self.run_manage('update', '--app-home', self.home, '--check', env=env)
+        record = json.loads(cache.read_text())
+        self.assertEqual(record['latest'], NEXT_VERSION)
+        self.assertRegex(record['checked'], r'^\d{4}-\d{2}-\d{2}$')
+        self.assertEqual(sorted(p.name for p in cache.parent.iterdir() if p.name.startswith('latest')), ['latest-release.json'])
+        # A pin installs the pinned release but still records the highest tag.
+        cache.unlink()
+        plan.write_text(json.dumps({'tags': ['v0.9.0', 'v' + NEXT_VERSION, 'v0.0.1'], 'sha': 'a'*40}))
+        self.run_manage('update', '--app-home', self.home, '--check', '--version', '0.9.0', env=env)
+        self.assertEqual(json.loads(cache.read_text())['latest'], NEXT_VERSION)
+
+    def test_update_check_survives_an_unwritable_latest_release_cache(self):
+        env, plan, log, release = self.updater_fixture()
+        cache = self.home / 'data/jira-peek/latest-release.json'
+        cache.mkdir(parents=True)
+        result = self.run_manage('update', '--app-home', self.home, '--check', env=env)
+        self.assertIn('selected release: ' + NEXT_VERSION, result.stdout)
+        self.assertIn('could not record', result.stderr)
+        self.assertTrue(cache.is_dir())
+
     def test_rust_updater_tag_source_and_git_failures_preserve_bundle(self):
         env, plan, log, release = self.updater_fixture()
         before = installer.managed_install(self.target)

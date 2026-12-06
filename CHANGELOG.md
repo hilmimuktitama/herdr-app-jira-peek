@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Options shows a quiet `Update available: <version>` line when the last
+  `manage update` or `update --check` found a newer numbered release. It reads a
+  local cache in `data/jira-peek/latest-release.json`, makes no network call and
+  adds no setting.
+
 - In-place update is guaranteed from 0.12.0 and later. Python-era installs
   (0.11.0 and earlier) must reinstall from the complete source; the legacy
   Python files stay in the tree. `MIN_UPDATE_FROM` in `scripts/release.py` sets

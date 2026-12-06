@@ -48,6 +48,34 @@ fn git(args: &[&str], cwd: Option<&Path>) -> Result<String> {
         .map(|s| s.trim().into())
         .map_err(|_| fail("invalid_git_output"))
 }
+fn utc_date() -> String {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() / 86400)
+        .unwrap_or(0) as i64;
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+/// Passive cache for the Options "Update available" hint. Best effort only.
+fn record_latest(home: &Path, latest: &str) -> Result<()> {
+    let dir = home.join("data/jira-peek");
+    safe_path(&dir)?;
+    std::fs::create_dir_all(&dir)?;
+    let body = serde_json::to_vec(&serde_json::json!({"latest": latest, "checked": utc_date()}))?;
+    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+    std::io::Write::write_all(&mut file, &body)?;
+    file.persist(dir.join("latest-release.json"))
+        .map_err(|e| e.error)?;
+    Ok(())
+}
 pub fn run(home: &Path, selected: Option<&str>, check: bool, allow_downgrade: bool) -> Result<()> {
     safe_path(home)?;
     let mods = home.join("mods");
@@ -83,6 +111,11 @@ pub fn run(home: &Path, selected: Option<&str>, check: bool, allow_downgrade: bo
             if let Ok(tuple) = version(v) {
                 tags.insert(tuple, (v.to_string(), parts[0].to_string()));
             }
+        }
+    }
+    if let Some((_, (latest, _))) = tags.last_key_value() {
+        if record_latest(home, latest).is_err() {
+            eprintln!("Note: could not record the latest release for the Options hint.");
         }
     }
     let chosen = if let Some(v) = selected {

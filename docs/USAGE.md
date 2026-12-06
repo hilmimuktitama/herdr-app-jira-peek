@@ -303,7 +303,10 @@ open a hidden panel. Replace the chords to suit you; installation never changes
 your shortcuts.
 
 The bottom of **Options** shows the installed Jira Peek version and a **What’s
-new** link that opens that version's release notes in your browser.
+new** link that opens that version's release notes in your browser. When an
+earlier `manage update --check` found a newer numbered release, a quiet line
+below it reads `Update available: <version>`. Jira Peek never checks for
+updates by itself; the line only shows the last result.
 
 Options, Fields and Connection use a consistent header Back arrow with a named
 destination on hover/focus. Fields keeps Apply in the header; Back/Escape discards

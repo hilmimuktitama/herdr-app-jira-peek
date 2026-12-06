@@ -15,6 +15,12 @@ runtime/jira-peek-bridge manage update --check  # report availability
 runtime/jira-peek-bridge manage update          # install newest numbered release
 ```
 
+`update --check` also records the newest numbered release in
+`data/jira-peek/latest-release.json` (`latest`, `checked`). The Options footer
+reads this file to show `Update available: <version>`. Nothing checks
+automatically, and a failed write does not fail the command. The line may be
+stale until you run `--check` again.
+
 Without changing directories:
 
 ```sh

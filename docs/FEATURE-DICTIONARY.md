@@ -275,12 +275,18 @@ Below Help, a quiet footer reads `Jira Peek <version>` with a **What’s new ↗
 version is read locally from the installed `mod.json`, and a missing or non-`x.y.z[-suffix]` value hides the whole footer. The link
 uses the same `cx.open_url` path as Open in Jira and is disabled in demo mode.
 
+Below the version row, a muted plain-text line `Update available: <latest>` shows when
+`data/jira-peek/latest-release.json` names a newer strict `x.y.z` release than the installed one. `manage update` and
+`update --check` write that file with the highest strict tag, even with `--version`. An installed prerelease counts as older
+than the same `x.y.z`. The line is not a link, action or focus stop, and nothing checks for updates automatically. A missing,
+malformed or non-strict file, or demo mode, hides it.
+
 Help opens collapsed with labelled groups. **? Keys** leads with daily keys and puts the rest under More shortcuts, including copy-safety guidance; More shortcuts reads the live Herdr binding list, and hosts without the keys API omit it. Form Help keeps drafts. Delayed callbacks never focus covered or unmounted inputs, and reader shortcuts never act behind auxiliary screens.
 
 Connection entry focuses the header Back. Set up Jira promotes Cancel, **Test & save**, Retry and **Help** into the shared header
 row. A busy form keeps root focus and cannot be dismissed.
 
-Pinned by `tests/view.test.js`: "Options footer shows the installed version and opens that release's notes".
+Pinned by `tests/view.test.js`: "Options footer shows the installed version and opens that release's notes", "Options footer shows a quiet cached Update available line only for a newer strict release", "Update available line does not change Options focus order or actions". `tests/management_test.py`: `test_update_check_records_highest_strict_release_for_the_options_hint`.
 
 ### JP-016 — Native commands and shortcuts
 

@@ -78,6 +78,11 @@ minutes without changing the saved value. The Options toggle writes the same
 value; a later edit wins. A legacy `highlightSource` boolean is accepted and
 ignored. Invalid types and unknown settings are rejected.
 
+The Options footer can show `Update available: <version>`. It reads
+`<app-home>/data/jira-peek/latest-release.json`, which `manage update --check`
+writes (`latest`, `checked`). It is not a setting and never needs editing. Peek
+makes no network call for it; a missing or invalid file hides the line.
+
 A successful connection creates its entry from configured defaults. One entry
 applies to all projects and issue types in that connection. Its identity is the
 exact absolute `configDir` plus the Jira origin `base`. These are settings, not

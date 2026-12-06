@@ -9199,6 +9199,56 @@ test("Options footer reads the manifest once and retries only after a failed rea
   assert.ok(miss.render().has("whats-new"), "the next Options open retries the read");
 });
 
+const LATEST = "/fictional/herdr-app/data/jira-peek/latest-release.json";
+async function optionsWithLatest(installed, latest, { demo = false } = {}) {
+  const h = harness(); h.view.demo = demo; h.view.model.pinned = true;
+  await tick();
+  h.host.files.set(MANIFEST, JSON.stringify({ version: installed }));
+  if (latest !== undefined) h.host.files.set(LATEST, typeof latest === "string" ? latest : JSON.stringify(latest));
+  openOptions(h); await tick();
+  return h;
+}
+
+test("Options footer shows a quiet cached Update available line only for a newer strict release", async () => {
+  const h = await optionsWithLatest("0.20.1", { latest: "0.21.0", checked: "2030-01-02" });
+  const nodes = h.render();
+  assert.equal(childText(nodes.get("jira-peek-update")).join(""), "Update available: 0.21.0");
+  assert.equal(nodes.get("jira-peek-update").properties.tab_stop, undefined, "plain text is not a focus stop");
+  assert.equal(nodes.get("jira-peek-update").properties.on_click, undefined);
+  for (const [installed, latest] of [["0.21.0", "0.21.0"], ["0.22.0", "0.21.0"], ["0.9.0", "0.10.0"], ["1.0.0", "0.99.99"]]) {
+    const same = await optionsWithLatest(installed, { latest });
+    assert.equal(same.render().has("jira-peek-update"), installed === "0.9.0", `${installed} vs ${latest}`);
+  }
+  const bad = [undefined, "", "not json", "{}", { latest: 21 }, { latest: "0.21.0-rc1" }, { latest: "v0.21.0" },
+    { latest: "0.21" }, { latest: "0.21.0 " }, { latest: "0.21.0\n<x>" }];
+  for (const latest of bad) {
+    const miss = await optionsWithLatest("0.20.1", latest);
+    assert.equal(miss.render().has("jira-peek-update"), false, String(JSON.stringify(latest)));
+    assert.equal(miss.render().has("jira-peek-version"), true, "a bad cache never hides the version row");
+  }
+  const demo = await optionsWithLatest("0.20.1", { latest: "0.21.0" }, { demo: true });
+  assert.equal(demo.render().has("jira-peek-update"), false);
+});
+
+test("Options footer treats an installed prerelease as older than the same release", async () => {
+  const h = await optionsWithLatest("0.21.0-beta", { latest: "0.21.0" });
+  assert.equal(childText(h.render().get("jira-peek-update")).join(""), "Update available: 0.21.0");
+  const newer = await optionsWithLatest("0.22.0-beta", { latest: "0.21.0" });
+  assert.equal(newer.render().has("jira-peek-update"), false);
+});
+
+test("Update available line does not change Options focus order or actions", async () => {
+  const withHint = await optionsWithLatest("0.20.1", { latest: "0.21.0" });
+  const without = await optionsWithLatest("0.20.1", { latest: "0.20.1" });
+  const ids = h => [...h.render().keys()].filter(id => h.view.actionFocus[id]);
+  assert.deepEqual(ids(withHint), ids(without));
+  withHint.view.actionFocus.help.focus();
+  assert.equal(withHint.dispatch("down"), true);
+  assert.equal(withHint.view.actionFocus["whats-new"].is_focused(), true);
+  assert.equal(withHint.dispatch("down"), true);
+  assert.equal(withHint.view.actionFocus["whats-new"].is_focused(), false);
+});
+
 test("Options footer link joins arrow and Tab order after Help and stays inert in the demo", async () => {
   const h = await optionsWithManifest(JSON.stringify({ version: "0.19.0" }));
   const nodes = h.render();
