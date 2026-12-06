@@ -97,6 +97,14 @@ def snapshot(root):
     return result
 
 
+HINT_CACHE = 'data/jira-peek/latest-release.json'
+
+
+def without_hint_cache(state):
+    """update --check may write only the Options hint cache; everything else stays byte-identical."""
+    return {k: v for k, v in state.items() if k != HINT_CACHE}
+
+
 def required_path(name, directory=False):
     value = os.environ.get(name)
     if not value:
@@ -653,14 +661,18 @@ class LifecycleAcceptance(unittest.TestCase):
         before = snapshot(self.home)
         report = self.update('--check').stdout
         self.assertIn(new, report)
-        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(without_hint_cache(snapshot(self.home)), without_hint_cache(before))
+        self.assertEqual(json.loads((self.home / HINT_CACHE).read_text())['latest'], new)
+        before = snapshot(self.home)
         self.update('--version', '99999.0.0', success=False)
         self.assertEqual(snapshot(self.home), before)
         self.update()  # Highest numbered release, explicit user action.
         self.assertEqual(self.verify_bundle()['version'], new)
         before = snapshot(self.home)
         self.update('--check', '--version', old)
-        self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(without_hint_cache(snapshot(self.home)), without_hint_cache(before))
+        self.assertEqual(json.loads((self.home / HINT_CACHE).read_text())['latest'], new)
+        before = snapshot(self.home)
         self.update('--version', old, success=False)
         self.assertEqual(snapshot(self.home), before)
         self.update('--version', old, '--allow-downgrade')

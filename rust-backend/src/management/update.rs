@@ -113,11 +113,15 @@ pub fn run(home: &Path, selected: Option<&str>, check: bool, allow_downgrade: bo
             }
         }
     }
-    if let Some((_, (latest, _))) = tags.last_key_value() {
-        if record_latest(home, latest).is_err() {
-            eprintln!("Note: could not record the latest release for the Options hint.");
+    // Only --check and a completed update record it; a refused update leaves the home unchanged.
+    let latest = tags.last_key_value().map(|(_, (v, _))| v.clone());
+    let remember = || {
+        if let Some(v) = &latest {
+            if record_latest(home, v).is_err() {
+                eprintln!("Note: could not record the latest release for the Options hint.");
+            }
         }
-    }
+    };
     let chosen = if let Some(v) = selected {
         tags.get(&version(v)?)
     } else {
@@ -125,7 +129,11 @@ pub fn run(home: &Path, selected: Option<&str>, check: bool, allow_downgrade: bo
     }
     .ok_or_else(|| fail("numbered_release_unavailable"))?;
     println!("Installed: {installed}; selected release: {}", chosen.0);
-    if chosen.0 == installed || check {
+    if check {
+        remember();
+        return Ok(());
+    }
+    if chosen.0 == installed {
         return Ok(());
     }
     if version(&chosen.0)? < installed_tuple && !(selected.is_some() && allow_downgrade) {
@@ -182,6 +190,7 @@ pub fn run(home: &Path, selected: Option<&str>, check: bool, allow_downgrade: bo
     if manifest::managed(&destination)?["version"] != chosen.0 {
         return Err(fail("installed_version_unconfirmed"));
     }
+    remember();
     println!("Update complete. Toolbar/layout integration remains unverified; run manage integration diagnose if needed.");
     Ok(())
 }
