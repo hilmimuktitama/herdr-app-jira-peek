@@ -2455,6 +2455,25 @@ function addLinked(h) {
 }
 function linkedChange(h, id) { h.render().get(id).events.on_click({}, h.cx); }
 
+test("linked rows pair status with the shared quiet dot, not the reader chip", () => {
+  const h = harness(); const { records } = linkedFixture(h, 2);
+  Object.assign(h.host.theme, { success: "#9ece6a" });
+  records[1].status = "Done";
+  addLinked(h); h.view.linkedOpen = true;
+  const nodes = h.render();
+  const statuses = [...nodes.keys()].filter(id => String(id).startsWith("linked-status-")).map(id => nodes.get(id));
+  assert.equal(statuses.length, 2, "each linked row with a status shows one status group");
+  const [open, done] = statuses;
+  assert.deepEqual(childText(open), ["Open"]);
+  const openDot = descendants(open).find(node => node.properties.size?.[0] === 7);
+  assert.deepEqual(openDot.properties.bg, [h.host.theme.muted], "an unmapped status keeps the muted dot");
+  const doneDot = descendants(done).find(node => node.properties.size?.[0] === 7);
+  assert.deepEqual(doneDot.properties.border_color, ["#9ece6a"], "Done keeps the hollow success ring");
+  assert.equal(descendants(open).some(node => node.properties.opacity?.[0] === 0.16), false, "linked rows draw no chip tint");
+  assert.equal(descendants(open).find(node => childText(node).join("") === "Open" && node.properties.text_color).properties.text_color[0],
+    h.host.theme.muted, "the linked label stays muted");
+});
+
 test("Linked Issues uses the same field record, custom labels and shared placement rules", () => {
   const h = harness(); const { issue } = linkedFixture(h);
   h.view.openFields(h.cx);

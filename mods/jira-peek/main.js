@@ -4944,7 +4944,12 @@ export default class JiraPeek extends View {
           .child(allowed ? this.button(`linked-key-${row.slot}`, row.key, cx => this.openLinked(row, context, cx), t,
             { quiet: true, label: `${row.label}: Open ${row.key} in Jira`, help: `Open ${row.key} in Jira`, icon: "external-link" }).ml(-KEY_BUTTON_INSET).min_w(0).max_w(this.readerRegionWidth - this.contentInsetFor(this.readerRegionWidth) * 2 - 8)
             : div().min_w(0).child(row.key))
-          .when(!!row.status, el => el.child(div().min_w(0).text_size(this.metaTextSize).text_color(t.muted).child(this.statusText(row.status)))))
+          // Linked rows are dense, so status keeps the quiet dot and muted
+          // label rather than the reader's tinted chip; the dot still carries
+          // the same role colour and hollow Done ring.
+          .when(!!row.status, el => el.child(h_flex().id(`linked-status-${row.identity}`).min_w(0).gap(5).items_center()
+            .child(this.statusDot(row.status, t))
+            .child(div().min_w(0).text_size(this.metaTextSize).text_color(t.muted).child(this.statusText(row.status))))))
         .when(!allowed, el => el.child(div().text_size(this.secondaryTextSize).text_color(t.muted).child("Outside configured projects")))
         .when(!!row.summary, el => el.child(this.readerTextView(this.readerTextId(issue.key, `linked-${row.identity}`), row.summary, t, { scope: "links" }))));
     }
