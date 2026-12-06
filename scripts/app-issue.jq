@@ -75,6 +75,7 @@ def body:
   end;
 def reader_value($id):
   field_raw($id) | if $id == "issuelinks" then linked_issues
+  elif $id == "attachment" then attachments_text
   elif type == "object" and .type == "doc" then body else visible_value | clean end;
 . as $issue
 | ($fields | split(",")) as $selected

@@ -101,6 +101,7 @@
                 "versions",
                 "parent",
                 "issuelinks",
+                "attachment",
                 "description",
                 "comments"
               ]

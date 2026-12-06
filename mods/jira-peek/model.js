@@ -130,7 +130,7 @@ export const FIELD_NAMES = {
   priority: "Priority", issuetype: "Type", project: "Project", created: "Created",
   updated: "Updated", duedate: "Due date", resolution: "Resolution", labels: "Labels",
   components: "Components", fixVersions: "Fix versions", versions: "Affects versions",
-  parent: "Parent", issuelinks: "Linked Issues", description: "Description", comments: "Comments",
+  parent: "Parent", issuelinks: "Linked Issues", attachment: "Attachments", description: "Description", comments: "Comments",
 };
 export const FIELD_SECTIONS = ["header", "body", "details", "hidden"];
 export const MAX_LAYOUT_FIELDS = 32;

@@ -2772,6 +2772,26 @@ test("Fields cancel, Escape and draft reset leave the saved layout untouched", (
   assert.equal(h.host.storage.has(h.view.fieldLayoutKey), false);
 });
 
+test("attachment is a names-only field that starts in Details and never links or loads files", () => {
+  const h = harness();
+  assert.equal(h.view.model.config.fields.some(f => f.id === "attachment"), true, "the demo requests attachment names");
+  let nodes = h.render();
+  assert.equal(nodes.has("reader-field-attachment"), false, "a closed Details keeps the file list collapsed");
+  h.view.detailsOpen = true; nodes = h.render();
+  const field = nodes.get("reader-field-attachment");
+  assert.ok(field, "Details lists attachments for the demo issue");
+  assert.deepEqual(childText(field), ["Attachments", "catalog-filters.png (184 KB)\nback-navigation.mov (2.4 MB)"]);
+  assert.equal(descendants(field).some(node => node.properties.asset || node.properties.nativeType === "Button"), false,
+    "file names are plain selectable text: no image, icon or link target");
+  h.view.select("DEMO-1038", h.cx); nodes = h.render();
+  assert.equal(nodes.has("reader-field-attachment"), false, "an issue without attachments hides the empty field");
+  h.view.openFields(h.cx);
+  h.view.fieldEditor.fields = h.view.fieldEditor.fields.filter(f => f.id !== "attachment");
+  h.view.fieldEditor.add.set_value("attachment"); h.view.addField(h.cx);
+  assert.deepEqual(h.view.fieldEditor.fields.find(f => f.id === "attachment"), { id: "attachment", label: "Attachments", section: "details" },
+    "a typed attachment ID starts in Details with its standard label");
+});
+
 test("Fields adds custom IDs and empty fields, validates duplicates, and scopes persistence to the connection", () => {
   const h = harness();
   h.view.configDir = "/fictional/connection-one"; h.view.loadFieldLayout();

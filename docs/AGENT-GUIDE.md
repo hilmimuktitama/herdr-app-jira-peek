@@ -129,6 +129,9 @@ entry. Confirm custom field IDs; do not guess them.
   `{ "id": "issuelinks", "label": "Linked Issues", "section": "body" }` to the
   connection's `fields`. Use `body`, `details` or `hidden`; `header` is
   rejected.
+- To list **Attachments**, add
+  `{ "id": "attachment", "label": "Attachments", "section": "details" }`. Peek
+  shows file names and sizes only and never downloads or previews files.
 - `showEmpty` defaults to false. Empty values are omitted unless enabled. Zero
   and false stay visible.
 - Save complete JSON, preferably by replacing a temporary file in the same

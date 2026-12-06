@@ -160,6 +160,39 @@ class RustParity(shell.BridgeTests):
                     "-f",str(ROOT/"scripts/app-issue.jq")],input=json.dumps(document),text=True,capture_output=True,check=True)
                 self.assertEqual(actual,json.loads(result.stdout))
 
+    def test_attachment_names_and_sizes_match_jq_and_drop_private_metadata(self):
+        self.maxDiff=None; fields="status,attachment"
+        self.write_config(f"READER_FIELDS='{fields}'\n")
+        context=self.connect()
+        private={"content":"https://untrusted.example.test/PRIVATE_METADATA_SENTINEL",
+                 "thumbnail":"https://untrusted.example.test/PRIVATE_METADATA_SENTINEL",
+                 "author":{"displayName":"PRIVATE_METADATA_SENTINEL","accountId":"PRIVATE_METADATA_SENTINEL"},
+                 "self":"PRIVATE_METADATA_SENTINEL","id":"PRIVATE_METADATA_SENTINEL"}
+        sizes=[0,1023,1024,1536,1048063,1048064,5400000,-1,"12",None,2.5,7,1e30]
+        names=["spec.pdf","Fictional\r\nname\u202e.png","",None,{"name":"object"},"x"*300,"log.txt","a.csv","b.zip","c.md","d.json","  \t ","  padded.txt "]
+        cases=[[dict(private,filename=n,size=z) for n,z in zip(names,sizes)]+["not-an-object",None],
+               [], None, "unavailable", [dict(private,filename=f"file-{i}.txt",size=i*1000) for i in range(101)]]
+        for i,attachments in enumerate(cases):
+            with self.subTest(case=i):
+                document={"key":"ABC-1","fields":{"summary":"Fictional","status":{"name":"Open"},"attachment":attachments}}
+                (self.root/"override.json").write_text(json.dumps(document))
+                actual=self.call("issue",context,"ABC-1","refresh")["issue"]; actual.pop("fetchedAt")
+                result=subprocess.run(["jq","-c","-L",str(ROOT/"scripts"),"--arg","fields",fields,
+                    "--arg","picker_fields","status,summary","--arg","labels","",
+                    "-f",str(ROOT/"scripts/app-issue.jq")],input=json.dumps(document),text=True,capture_output=True,check=True)
+                self.assertEqual(actual,json.loads(result.stdout))
+                self.assertNotIn("PRIVATE_METADATA_SENTINEL",json.dumps(actual))
+                self.assertNotIn("untrusted.example.test",json.dumps(actual))
+        value=lambda issue: next(f for f in issue["metadata"] if f["id"]=="attachment")["value"]
+        (self.root/"override.json").write_text(json.dumps({"key":"ABC-1","fields":{"summary":"Fictional","attachment":cases[0]}}))
+        lines=value(self.call("issue",context,"ABC-1","refresh")["issue"]).split("\n")
+        self.assertEqual(lines[:8],["spec.pdf (0 B)","Fictional name.png (1023 B)","Unnamed file (1 KB)","Unnamed file (2 KB)",
+                                     "Unnamed file (1023 KB)","x"*256+" (1.0 MB)","log.txt (5.1 MB)","a.csv"])
+        self.assertEqual(lines[11:13],["Unnamed file (7 B)","padded.txt"])
+        (self.root/"override.json").write_text(json.dumps({"key":"ABC-1","fields":{"summary":"Fictional","attachment":cases[4]}}))
+        lines=value(self.call("issue",context,"ABC-1","refresh")["issue"]).split("\n")
+        self.assertEqual(len(lines),101); self.assertEqual(lines[-1],"Showing 100 of 101 attachments. Open in Jira for the rest.")
+
     def test_netrc_syntax_matches_actual_curl(self):
         self.use_rest();self.fixture.close();self.fixture=Fixture(self.root,tls=True)
         self.addCleanup(self.fixture.close)

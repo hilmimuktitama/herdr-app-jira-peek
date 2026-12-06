@@ -27,6 +27,7 @@ def field_names:
     versions: "Affects versions",
     parent: "Parent",
     issuelinks: "Linked Issues",
+    attachment: "Attachments",
     description: "Description",
     comments: "Comments",
     link: "Link"
@@ -172,10 +173,24 @@ def linked_text:
   + (if .malformed then "\nSome links hidden." else "" end)
   + (if .truncated then "\nLinked issues are shortened. Open in Jira for the full relationships." else "" end);
 def linked_issues: linked_projection | linked_text;
+# Attachments: name and size only; never content, thumbnails, authors or URLs.
+def size_label:
+  if . < 1024 then "\(floor) B"
+  else ((. / 1024 + 0.5) | floor) as $kb
+  | if $kb < 1024 then "\($kb) KB"
+    else ((. * 10 / 1048576 + 0.5) | floor) as $t | "\($t / 10 | floor).\($t % 10) MB" end end;
+def attachments_text:
+  (if type == "array" then map(select(type == "object")) else [] end) as $files
+  | ($files[0:100] | map(
+      (.filename | link_string | sub("^ +"; "") | sub(" +$"; "") | .[0:256] | if . == "" then "Unnamed file" else . end) as $name
+      | if (.size | type) == "number" and .size >= 0 and .size <= 9007199254740991 then $name + " (" + (.size | size_label) + ")" else $name end))
+  + (if ($files | length) > 100 then ["Showing 100 of \($files | length) attachments. Open in Jira for the rest."] else [] end)
+  | join("\n");
 
 def app_value($id):
   field_raw($id)
   | (if $id == "issuelinks" then linked_issues
+     elif $id == "attachment" then attachments_text
      elif type == "object" and .type == "doc" then rich_value else visible_value end)
   | field_clean | clean;
 

@@ -168,6 +168,10 @@ Details/Comments; expand five/all loaded links without another request. Agents
 configure the same `issuelinks` field with Body, Details or Hidden placement. See
 the [field configuration guide](AGENT-GUIDE.md#shared-reader-configuration).
 
+Type `attachment` in the Fields input and choose **Add** to list each file's name
+and size in Details. Peek never downloads or previews files; use **Open in
+Jira** to view one.
+
 ## Clear list
 
 **Options → Clear list**, or **Clear list** in the header `...` menu, resets

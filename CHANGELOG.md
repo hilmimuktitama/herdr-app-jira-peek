@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Optional Attachments field: add `attachment` in Fields to list each file's
+  name and size in Details. Peek never downloads or previews files and drops
+  attachment URLs, IDs and authors; Open in Jira shows a file.
 - Quieter copy: no repeated counts, titles or button names. The list footer
   drops `N loaded`, open Details drops its second fetch time, Search says
   `Searching…` once, and empty states, Help rows, toasts and field notes

@@ -103,6 +103,7 @@ pub fn label(id: &str, labels: &str) -> String {
         "versions" => "Affects versions",
         "parent" => "Parent",
         "issuelinks" => "Linked Issues",
+        "attachment" => "Attachments",
         "description" => "Description",
         "comments" => "Comments",
         "link" => "Link",
@@ -411,10 +412,60 @@ fn links_text(v: &Value) -> String {
     }
     s
 }
+// Attachments list each file's name and size only. Content, thumbnails,
+// authors and URLs are never projected, so the panel cannot fetch or follow
+// them; Open in Jira is the way to the file itself.
+fn size_label(n: f64) -> String {
+    if n < 1024. {
+        return format!("{} B", n.floor() as i64);
+    }
+    let kb = (n / 1024. + 0.5).floor() as i64;
+    if kb < 1024 {
+        return format!("{kb} KB");
+    }
+    let tenths = (n * 10. / 1048576. + 0.5).floor() as i64;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+fn attachments_text(v: &Value) -> String {
+    let files: Vec<&Value> = v
+        .as_array()
+        .map(|a| a.iter().filter(|e| e.is_object()).collect())
+        .unwrap_or_default();
+    let mut lines: Vec<String> = files
+        .iter()
+        .take(100)
+        .map(|e| {
+            // Trim spaces so a blank name reads "Unnamed file". A size past 2^53 is
+            // not a real Jira value; show the name alone, as the jq path does.
+            let name = cut(line(&text(&e["filename"])).trim_matches(' '), 256);
+            let name = if name.is_empty() {
+                "Unnamed file".to_string()
+            } else {
+                name
+            };
+            match e["size"]
+                .as_f64()
+                .filter(|n| *n >= 0. && *n <= 9007199254740991.)
+            {
+                Some(n) => format!("{name} ({})", size_label(n)),
+                None => name,
+            }
+        })
+        .collect();
+    if files.len() > 100 {
+        lines.push(format!(
+            "Showing 100 of {} attachments. Open in Jira for the rest.",
+            files.len()
+        ));
+    }
+    lines.join("\n")
+}
 fn app(v: &Value, id: &str) -> String {
     let r = raw(v, id);
     line(&if id == "issuelinks" {
         links_text(&links(r))
+    } else if id == "attachment" {
+        attachments_text(r)
     } else if r["type"] == "doc" {
         inline(r)
     } else {
@@ -425,6 +476,8 @@ fn reader(v: &Value, id: &str) -> String {
     let r = raw(v, id);
     if id == "issuelinks" {
         links_text(&links(r))
+    } else if id == "attachment" {
+        attachments_text(r)
     } else if r["type"] == "doc" {
         body(r)
     } else {

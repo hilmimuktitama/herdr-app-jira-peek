@@ -2512,10 +2512,12 @@ export default class NativeCheck extends Panel {
           {id:"summary",label:"Summary",section:"body"}, {id:"description",label:"Description",section:"body"},
           {id:"comments",label:"Comments",section:nested ? "details" : "body"},
           {id:"issuelinks",label:"Linked Issues",section:nested ? "details" : "body"},
-          {id:"priority",label:"Priority",section:"details"}]};
+          {id:"priority",label:"Priority",section:"details"},
+          {id:"attachment",label:"Attachments",section:"details"}]};
         this.model.accept({...issue,summary:"Review catalog spacing",description:"Keep the fictional catalog filter.",
           comments:[{author:"Sam Sample",created:"2026-10-31T09:30:00Z",body:"The filter is preserved."}],commentsTotal:1,
-          metadata:[...issue.metadata,{id:"issuelinks",value:"Two fictional links",links:{state:"available",records,malformed:false,truncated:false}}]});
+          metadata:[...issue.metadata,{id:"issuelinks",value:"Two fictional links",links:{state:"available",records,malformed:false,truncated:false}},
+            {id:"attachment",label:"Attachments",value:"catalog-filters.png (184 KB)\\nback-navigation.mov (2.4 MB)"}]});
         this.issuesExpanded=false; this.syncDisclosures();
         this.commentsOpen=expanded; this.linkedOpen=expanded; this.detailsOpen=nested;
       }

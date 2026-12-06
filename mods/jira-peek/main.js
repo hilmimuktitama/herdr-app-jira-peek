@@ -1640,7 +1640,8 @@ export default class JiraPeek extends View {
     else if (editor.fields.length >= MAX_LAYOUT_FIELDS) editor.error = `Use up to ${MAX_LAYOUT_FIELDS} fields. Remove a field before adding another.`;
     else {
       const label = FIELD_NAMES[id] || id;
-      editor.fields.push({ id, label, section: "body" });
+      // A file list is secondary information, so Attachments starts in Details.
+      editor.fields.push({ id, label, section: id === "attachment" ? "details" : "body" });
       editor.labels.set(id, this.newSetupInput(label));
       editor.add.set_value(""); editor.error = ""; editor.labels.get(id).focus();
     }
@@ -3989,7 +3990,7 @@ export default class JiraPeek extends View {
       peek: [...issueHelp, ...optionHelp],
       options: [...issueHelp.slice(0, 3), ...optionHelp, ...issueHelp.slice(3)],
       fields: [
-        ["Place fields", "Header, Body, Details or Hidden; Linked Issues cannot use Header."],
+        ["Place fields", "Header, Body, Details or Hidden; Linked Issues cannot use Header. Attachments lists file names and sizes."],
         ["Choose and label", "Add a standard or customfield_ ID, then label and reorder it."],
         ["Apply or cancel", "Apply saves this layout; Back or Escape discards edits."],
         ["Ask your agent", "Copy config path shares the JSON file; edits reload automatically."],

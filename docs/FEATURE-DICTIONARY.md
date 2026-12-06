@@ -403,6 +403,16 @@ Missing or null data is unavailable; an explicit empty array is empty. Counts ar
 shortened with a "More links in Jira." note; more than 5 rows show one `Show all N` button; empty data reads "No linked issues"; unavailable data shows a plain `Linked Issues` header (no count) and `Unavailable` (the bridge and Markdown copy use the same word); dropped records add `Some links hidden.`. Never
 fetch more linked issues; remote and web links are excluded. Limits: [SECURITY.md](../SECURITY.md).
 
+`attachment` (Attachments) is an optional standard field. A typed ID starts in Details. It lists one `name (size)` line per file,
+at most 100 files with a "Showing 100 of N" line, and names are capped at 256 characters. A blank name reads "Unnamed file"; a missing, negative
+or implausible size (above 2^53 bytes) shows the name alone. An issue without attachments hides the
+field unless Show empty fields is on. Peek projects only file names and sizes: never file content, thumbnails, authors, IDs or
+URLs. Names are plain selectable text with no link target; **Open in Jira** is the way to a file. The demo and the spacing
+fixtures carry fictional attachments.
+
+Pinned by `rust-backend/tests/parity_test.py`: `test_attachment_names_and_sizes_match_jq_and_drop_private_metadata`.
+`tests/view.test.js`: "attachment is a names-only field that starts in Details and never links or loads files".
+
 Pinned by `tests/field-layout.test.js`: "Linked Issues has shared placement validation and honest empty/unavailable states". `tests/view.test.js`: "linked key opens validated Jira URL without changing parent state and rejects stale memberships"; "linked rows pair status with the shared quiet dot, not the reader chip".
 
 ### JP-025 — Shared agent configuration and safe reload

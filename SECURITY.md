@@ -71,7 +71,9 @@ in-memory receipt/publication time with zero TTL. It does not establish current
 Jira state or continued account access.
 
 Issue bodies are native plain text, with no fetched images or active embedded
-links. Manual URL lookup checks that the normalized path is `/browse/KEY`,
+links. The optional Attachments field projects only file names and sizes; Peek
+never requests attachment content or thumbnails and drops attachment URLs,
+IDs and authors. Manual URL lookup checks that the normalized path is `/browse/KEY`,
 on the configured HTTPS origin with an allowlisted key. Browser actions
 construct links from that origin. Descriptions are capped at 100,000 characters, comments at 100 with
 20,000 characters per body and 1,000,000 body characters total. Picker/search

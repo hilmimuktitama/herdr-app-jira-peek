@@ -7,7 +7,7 @@ pub fn matches(pattern: &str, text: &str) -> bool {
 }
 pub fn field(id: &str) -> bool {
     matches(
-        r"^(summary|status|assignee|reporter|priority|issuetype|project|created|updated|duedate|resolution|labels|components|fixVersions|versions|parent|issuelinks|customfield_[0-9]{1,12})$",
+        r"^(summary|status|assignee|reporter|priority|issuetype|project|created|updated|duedate|resolution|labels|components|fixVersions|versions|parent|issuelinks|attachment|customfield_[0-9]{1,12})$",
         id,
     )
 }
