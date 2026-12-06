@@ -184,8 +184,8 @@ never shows around a bare title bar.
 Reader. Show the selected issue's identity, title, complete bounded description and actions. A slow issue shows its known title
 but never borrows another issue's description. The identity/status/actions row stays fixed; the reader scrolls title, freshness,
 body, configured header fields, then Details, and restores its offset across Options/Help/Fields when the host has
-`ScrollHandle`. Status is a dot plus a muted sentence-case label, coloured from host theme roles and never a hardcoded brand
-colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue.
+`ScrollHandle`. Status is a soft chip: a 16% tint of the host theme role behind a dot and a foreground sentence-case label, never a
+hardcoded brand colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue.
 
 The header **More** card sits in a full-width row inside a backdrop that starts at the header's bottom edge, right-aligned under
 the ellipsis. It stops its own presses; a press outside or Escape dismisses it. The backdrop never covers the header, and the

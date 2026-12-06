@@ -3846,14 +3846,22 @@ export default class JiraPeek extends View {
   }
 
   // One status treatment across rows, Card, Guard and the reader identity:
-  // a small colour dot carries the state, the label stays muted prose. The
-  // rail asks for its 12px index step; other surfaces keep the meta step.
+  // a soft chip tinted from the status role carries the state; the dot keeps
+  // the hollow Done ring and the label reads in the foreground on a 16% tint,
+  // so contrast follows the theme's own foreground/background pair. The outer
+  // row may stretch; the chip itself hugs its text and truncates. The rail
+  // asks for its 12px index step; other surfaces keep the meta step.
   statusLabel(status, t, { placeholder = "", size = this.metaTextSize } = {}) {
     const normalized = this.statusText(status), text = normalized || placeholder;
-    return h_flex().min_w(0).gap(6).items_center()
-      .when(!!normalized, el => el.child(this.statusDot(status, t)))
-      .when(!!text, el => el.child(div().min_w(0).truncate().text_size(size)
-        .text_color(t.muted).child(text)));
+    if (!normalized) {
+      return h_flex().min_w(0).items_center()
+        .when(!!text, el => el.child(div().min_w(0).truncate().text_size(size).text_color(t.muted).child(text)));
+    }
+    const chip = h_flex().id("jira-status-chip").relative().min_w(0).gap(5).items_center().px(7).py(1).rounded(999)
+      .child(div().absolute().inset_0().rounded(999).bg(statusColor(status, t)).opacity(0.16))
+      .child(this.statusDot(status, t))
+      .child(div().min_w(0).truncate().text_size(size).line_height(1.35).text_color(t.foreground).child(text));
+    return h_flex().min_w(0).items_center().child(chip);
   }
 
   freshnessLabel(issue, compact = false) {

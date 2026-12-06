@@ -996,7 +996,7 @@ test("Stack hides only the panel title below 26u tall", () => {
   assert.ok(h.render().has("jira-panel-title"), "Split below 26u keeps the title");
 });
 
-test("status labels keep one muted sentence case and let a colour dot carry the state", () => {
+test("status labels keep one sentence case inside a soft chip tinted from the status role", () => {
   const h = harness();
   Object.assign(h.host.theme, { info: "#7aa2f7", success: "#9ece6a", working: "#fabd2f", done: "#c0caf5",
     blocked: "#f7768e" });
@@ -1008,9 +1008,11 @@ test("status labels keep one muted sentence case and let a colour dot carry the 
   const dot = descendants(header).find(node => node.properties.size?.[0] === 7);
   assert.ok(dot, "the status dot is seven pixels");
   assert.deepEqual(dot.properties.bg, ["#7aa2f7"], "In progress follows the info role");
-  const label = descendants(header).find(node => node.properties.text_color?.[0] === h.host.theme.muted &&
+  const label = descendants(header).find(node => node.properties.text_color?.[0] === h.host.theme.foreground &&
     childText(node).includes("In progress"));
-  assert.ok(label, "the status label itself stays muted");
+  assert.ok(label, "the status label reads in the foreground on its tint");
+  const tint = descendants(header).find(node => node.properties.bg?.[0] === "#7aa2f7" && node.properties.opacity?.[0] === 0.16);
+  assert.ok(tint && tint.properties.absolute, "a 16% role tint sits behind the chip");
 
   const other = h.view.model.rows().find(key => key !== selected);
   const otherText = childText(nodes.get(`issue-${other}`));
