@@ -19,7 +19,7 @@ const MAX_LIST_ROWS = 4;
 const BINDING_LABELS = {
   follow: "Toggle Follow", refresh: "Refresh issue", "source-terminal": "Terminal source",
   "source-mine": "My work source", "source-search": "Search Jira source",
-  "copy-issue": "Copy issue as Markdown", leave: "Leave Peek", pin: "Pin issue",
+  "copy-issue": "Copy as Markdown", leave: "Leave Peek", pin: "Pin issue",
   unpin: "Unpin issue", "copy-key": "Copy issue key", "copy-link": "Copy issue link",
   "toggle-issues": "Issues list / reader",
   open: "Open in Jira", comments: "Comments", details: "Details", options: "Options",
@@ -2359,7 +2359,7 @@ export default class JiraPeek extends View {
     if (form.busy || form.error) root.child(this.pulseLoading(div().flex_none().px(this.contentInset).py(4)
       .text_color(form.error ? t.blocked : t.muted).child(form.error || "Testing your Jira connection…"), form.busy && !form.error));
     const body = v_flex().id("jira-setup-form").flex_1().min_h(0).w_full().min_w(0).overflow_y_scrollbar().px(this.contentInset).py(12).gap(12)
-      .child(div().text_color(t.muted).child("Your token is saved in a private local file. Verification needs account read permission; reading issues needs issue read permissions."));
+      .child(div().text_color(t.muted).child("Your token is saved in a private local file."));
     if (form.loading) body.child(this.pulseLoading(div().child("Loading connection settings…")));
     else {
       body.child(this.setupField("Site URL", "base", t)).child(this.setupField("Email", "email", t))
@@ -2369,8 +2369,7 @@ export default class JiraPeek extends View {
         .child(this.setupField("Project keys", "projects", t))
         .child(div().text_color(t.muted).child("Separate uppercase project keys with a pipe, comma, or space."))
         .child(this.toggle("setup-scoped", "Scoped token", form.scoped, (value, cx) => { form.scoped = value; cx.notify(); }, t,
-          "Use a scoped API token", "Requires a Cloud ID", form.busy))
-        .child(div().text_color(t.muted).child("Scoped tokens require your Cloud ID."));
+          "Use a scoped API token", "Requires a Cloud ID", form.busy));
       if (form.scoped) body.child(this.setupField("Cloud ID", "cloudId", t));
     }
     return root.child(body);
@@ -2496,26 +2495,31 @@ export default class JiraPeek extends View {
 
   collectionMessage() {
     const m = this.model, search = m.mode === "text", retained = !!m.current.keys.length;
-    const retry = search ? "Search again to retry." : "Refresh My work to retry.";
-    const stale = retained ? " Retained results may be stale." : "";
+    const retry = search ? "Search again." : "Refresh My work.";
+    // Add the stale note only where the title does not already say it.
+    const stale = retained ? " Results may be stale." : "";
     const failure = { title: `${search ? "Search" : "Refresh"} failed${retained ? " · results may be stale" : ""}`,
-      detail: `Could not load Jira results. ${retry}${stale}`, tone: "failure" };
+      detail: `Couldn’t load results. ${retry}`, tone: "failure" };
     return {
-      idle: { title: search ? "Search Jira to get started" : "Load My work to get started",
-        detail: search ? "Enter words or an issue key, then press Enter or click Search." : "Use Refresh My work to load your assigned issues." },
-      loading: { title: search ? "Searching Jira…" : "Loading My work…",
-        detail: search ? `Searching for “${m.submitted}”.` : "Loading your assigned issues in the configured projects." },
+      idle: { title: search ? "Search by words or key" : "Load My work" },
+      loading: { title: search ? "Searching…" : "Loading My work…" },
       canceled: { title: search ? "Search canceled" : "Refresh canceled", detail: `${retry}${stale}` },
       discovery_unsupported: { title: search ? "Search unavailable" : "My work unavailable",
-        detail: "Discovery is unavailable on this backend. Terminal reading is still available." },
+        detail: `${search ? "Search" : "My work"} isn’t available for this connection.` },
       permission_denied: { title: `Access denied${retained ? " · results may be stale" : ""}`,
-        detail: `Jira denied this search. Check access and scopes.${stale}`, tone: "failure" },
+        detail: "Jira denied this search. Check access and scopes.", tone: "failure" },
       rate_limited: { title: "Rate limited · retry later",
-        detail: `Jira rate limited this search. Retry after ${new Date(this.discoveryRetryAfter || this.now()).toISOString()}.${stale}`, tone: "failure" },
+        detail: `Jira rate limited this search. ${this.retryHint()}${stale}`, tone: "failure" },
       invalid_request: { title: "Check your search", detail: `Use words or an allowlisted issue key.${stale}` },
       request_failed: failure,
       ready: null,
     }[m.status] ?? (m.status === "ready" ? null : failure);
+  }
+
+  // Whole minutes, rounded up; a past or unusable time reads as "shortly".
+  retryHint() {
+    const wait = Number(this.discoveryRetryAfter) - this.now();
+    return Number.isFinite(wait) && wait > 0 ? `Retry in ${Math.ceil(wait / 60000)} min.` : "Retry shortly.";
   }
 
   // The body paints the collection message only when no row or reader exists.
@@ -2529,10 +2533,8 @@ export default class JiraPeek extends View {
       detail: "Try another filter or clear it to see loaded issues." };
     if (m.nextPageToken) return m.seenTokens.size >= 199
       ? { title: "No issues loaded · page limit reached", detail: m.mode === "text" ? "Try a narrower search." : "Refresh My work to start again." }
-      : { title: "No issues in this page", detail: "More pages are available. Choose Load more to continue." };
-    return m.mode === "text" ? { title: `No issues found for “${m.submitted}”`,
-      detail: "Try different words or an issue key, then search again." }
-      : { title: "No assigned issues found", detail: "No unresolved issues assigned to you were found in the configured projects." };
+      : { title: "No issues in this page" };
+    return m.mode === "text" ? { title: `No issues found for “${m.submitted}”` } : { title: "No assigned issues found" };
   }
 
   canRetryMyWorkRefresh() {
@@ -2547,14 +2549,18 @@ export default class JiraPeek extends View {
     const scope = `${m.config.base} · ${m.config.projects.join(", ")}`;
     const moreAvailable = !!m.nextPageToken && m.current.keys.length < 200 && m.seenTokens.size < 199;
     const feedback = this.collectionMessage();
-    const message = feedback?.title ?? `${m.mode === "mine" ? "My work · " : ""}${m.current.keys.length} loaded${m.nextPageToken ? m.current.keys.length >= 200 || m.seenTokens.size >= 199 ? " · partial · limit reached" : " · partial" : ""}${m.mode === "text" ? ` for “${m.submitted}”` : ""}`;
-    const detail = `${scope}\n${feedback ? `${feedback.title}\n${feedback.detail}` : message}${m.fetchedAt ? `\n${this.freshnessLabel(m)}` : ""}`;
+    // The Issues header owns the count. The footer keeps only what it does not
+    // say: partial results, or feedback the body is not already showing.
+    const partial = m.nextPageToken ? m.current.keys.length >= 200 || m.seenTokens.size >= 199 ? "Partial · limit reached" : "Partial" : "";
+    const message = feedback ? this.collectionBodyEmpty() ? "" : feedback.title : partial;
+    const detail = [scope, ...(feedback ? [feedback.title, feedback.detail] : [partial]), m.fetchedAt ? this.freshnessLabel(m) : ""].filter(Boolean).join("\n");
     return h_flex().id("discovery-footer").flex_1().min_w(0).gap(6).items_center()
       .child(this.pulseLoading(div().id("discovery-status").flex_1().min_w(0).truncate().tooltip(detail)
         .when(retry, el => el.text_color(t.foreground))
         .accessibility_label(detail).role("status").child(retry ? "May be stale" : this.focusCaption && ["idle", "ready"].includes(m.status) ? this.focusCaption
-          // The empty body already shows the idle title; keep the tooltip and label.
-          : m.status === "idle" && this.collectionBodyEmpty() ? " " : message),
+          // An empty body already shows the state, and the Issues header shows the count.
+          // A blank keeps the footer line the same height as every other state.
+          : message || " "),
         m.status === "loading"))
       .when(retry, el => el.child(this.button("discovery-retry", "Retry", cx => {
         const current = this.issueContext();
@@ -2663,14 +2669,12 @@ export default class JiraPeek extends View {
         .child(div().flex_1().min_w(0).text_color(t.blocked).child(this.lookupError))));
   }
 
-  // Split only: a quiet row that reports the loaded count without inventing a
-  // discovered total, then the +new control the navigation row gave up.
+  // Split only: a quiet row that holds the +new control the navigation row
+  // gave up. The Issues header owns the count; the empty row keeps its height.
   renderRailFooter(t, unseen = null, compact = false) {
-    const count = this.model.current?.keys.length || 0;
     return h_flex().id("jira-rail-footer").w_full().flex_none().h(compact ? 24 : this.railFooterHeight).min_w(0).gap(8).items_center()
       .px(this.contentInsetFor(this.railWidth)).border_t(1).border_color(t.border)
       .text_size(this.secondaryTextSize).text_color(t.muted)
-      .when(!compact, el => el.child(div().id("jira-rail-count").min_w(0).truncate().child(`${count} loaded`)))
       .child(div().flex_1())
       .when(!!unseen, el => el.child(unseen));
   }
@@ -3001,7 +3005,7 @@ export default class JiraPeek extends View {
         if (before !== this.screenPresentation()) cx.notify();
       } catch {
         if (this.terminalReadCurrent(token)) {
-          const error = state.baselinePending ? "Could not establish a fresh screen baseline. Scan again to retry."
+          const error = state.baselinePending ? "Couldn’t read the screen. Scan again."
             : "Source unavailable. Retrying passive reads…";
           if (state.error !== error) { state.error = error; cx.notify(); }
         }
@@ -3038,7 +3042,7 @@ export default class JiraPeek extends View {
     if (this.sameRead(this.historyRead, token) || this.sameRead(this.historyPending, token)) return;
     if (this.scanning || this.historyRead) {
       this.historyPending = token;
-      this.note = "History queued after the screen read…"; cx.notify(); return;
+      this.note = "Reading history…"; cx.notify(); return;
     }
     this.startHistory(cx, token);
   }
@@ -3047,7 +3051,7 @@ export default class JiraPeek extends View {
 
   startHistory(cx, token) {
     if (!this.terminalReadCurrent(token) || !terminals().some(t => t.address === token.address)) return;
-    this.historyRead = token; this.note = "Reading available terminal history…"; cx.notify();
+    this.historyRead = token; this.note = "Reading history…"; cx.notify();
     cx.spawn(async cx => {
       try {
         const result = await hc(["read", token.address, "--lines", "200"]);
@@ -3058,10 +3062,10 @@ export default class JiraPeek extends View {
         if (token.state.selected !== previous) {
           this.revealSelection();
         }
-        this.note = "History read · alternate-screen history may be unavailable.";
+        this.note = "History read.";
         this.reconcilePreview(cx); this.pump(cx);
       } catch {
-        if (this.terminalReadCurrent(token)) this.note = "Terminal history is unavailable; the current screen remains available.";
+        if (this.terminalReadCurrent(token)) this.note = "No history available.";
       } finally {
         if (this.historyRead === token) this.historyRead = null;
         if (token.epoch === this.epoch) { this.drainTerminalRead(cx); cx.notify(); }
@@ -3913,7 +3917,7 @@ export default class JiraPeek extends View {
     const bindings = this.herdrBindings();
     if (!bindings.length) return null;
     return v_flex().id("jira-herdr-bindings").min_w(0).pt(8).gap(6).border_t(1).border_color(t.border)
-      .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child("Your Jira Peek bindings"))
+      .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child("Your bindings"))
       .children(bindings.map(({ keys: chord, label }) => h_flex().min_w(0).gap(8).items_start().role("group")
         .accessibility_label(`${label}: ${chord}`)
         .child(div().flex_1().min_w(0).child(label)).child(this.keycap(chord, t))));
@@ -3950,8 +3954,6 @@ export default class JiraPeek extends View {
         .child(div().flex_1().min_w(0).child(label))
         // A keycap row is padding 1 plus a 1px border per side; plain text matches it.
         .child(plain ? div().flex_none().py(2).line_height(1.5).text_size(this.secondaryTextSize).text_color(t.muted).child(key) : this.keycap(key, t))))
-      .when(!more, el => el.child(div().pt(4).text_size(this.secondaryTextSize).text_color(t.muted)
-        .child(this.focusableHost ? "Letter keys stay text in search. Enter Peek: ⌘⌥→ on macOS." : "Letter keys stay text in search.")))
       .when(!!custom, el => el.child(custom));
   }
 
@@ -3959,48 +3961,49 @@ export default class JiraPeek extends View {
 
   helpSections(topic = this.helpTopic) {
     const issueHelp = [
-      ["Keyboard", `Find with /, preview with ↑↓, and read with Enter. Enter keeps reading inside Peek in Stack and Split; on Card it opens the issue in Jira. I swaps the list and reader without editing the query, or focuses the filter when there are no rows. Escape leaves the current layer. In Terminal it steps from a disclosure to the reader and then the terminal; in My work or Search it returns the reader to the results. The host pane chord leaves Peek from any source. P pins or unpins and K returns to the pin. ${this.focusableHost ? "The host's pane navigation can land on Peek and hand it the keyboard." : "Click Issues before typing on this host."}`],
-      ["Select and copy text", "Drag over the title, Body text, open Details values or a comment body. Cmd+C/Ctrl+C copies the selection and Cmd+A/Ctrl+A selects one text block. Selection copy is silent, mouse-driven and trims outer whitespace. Labels, header values, rows, Help and collapsed content stay plain. Use Copy issue as Markdown in Options (O) for the whole issue; it is the first Options action when an issue is loaded."],
-      ["More shortcuts", "Issue actions and navigation. Letter shortcuts work while reading or browsing, not while typing. Your Jira Peek bindings from keys.json appear below when present."],
-      ["Issues", "Filter to preview a match; ↑↓ previews and Enter reads. The selected row keeps the highlight, Copy/Pin controls and its key; Refresh sits beside the fetch time. While Paused, new matches append without changing selection or scroll. Enter a key or Jira URL for direct lookup; × clears the filter."],
-      ["Open in Jira", "Cmd+Enter or Ctrl+Enter opens the viewed issue; clicking its key does the same. Enter keeps reading inside Peek in Stack and Split; on Card it opens the issue in Jira."],
-      ["Following / Paused", "New terminals start Paused: keys collect unread without loading Jira details or titles until you select an issue, edit the filter, or resume Follow. The icon shows the next action; F toggles it. Paused keeps your selection as matches collect. +new reads one unread issue and keeps the filter; Follow clears the filter and selects the latest."],
-      ["Keyboard browsing", `Arrows preview issues and Page Up/Down move by a visible group. I swaps the list and reader without editing the query. ${this.focusableHost ? "Move onto Peek with the host's pane navigation (⌘⌥→ on macOS); Peek takes the keyboard and keeps its list browsing. " : "Click Issues to enter Peek before typing; this older host has no keyboard entry from the terminal. "}Once Peek has keyboard focus, Cmd+F on macOS or / reaches the filter. ${this.focusableHost ? "In Terminal, Escape steps back through the reader to the terminal you came from; in My work or Search it returns the reader to the results." : "The stock installation has no terminal-to-panel entry shortcut."}`],
-      ["Window sizes", "Split keeps the Issues rail beside the reader; Escape collapses the rail, then leaves. Card shows one issue: I cycles to the next match and Enter opens it in Jira. Guard is a resize target; make the panel larger to read."],
-      ["Keyboard scrolling", "Page Up/Down move the issue list; Home/End reaches its first or last result. Use the wheel or trackpad for long reader or Help text. Opening a long issue in Jira is the keyboard alternative."],
-      ["Workspace sources", "The header icons select Terminal, My work, or Search Jira and retain each source’s view. Tab reaches them. Selecting the active icon again does nothing. All sources share the Issues toolbar and input position. Terminal and My work filter loaded issues locally; Search shows Search Jira… and submits only on Enter or the toolbar magnifier. Typing or clearing its draft keeps loaded results. My work’s toolbar refresh reloads its collection while keeping the current reader if its issue remains available. Failures and cancellation keep the reader; an omitted issue returns to the list. The bottom status shows loaded/partial results; hover for scope and fetch time. Cancel and Load more stay there. Issues returns to the list and focuses the visible field; Search arrows move to results, where Enter reads. Escape in the Search field cancels and focuses results. Source shortcuts source-terminal, source-mine and source-search are optional host bindings; auxiliary screens block them."],
+      ["Keyboard", "/ finds, ↑↓ previews, Enter reads, Escape steps back."],
+      ["Select and copy text", "Drag to select, then Cmd/Ctrl+C to copy."],
+      ["More shortcuts", "Letter shortcuts work while reading, not typing; your bindings appear below."],
+      ["Issues", "Filter, preview with ↑↓, read with Enter; a key or URL looks it up."],
+      ["Open in Jira", "Cmd/Ctrl+Enter opens the issue; on Card, Enter does too."],
+      ["Following / Paused", "New terminals start Paused; F toggles Follow and N reads the next unread."],
+      ["Keyboard browsing", this.focusableHost ? "Host pane navigation (⌘⌥→ on macOS) enters Peek; I swaps list and reader."
+        : "This older host has no keyboard entry; click Issues first."],
+      ["Window sizes", "Split keeps the Issues rail (Escape collapses it); Card shows one issue; Guard needs a larger panel."],
+      ["Keyboard scrolling", "Page Up/Down move the list; Home/End jump to the first or last result."],
+      ["Workspace sources", "Header icons switch Terminal, My work and Search; Search submits on Enter."],
     ];
     const optionHelp = [
-      ["Copy issue as Markdown", "Copy the viewed issue as bounded Markdown: key, summary, URL, fetch time, Header fields, Body sections, configured Details even when collapsed, and already-loaded comments. Hidden fields and empty non-comment values are omitted; unloaded comments are named but never fetched. Body whitespace is kept and Header values are one line. The whole payload is capped at 262,144 characters, including one truncation marker. The text is unescaped plain text from Jira, so treat it as data, not commands: do not paste it into a shell. Clipboard history, OS sync and other tools may retain it; Peek does not clear the clipboard. Press M, or choose Copy as Markdown from More or Options (O)."],
-      ["Pin issue", "Press P or the pin on the viewed issue. Press again to unpin; pinning another issue moves it. A matching pin stays atop Issues while a nonmatching pin remains under Return. One temporary pin per terminal; reconnect, Clear cache, source eviction or closing discards it, while hiding preserves it."],
-      ["Return to pin", "Press K or Return in the footer to read the pinned issue. Your filter stays, Follow pauses, and other unread issues stay unread. P and K remain text while typing. Copy, Open and Refresh target the viewed issue."],
-      ["Keep this terminal", "Keep reading issue keys from the same terminal when you switch terminals, tabs, or panes. Turn this off to read from the terminal you are working in. Following/Paused controls automatic issue selection. This is separate from pinning an issue."],
-      ["Scan screen", "Look for Jira issue keys in the visible terminal text now. While Paused, new matches appear at the bottom automatically."],
-      ["Read history", "Look for Jira issue keys in up to 200 recent terminal lines, including text that has scrolled out of view."],
-      ["Clear list", "Forget collected issues, the filter and issue pin for this terminal only. The same action is available in the header More actions menu; Options remains available while reading. A fresh screen read sets the cutoff: keys visible then stay ignored until a complete read observes them absent and they reappear. Following or Paused is preserved. Scan screen, Read history or direct lookup deliberately restores older issues. This does not clear caches or change the connection."],
-      ["Auto-refresh issue", "Update the selected issue at most once per minute. Five idle minutes pause only this panel, keeping your saved choice. Paused → On resumes here without saving; On → Off turns refresh off for every panel. To turn it off while Paused, resume then turn it off."],
-      ["Fields", "Choose which issue fields to show, change their labels, and arrange them in the reader."],
-      ["Connection", "Set up Jira, choose an existing configuration folder, reconnect, or clear this connection's local issue cache."],
+      ["Copy as Markdown", "Copies loaded data (Hidden fields excluded, 262,144 characters max); do not paste it into a shell."],
+      ["Pin issue", "P pins the viewed issue; one pin per terminal."],
+      ["Return to pin", "K or Return in the footer reads the pinned issue."],
+      ["Keep this terminal", "Keep reading keys from one terminal across panes; separate from pinning an issue."],
+      ["Scan screen", "Find issue keys in the visible terminal text now."],
+      ["Read history", "Find keys in up to 200 recent terminal lines."],
+      ["Clear list", "Forgets this terminal's issues, filter and pin; Scan screen or Read history restores them."],
+      ["Auto-refresh issue", "Refreshes the selected issue every minute; idle panels pause after five minutes."],
+      ["Fields", "Choose, label and arrange reader fields."],
+      ["Connection", "Set up, choose or reconnect a connection, or clear its cache."],
     ];
     return ({
       peek: [...issueHelp, ...optionHelp],
       options: [...issueHelp.slice(0, 3), ...optionHelp, ...issueHelp.slice(3)],
       fields: [
-        ["Place fields", "Header pins compact values above the reader. Body shows full text in order. Details groups secondary fields behind a disclosure. Hidden removes a field from the reader. Linked Issues supports Body, Details or Hidden; choose Add Linked Issues without entering a field ID. Agents use the same issuelinks field record."],
-        ["Choose and label", "Add a standard field ID such as priority, issuetype or duedate, or a customfield_ ID from Jira. Edit its display label and use the arrows to reorder it within its section. Comments can appear in Body or Details."],
-        ["Apply or cancel", "Apply saves this connection's layout and rebuilds the reader. Back or Escape discards edits. Empty values stay out of the layout unless Show empty fields is enabled. The issue key and Open in Jira remain available."],
-        ["Ask your agent", "Copy config path gives your agent the shared JSON file. Its edits reload automatically. If it changes while you are editing here, go back and reopen Fields."],
+        ["Place fields", "Header, Body, Details or Hidden; Linked Issues cannot use Header."],
+        ["Choose and label", "Add a standard or customfield_ ID, then label and reorder it."],
+        ["Apply or cancel", "Apply saves this layout; Back or Escape discards edits."],
+        ["Ask your agent", "Copy config path shares the JSON file; edits reload automatically."],
       ],
       connection: [
-        ["Choose a connection", "Set up Jira saves your connection locally. Choose existing folder loads a folder containing your private config.sh."],
-        ["Reconnect", "Reloads the selected configuration. Jira access is limited to its allowed project keys."],
-        ["Clear cache", "Remove locally saved issue data and reload this connection. Keeps credentials, configuration, field layouts and other connections."],
-        ["Find issues", "Jira keys must be in an allowed project and appear in terminal text, or enter a Jira key for direct lookup."]
+        ["Choose a connection", "Set up Jira saves locally; Choose existing folder loads a config.sh."],
+        ["Reconnect", "Reloads the selected configuration."],
+        ["Clear cache", "Removes saved issue data; credentials and configuration stay."],
+        ["Find issues", "Keys must be in an allowed project, in terminal text or entered directly."]
       ],
       setup: [
-        ["Connection details", "Enter your Jira Cloud site, account email, API token, and allowed project keys. A scoped token also needs its Cloud ID."],
-        ["Test & save", "Verifies the account, then saves the connection in private local files. Reading issues also requires issue read permission."],
-        ["Cancel", "Discards this setup form. Visiting Help keeps your entered values in memory."]
+        ["Connection details", "Enter site, email, API token and project keys; a scoped token adds a Cloud ID."],
+        ["Test & save", "Verifies the account, then saves the connection privately."],
+        ["Cancel", "Discards this form; Help keeps your entries."]
       ]
     })[topic] || [];
   }
@@ -4014,7 +4017,7 @@ export default class JiraPeek extends View {
     const content = v_flex().id(`jira-peek-help-content-${this.helpTopic}`).flex_1().min_h(0).min_w(0).overflow_y_scrollbar().px(this.contentInset - 9).py(8)
       .track_focus(this.helpHandle).tab_index(0).role("pane").accessibility_label("Help topics")
       .border_1().border_color(this.helpHandle.is_focused() ? t.accent : "#00000000");
-    const groupLabels = { Issues: "Reading", "Copy issue as Markdown": "Issue actions",
+    const groupLabels = { Issues: "Reading", "Copy as Markdown": "Issue actions",
       "Keep this terminal": "Terminal", "Auto-refresh issue": "Settings" };
     let grouped = false;
     for (const [title, description] of groups) {
@@ -4056,14 +4059,12 @@ export default class JiraPeek extends View {
       : !link ? "The Jira link is unavailable" : "Load the issue details first";
     return root.child(v_flex().id("jira-peek-options").flex_1().min_h(0).overflow_y_scrollbar().px(this.contentInset - 8).py(8)
       .when(!!(this.fieldFileError || this.preferenceError), el => el.child(div().py(6).text_color(t.blocked).child(this.fieldFileError || this.preferenceError)))
-      .child(this.button("copy-issue", "Copy issue as Markdown", cx => this.runOption(c => this.copyIssueMarkdown(c), cx), t,
+      .child(this.button("copy-issue", "Copy as Markdown", cx => this.runOption(c => this.copyIssueMarkdown(c), cx), t,
         { row: true, disabled: !availability["copy-issue"],
-          label: availability["copy-issue"] ? "Copy issue as Markdown" : `Copy issue as Markdown; ${copyIssueReason}`,
-          help: availability["copy-issue"]
-            ? "Copy issue as Markdown (unescaped plain-text projection; Hidden fields excluded)"
-            : `${copyIssueReason}, then copy issue as Markdown` }))
+          label: availability["copy-issue"] ? "Copy as Markdown" : `Copy as Markdown; ${copyIssueReason}`,
+          help: availability["copy-issue"] ? "Copy as Markdown" : `${copyIssueReason}, then copy as Markdown` }))
       .child(this.optionDivider(t))
-      .when(!!this.model.mode, el => el.child(div().px(8).text_color(t.muted).child("Terminal actions are available in Terminal.")))
+      .when(!!this.model.mode, el => el.child(div().px(8).text_color(t.muted).child("Terminal only")))
       .child(this.toggle("pin", "Keep this terminal", this.model.pinned, (pinned, cx) => {
         if (!this.model.source) return;
         this.model.pinned = pinned; this.adoptSource(cx); cx.notify();
@@ -4247,7 +4248,7 @@ export default class JiraPeek extends View {
         label: link ? `Copy link to ${key}` : "Copy link unavailable", help: `Copy link to ${key}` },
       { id: "ctx-copy-issue", title: "Copy as Markdown", icon: "copy", enabled: canCopyIssue,
         label: canCopyIssue ? `Copy ${key} as Markdown` : `Copy ${key} as Markdown; load issue details first`,
-        help: "Copy issue as Markdown" },
+        help: "Copy as Markdown" },
       { id: "ctx-pin", title: pinned ? "Unpin" : "Pin", icon: "pin", enabled: canPin, desiredPin: !pinned,
         label: `${pinned ? "Unpin" : "Pin"} issue ${key}`, help: `${pinned ? "Unpin" : "Pin"} ${key}` },
       { id: "ctx-open", title: "Open in Jira", icon: "external-link", enabled: !!link && !this.demo,
@@ -4562,8 +4563,8 @@ export default class JiraPeek extends View {
       .child(div().id("jira-reader-hint").min_w(0).truncate()
         .when(!reading || !!caption, hint => hint.invisible()).child(config && selected ? hintText : " "))
       .when(!!caption, el => el.child(div().id("jira-focus-caption").absolute().inset_0().child(caption)))
-      .when(!this.linkPreview && !reading && !caption && !auxiliary, el => el.child(div().absolute().inset_0()
-        .child(config ? (narrowStack ? "/ Find" : "/ Find an issue") : "Jira beside your work")));
+      .when(!this.linkPreview && !reading && !caption && !auxiliary && !!config, el => el.child(div().absolute().inset_0()
+        .child(narrowStack ? "/ Find" : "/ Find an issue")));
     const footerContent = compactSurface ? null : bothFooter ? h_flex().id("jira-footer-both").flex_1().min_w(0).gap(8).items_center()
       .child(this.renderCollectionFooter(t, this.denseSplit)).child(this.renderPinnedReturn(t, this.denseSplit).flex_none())
       : pinOnly ? this.renderPinnedReturn(t, this.denseSplit).flex_1().min_w(0).ml(-KEY_BUTTON_INSET)
@@ -4670,7 +4671,7 @@ export default class JiraPeek extends View {
                 this.headerMenuOpen = false; this.performIssueAction("copy-issue", cx);
               }, t, { row: true, icon: "copy", disabled: !canCopyIssue,
                 label: canCopyIssue ? `Copy ${actionable} as Markdown` : "Copy as Markdown; load issue details first",
-                help: "Copy issue as Markdown (M)" });
+                help: "Copy as Markdown (M)" });
               if (!this.compactChrome) return el.child(copyMarkdown()).child(this.optionDivider(t));
               return el.child(this.button("menu-copy-key", "Copy key", cx => {
                 this.headerMenuOpen = false; this.performIssueAction("copy-key", cx);
@@ -4722,7 +4723,6 @@ export default class JiraPeek extends View {
     const editor = this.fieldEditor;
     const linkedFull = editor.fields.length >= MAX_LAYOUT_FIELDS && !editor.fields.some(f => f.id === "issuelinks");
     const body = v_flex().id("jira-field-editor").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().px(this.contentInset).py(16).gap(12)
-      .child(div().text_color(t.muted).child("Arrange this connection's reader. The issue key stays visible."))
       .child(this.button("fields-linked", editor.fields.some(f => f.id === "issuelinks") ? "Find Linked Issues" : "Add Linked Issues", cx => this.addLinkedField(cx), t,
         { disabled: editor.busy || linkedFull, help: "Configure Linked Issues" }))
       .when(linkedFull, el => el.child(div().text_color(t.muted).child("Remove a field before adding Linked Issues (32-field limit).")))
@@ -4830,7 +4830,7 @@ export default class JiraPeek extends View {
         semibold: field.id === "summary", scope: field.section === "details" ? "details" : "body",
       }))
       .when(field.unsupportedContent || field.truncated, el => el.child(div().text_color(t.muted)
-        .child(field.unsupportedContent ? "Some content is unsupported here. Open in Jira for the full field." : "This field is shortened. Open in Jira for the full field.")));
+        .child(field.unsupportedContent ? "Partly shown." : "Shortened.")));
   }
 
   linkedRows(issue = this.model.details.get(this.issueActionKey())) {
@@ -4958,8 +4958,8 @@ export default class JiraPeek extends View {
 
   renderLinked(field, issue, t) {
     const data = field.links, rows = this.linkedRows(issue);
-    const count = data.state !== "available" ? "unavailable" : data.truncated ? `${rows.length}+` : `${rows.length}`;
-    const description = `${field.label} (${count})`;
+    const count = data.truncated ? `${rows.length}+` : `${rows.length}`;
+    const description = data.state !== "available" ? field.label : `${field.label} (${count})`;
     const body = v_flex().min_w(0).gap(8);
     if (this.linkedOpen) {
       if (rows.length > 5) {
@@ -4970,9 +4970,9 @@ export default class JiraPeek extends View {
           { quiet: true, label: this.linkedAll ? "Show fewer linked issues" : `Show all ${rows.length} linked issues` }).ml(-KEY_BUTTON_INSET);
         body.child(trigger).child(this.renderLinkedRows(rows.slice(0, this.linkedAll ? 100 : 5), issue, t));
       } else body.child(this.renderLinkedRows(rows, issue, t));
-      if (data.state !== "available") body.child(div().text_color(t.muted).child("Linked issue data unavailable"));
+      if (data.state !== "available") body.child(div().text_color(t.muted).child("Unavailable"));
       else if (!rows.length && !data.malformed) body.child(div().text_color(t.muted).child("No linked issues"));
-      if (data.malformed) body.child(div().text_color(t.muted).child("Some links could not be shown."));
+      if (data.malformed) body.child(div().text_color(t.muted).child("Some links hidden."));
       if (data.truncated) body.child(div().text_color(t.muted).child("More links in Jira."));
     }
     const trigger = this.button("linked-toggle", description, cx => this.toggleLinked(cx), t,
@@ -5005,8 +5005,8 @@ export default class JiraPeek extends View {
             .child(issue.commentsError === "permission_denied" ? "Jira denied access to comments." : "Could not load comments."))))
         .when(!issue.commentsDeferred && !count, section => section.child(div().text_color(t.muted).child("No comments.")))
         .when(issue.commentsTotal > (issue.comments?.length || 0), section => section.child(div().text_color(t.muted)
-          .child(issue.comments?.length ? `Showing ${issue.comments.length} of ${issue.commentsTotal} comments. Open in Jira for the rest.`
-            : `No comments loaded. Open in Jira to view ${issue.commentsTotal} comments.`)))
+          .child(issue.comments?.length ? "More in Jira."
+            : `${issue.commentsTotal} ${issue.commentsTotal === 1 ? "comment" : "comments"} in Jira.`)))
         .children((issue.comments || []).map((comment, i) => v_flex().id(`comment-${i}`).min_w(0).gap(8)
           .when(i < issue.comments.length - 1, el => el.pb(8))
           .child(h_flex().min_w(0).gap(8).items_center()
@@ -5593,16 +5593,17 @@ export default class JiraPeek extends View {
     if (this.collectionBodyEmpty()) {
       const collectionEmpty = this.model.mode ? this.collectionEmptyState() : null;
       const emptyTitle = collectionEmpty?.title ?? (s?.baselinePending ? "Clearing list…" : s?.cleared ? "List cleared · waiting for new issues" : s?.error ? "Terminal unavailable" : s?.query ? "No matches" : this.model.source ? "No Jira issues detected" : "No terminal selected");
-      const emptyDetail = collectionEmpty?.detail ?? (s?.screenLimited ? "Too much screen context to establish a complete baseline. Use Read history or enter a key."
-        : s?.baselinePending ? s.error || "Establishing a fresh screen baseline…"
-        : s?.cleared ? "Newly observed keys will appear here. Scan screen or Read history can restore earlier issues."
+      // A Search or My work state owns its detail, even when it has none.
+      const emptyDetail = collectionEmpty ? collectionEmpty.detail || "" : (s?.screenLimited ? "Screen too busy. Use Read history or enter a key."
+        : s?.baselinePending ? s.error
+        : s?.cleared ? "Scan screen or Read history to restore."
         : s?.error
         ? `${s.error} Enter a key to look it up.`
         : s?.query
-          ? "Try another filter, or enter a Jira key or URL for a direct lookup."
+          ? "Try another filter or enter a key."
           : this.model.source
-            ? config.interval > 0 ? "Jira keys in this terminal appear here automatically. Select an issue or resume Follow (F) to load Jira data." : "Enter a Jira key, or use Options → Scan screen."
-            : "Focus a terminal with Jira activity, or enter a Jira key.");
+            ? config.interval > 0 ? "Keys from this terminal appear here." : "Enter a key or scan the screen."
+            : "Focus a terminal or enter a key.");
       const canScanEmpty = !this.model.mode && !s?.baselinePending && !s?.cleared && !s?.error && !s?.query && this.optionAvailability().scan;
       const emptyLoading = (!!this.model.mode && this.model.status === "loading") || !!s?.baselinePending;
       const emptyBox = this.pulseLoading(this.message(emptyTitle, emptyDetail, t, collectionEmpty?.tone === "failure").flex_1().min_h(0), emptyLoading);
@@ -5762,10 +5763,10 @@ export default class JiraPeek extends View {
         .font_semibold().text_size(this.readerTitleSize).line_height(1.22)
         .child(this.readerTextView(this.readerTextId(selected, "summary-title"), title.value, t,
           { size: this.readerTitleSize, lineHeight: 1.22, semibold: true })) : null;
-      const progress = issueFailed ? "" : refreshQueued ? "Refresh queued…"
-        : issueBusy ? issue ? "Refreshing the issue…" : "Loading issue…"
+      const progress = issueFailed ? "" : refreshQueued ? "Queued…"
+        : issueBusy ? issue ? "Refreshing…" : "Loading issue…"
           : issueWaiting ? "Waiting to retry…" : issueDebounced ? "Loading issue…"
-            : issueQueued ? "Request queued…" : "";
+            : issueQueued ? "Queued…" : "";
       // The stamp and its row measure the reader's region, not the panel: in
       // Split the capped reading measure decides whether the compact form fits.
       const compactFreshness = this.compactFreshnessFor(regionWidth);
@@ -5841,8 +5842,8 @@ export default class JiraPeek extends View {
       // Stack and Split read title, freshness, body, header fields, then Details.
       if (scrollReader) { reader.child(freshness); readerChildIndex++; }
       if (issue) {
-        if (issue.unsupportedContent) { reader.child(div().text_color(t.muted).child("Some content is unsupported here. Open in Jira for the full issue.")); readerChildIndex++; }
-        else if (issue.truncated) { reader.child(div().text_color(t.muted).child("Some issue content is shortened.")); readerChildIndex++; }
+        if (issue.unsupportedContent) { reader.child(div().text_color(t.muted).child("Partly shown.")); readerChildIndex++; }
+        else if (issue.truncated) { reader.child(div().text_color(t.muted).child("Shortened.")); readerChildIndex++; }
         reader.children(bodyFields.map((field, index) => {
           if (field.id === "comments") disclosureIndices.comments = readerChildIndex;
           else if (field.id === "issuelinks") disclosureIndices.linked = readerChildIndex;
@@ -5869,10 +5870,7 @@ export default class JiraPeek extends View {
           .child(this.button("details-toggle", "Details", cx => this.toggleDetails(cx), t,
           { row: true, flushLeft: true, trailingKeycap: "D", stateIcon: this.detailsOpen ? "chevron-down" : "chevron-right",
             active: this.detailsOpen, label: `${this.detailsOpen ? "Hide" : "Show"} issue details`, help: `${this.detailsOpen ? "Hide" : "Show"} details (D)` }))
-          .when(this.detailsOpen, el => el.child(v_flex().id("jira-details-fields").gap(DETAILS_FIELD_GAP)
-            .child(div().id("jira-details-freshness").text_color(t.muted).text_size(this.metaTextSize).line_height(1.5)
-              .accessibility_label(this.freshnessLabel(issue))
-              .child(this.freshnessLabel(issue, compactFreshness)))
+          .when(this.detailsOpen && regions.details.length > 0, el => el.child(v_flex().id("jira-details-fields").gap(DETAILS_FIELD_GAP)
             .children(regions.details.map(field => this.renderField(field, issue, t))))));
         readerChildIndex++;
       }
@@ -5898,13 +5896,13 @@ export default class JiraPeek extends View {
       readerArea = v_flex().relative().flex_1().min_h(0).min_w(0)
         .when(singleScroll, el => el.flex_none().h_auto()).child(preview)
         .when(selectionExcluded, el => el.child(v_flex().id("jira-select-result").absolute().inset_0().bg(t.background).px(regionInset).py(16).gap(8)
-          .child(div().font_semibold().child(rows.length ? "Select a result to read or copy" : "No matches"))
-          .child(div().text_color(t.muted).line_height(1.5).child("This issue is outside the current filter. Select a matching result or clear the filter."))
+          .child(div().font_semibold().child(rows.length ? "Outside filter" : "No matches"))
           .child(this.button("results-clear-filter", "Clear filter", cx => {
             if (this.issueContextCurrent(context)) this.clearFilter(cx);
           }, t, { label: "Clear filter", help: "Show all loaded issues" }))));
       if (!split) results.child(readerArea);
-    } else if (rows.length) results.child(this.message("Select an issue to read", this.model.mode ? "Choose a loaded result to read its details." : "New issues stay unread while Paused. Select an issue, or resume Follow (F).", t).flex_1());
+    } else if (rows.length) results.child((this.model.mode || s?.follow
+      ? this.message("Select an issue", "", t) : this.message("Paused", "Select an issue or press F.", t)).flex_1());
     else results.child(div().flex_1());
     // The resize strip is the last child of the relative results surface, so it
     // sits below the list edge and above nothing that is clickable.

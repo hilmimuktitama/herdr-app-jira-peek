@@ -11,7 +11,7 @@
   },
   "palette": [
     {
-      "title": "Copy issue as Markdown",
+      "title": "Copy as Markdown",
       "command": "jira-peek.copy-issue",
       "group": "Jira Peek",
       "words": "jira markdown export copy"

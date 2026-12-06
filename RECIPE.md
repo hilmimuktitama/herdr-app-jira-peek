@@ -28,8 +28,7 @@ insets, and the title and description share the reader's section spacing.
 Smaller metadata keeps controls quiet. The fetched date and UTC time stay visible
 beside Refresh; when the full `Fetched …` stamp does not fit, it shortens to the
 date and time on one line at the 300-pixel panel floor, while the full stamp
-remains in its tooltip, accessible name and copied Markdown. Details repeats the
-visible stamp at secondary size and keeps the full form in its accessible name. No blank reserved line pushes the
+remains in its tooltip, accessible name and copied Markdown. Details does not repeat it. No blank reserved line pushes the
 title down. Rows grow with Herdr's UI font.
 Reading surfaces keep a full accent outline while focused and a quiet boundary
 otherwise. Help uses its empty footer space while preserving the hidden reader's
@@ -69,7 +68,7 @@ filtering and the 200-issue limit may remove rows. The key opens Jira without a 
 Copy key, Copy link and Pin appear as one group on the hovered row; its actions
 work without selecting it first. The pinned row keeps its accent pin visible
 and keyboard-focused controls stay visible. Loading/queued progress and
-“Refreshing the issue…” sit immediately left of Refresh. While busy, its tooltip retains the last fetch time; the visible timestamp
+“Refreshing…” sit immediately left of Refresh. While busy, its tooltip retains the last fetch time; the visible timestamp
 returns afterward. Failure feedback and Retry remain separate.
 Enabled buttons, clickable keys and available result rows and titles use a pointing-hand cursor.
 Copy feedback and shortcuts remain available.
@@ -100,7 +99,7 @@ one unread issue. Keyboard reading pauses Follow without losing the query.
 P or the inline pin keeps one issue for this terminal; P again unpins it.
 Pinning a different issue moves the pin immediately. During a detour, the existing
 footer offers Return to KEY; K returns without clearing the filter. There is no
-management screen or added row. Copy key/link, Copy issue as Markdown, Open and
+management screen or added row. Copy key/link, Copy as Markdown, Open and
 Refresh target the viewed issue; the Markdown copy is built only from loaded
 fields and comments, with Hidden fields excluded.
 
@@ -319,8 +318,8 @@ a deliberate focus move is preserved. Issue details keep their own fetch time.
 A recoverable My work refresh failure shows **May be stale** and **Retry** in the
 footer when results are retained. Retry requests a fresh collection page while
 preserving the reader and local filter; it returns focus to the reader or list.
-Failed pagination keeps **Load more**. Ready status names **My work** beside the
-loaded count; Search keeps its submitted-query status.
+Failed pagination keeps **Load more**. The footer does not repeat the Issues count;
+it shows only partial results or feedback the body lacks.
 
 Empty states distinguish a new search, searching, no matches for the submitted
 query, and an empty page with more pages available. Errors use short footer text;
@@ -359,7 +358,7 @@ Cancel and source/query changes retire pending results. Requests retain their
 occupied slots until completion; selected details have priority within the shared
 two-slot budget. Collection failures do not revoke unrelated issue access.
 Refresh failures retain loaded results with a stale message. Authentication loss
-clears connection state. Rate limiting reports a retry time and blocks collection
+clears connection state. Rate limiting reports a retry delay in minutes and blocks collection
 submission until that time, including queued work after source switching or
 Cancel. Late rate limits from an older connection are ignored. There is no
 automatic collection retry or polling.

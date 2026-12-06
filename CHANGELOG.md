@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Quieter copy: no repeated counts, titles or button names. The list footer
+  drops `N loaded`, open Details drops its second fetch time, Search says
+  `Searching…` once, and empty states, Help rows, toasts and field notes
+  shrink to one short line (`Shortened.`, `Partly shown.`, `Some links hidden.`,
+  `Unavailable`, `Terminal only`). The action is now `Copy as Markdown`
+  everywhere, rate limits say `Retry in N min.`, and screen-read messages
+  drop "baseline". Errors keep their recovery action. No setting changes.
+
 - Reader polish: status shows as a soft chip tinted from the host theme role,
   with a foreground label, so it reads at a glance with higher contrast.
   Projected Jira headings drop their rule line and blank gap and sit on their

@@ -146,7 +146,7 @@ recipes are in the [toolbar guide](PANEL-INTEGRATION.md#placement-recipes).
 Ctrl+C** to copy a selection; on capable hosts, selecting reader text also offers
 a **Copy quote (KEY)** button in the reader toast to copy a Markdown blockquote
 (`> ...` + `(KEY)`). **M**, the header `...` **More** menu, and **Options →
-Copy issue as Markdown** copy the loaded issue as Markdown without fetching
+Copy as Markdown** copy the loaded issue as Markdown without fetching
 more data.
 
 **P** toggles a pin; **K** returns to it without clearing your filter. The inline
@@ -243,8 +243,8 @@ a deliberate focus move is preserved. Issue details keep their own fetch time. A
 recoverable My work refresh failure shows **May be stale** and **Retry** in the
 footer when results are retained. Retry requests a fresh collection page while
 preserving the reader and local filter; it returns focus to the reader or list.
-Failed pagination keeps **Load more**. Ready status names **My work** beside the
-loaded count; Search keeps its submitted-query status.
+Failed pagination keeps **Load more**. The footer does not repeat the Issues count;
+it shows only partial results or feedback the body lacks.
 
 Empty states distinguish a new search, searching, no matches for the submitted
 query, and an empty page with more pages available. Errors use short footer text;
@@ -281,7 +281,7 @@ additionally returns a remote reader to results.
 
 Cancel and source/query changes retire pending results. Collection failures do not
 revoke unrelated issue access. Refresh failures retain loaded results with a stale
-message. Authentication loss clears connection state. Rate limiting reports a retry time and blocks collection
+message. Authentication loss clears connection state. Rate limiting reports a retry delay in minutes and blocks collection
 submission until that time, including queued work after source switching or
 Cancel. Late rate limits from an older connection are ignored. There is no
 automatic collection retry or polling.
@@ -352,13 +352,13 @@ the draft. Connection returns to the screen that opened it.
   Cross-field, keyboard caret, and screen-reader selection are not promised. The
   host trims outer whitespace on selection copy. Whole-block copying passed
   isolated native checks; partial-drag copying remains inconclusive. Check the
-  pasted content, or use **Copy issue as Markdown**. See
+  pasted content, or use **Copy as Markdown**. See
   [selection details](FEATURE-DICTIONARY.md#jp-042--selectable-reader-text).
 - Clipboard copies can expose private issue content and persist in history or OS
   sync. Markdown copy includes configured Details even when collapsed and loaded
   comments; Hidden fields are excluded, with no additional redaction. Treat copied
   text as data, never shell commands, and review before pasting into a renderer or
-  agent. See [clipboard limits](FEATURE-DICTIONARY.md#jp-041--copy-issue-as-markdown)
+  agent. See [clipboard limits](FEATURE-DICTIONARY.md#jp-041--copy-as-markdown)
   and [security and cleanup rules](../SECURITY.md).
 - Hiding retains panel memory; removing it or quitting discards that memory.
   Credentials, disk caches, clipboard, and backups have separate lifetimes. Peek

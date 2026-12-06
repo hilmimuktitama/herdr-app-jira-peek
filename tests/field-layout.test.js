@@ -139,10 +139,10 @@ test("Linked Issues has shared placement validation and honest empty/unavailable
     assert.deepEqual(placedFields(issue, layout).body, []);
     const visible = placedFields(issue, { ...layout, showEmpty: true }).body[0];
     assert.equal(visible.label, "Dependencies");
-    assert.match(visible.value, state === "available" ? /No linked issues/ : /data unavailable/);
+    assert.match(visible.value, state === "available" ? /No linked issues/ : /^Unavailable$/);
   }
   const malformed = { metadata: [{ id: "issuelinks", links: { state: "available", records: [], malformed: true } }] };
-  assert.match(placedFields(malformed, layout).body[0].value, /could not be shown/);
+  assert.match(placedFields(malformed, layout).body[0].value, /Some links hidden\./);
   assert.throws(() => parseFieldFile(JSON.stringify({ version: 1, connections: [{ ...connection,
     fields: [field("issuelinks", "header")] }] })), /cannot be placed in Header/);
   const valid = parseFieldFile(JSON.stringify({ version: 1, connections: [{ ...connection, fields: layout.fields }] }));

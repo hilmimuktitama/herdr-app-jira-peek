@@ -174,7 +174,7 @@ test("list placeholders reflect valid detail loading, failure and a returned emp
     assert.equal(view.rowPlaceholder("ABC-1"), "Loading title…");
     state.requests[0].resolve(outcome === "failed" ? { ok: false, error: "request_failed" }
       : { ok: true, context: config.context, issue: { key: "ABC-1", summary: "" } }); await turn();
-    assert.equal(view.rowPlaceholder("ABC-1"), outcome === "failed" ? "Issue failed to load · Refresh to retry" : "No title");
+    assert.equal(view.rowPlaceholder("ABC-1"), outcome === "failed" ? "Failed · Refresh" : "No title");
   }
   const { view, state, cx } = harness(); view.model.merge(["ABC-1"]);
   view.model.useSource("remote/t1"); view.model.follow(); view.model.merge(["ABC-1"]); view.model.useSource("t1"); view.pump(cx);
@@ -982,7 +982,7 @@ test("History asks for up to 200 history lines explicitly and ignores a source r
   view.history(cx);
   state.reads[1].resolve({ code: 0, stdout: "ABC-8" }); await turn();
   assert.deepEqual(view.model.current.keys, ["ABC-8"]);
-  assert.match(view.note, /alternate-screen history may be unavailable/);
+  assert.match(view.note, /^History read\.$/);
 });
 
 test("History coalesces duplicate requests and runs after an in-flight screen read", async () => {
@@ -999,7 +999,7 @@ test("History coalesces duplicate requests and runs after an in-flight screen re
   assert.equal(view.model.current.selected, null, "history did not confirm the screen candidate");
   await confirmScreen(view, state, "ABC-1");
   assert.equal(view.model.current.selected, "ABC-1");
-  assert.match(view.note, /alternate-screen history may be unavailable/);
+  assert.match(view.note, /^History read\.$/);
   assert.equal(state.reads.length, 3);
 });
 

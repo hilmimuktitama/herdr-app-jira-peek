@@ -79,7 +79,8 @@ Pinned by `tests/model.test.js`: "JP-002: a new key settles only on a second obs
 ### JP-003 — Scan screen and Read history
 
 Options offers deliberate screen scanning and up to 200 history lines. History never scrolls or sends input and may be absent on
-alternate screens. Manual scans work when automatic scanning is off; an explicit scan queues behind an in-flight read.
+alternate screens. Manual scans work when automatic scanning is off; an explicit scan queues behind an in-flight read. Toasts stay
+short: `Reading history…` (also while queued), `History read.` and `No history available.`
 
 Pinned by `tests/controller.test.js`: "queued History and screen reads serialize without losing the fresh screen".
 
@@ -128,7 +129,9 @@ keys".
 Forget only this terminal's keys, query, unread state and issue pin. Keep Following/Paused, Keep this terminal, other
 sources, settings and disk caches. A fresh post-clear complete screen sets the suppression baseline: visible keys stay
 ignored until seen absent and then reappearing. Incomplete or over-200-key baselines wait for a smaller complete screen.
-Explicit Scan screen, history and lookup can restore old keys. Pre-clear responses are rejected without freeing their
+Explicit Scan screen, history and lookup can restore old keys. While the baseline reads, the empty list titles itself `Clearing list…`
+with no second line; a busy or failed read says `Screen too busy. Use Read history or enter a key.` or `Couldn’t read the screen. Scan again.`
+Pre-clear responses are rejected without freeing their
 occupied request slots early. The header More menu offers the same **Clear list** with one shared handler and
 availability; it is absent for My work, Search, manual lookup, demo and panels without a terminal source.
 
@@ -144,7 +147,9 @@ nonmatching pin stays saved without bypassing the filter. Arrows and clicks prev
 Reopening keeps query and position. A filtered-out selection cannot own copy/open/refresh or hidden body requests. Unread,
 pin-return and direct-lookup entry can read outside the saved query.
 
-Show No matches for an empty result, even for a valid issue key, with no lookup prompt. Keep loading, failed and unavailable
+Show No matches for an empty result, even for a valid issue key, with no lookup prompt. Terminal empty states keep a title and at most
+one short line that adds something the title does not (`Keys from this terminal appear here.`, `Enter a key or scan the screen.`,
+`Focus a terminal or enter a key.`, `Try another filter or enter a key.`, `Scan screen or Read history to restore.`). Keep loading, failed and unavailable
 titles distinct; missing metadata does not prove an issue is absent. Idle rows say Select to load and never imply a running
 request. Row actions keep preview, query and unread state.
 
@@ -185,7 +190,10 @@ Reader. Show the selected issue's identity, title, complete bounded description 
 but never borrows another issue's description. The identity/status/actions row stays fixed; the reader scrolls title, freshness,
 body, configured header fields, then Details, and restores its offset across Options/Help/Fields when the host has
 `ScrollHandle`. Status is a soft chip: a 16% tint of the host theme role behind a dot and a foreground sentence-case label, never a
-hardcoded brand colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue.
+hardcoded brand colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue. A muted
+note above the body says `Shortened.` or `Partly shown.` (unsupported content wins; one note, never both). A selection outside the
+filter paints only `Outside filter` (or `No matches`) and **Clear filter**. With a list but no selection, a Paused reader says
+`Paused` and `Select an issue or press F.`; collections and Following say `Select an issue`.
 
 The header **More** card sits in a full-width row inside a backdrop that starts at the header's bottom edge, right-aligned under
 the ellipsis. It stops its own presses; a press outside or Escape dismisses it. The backdrop never covers the header, and the
@@ -209,7 +217,8 @@ Pinned by `tests/presentation.test.js`: "statusColor separates progress, review 
 
 Reader disclosures use flush rows: label and expanded content share the reader gutter. A shortcut hint is a boxed keycap
 (`C`, `D`; `L` for Linked Issues). Details is the reader's last section, after the body and header-field grid; it shows
-configured secondary fields and fetch information, and Comments shows discussion. Both pause Follow, survive a same-issue
+configured secondary fields only (the fetch time lives once, under the title, and Details adds no second row or gap), and Comments shows discussion.
+A partial Comments list adds one muted line: `More in Jira.`, or `M comments in Jira.` when none loaded. Both pause Follow, survive a same-issue
 refresh, and reset for another issue or source. C/D/L respect visibility and placement and reveal and focus the disclosure on
 capable hosts. The description stays readable while comments load, are empty or fail. Linked Issues (JP-024) starts open and
 closes first on Escape.
@@ -225,7 +234,7 @@ pin detour. Held browser chords never open repeated tabs.
 
 Queued selected-issue actions keep their lease: a change of selection, filter eligibility, source, connection or auxiliary screen rejects them with visible feedback, never a silent drop. Explicit row actions validate the clicked key against current rows and the allowlist.
 
-Copy issue as Markdown is JP-041. When the host reports selected reader text (not Card or Guard), the toast offers **Copy quote (KEY)** (`> ...` blockquote plus `(KEY)`). A row context menu acts on that row without changing selection or Follow, under the same lease checks.
+Copy as Markdown is JP-041. When the host reports selected reader text (not Card or Guard), the toast offers **Copy quote (KEY)** (`> ...` blockquote plus `(KEY)`). A row context menu acts on that row without changing selection or Follow, under the same lease checks.
 
 Pinned by `tests/view.test.js`: "stale reader copy, open and refresh handlers report the changed issue without
 retargeting".
@@ -267,9 +276,10 @@ Pinned by `tests/view.test.js`: "pane entry focuses the visible list, filter, or
 ### JP-015 — Options, Help and form navigation
 
 Options and general Help are sibling screens; the **Back arrow** returns directly to the retained reader/filter.
-Options carries the stable action inventory: Copy issue as Markdown, Keep this terminal, Scan screen, Read history,
+Options carries the stable action inventory: Copy as Markdown, Keep this terminal, Scan screen, Read history,
 Clear list, Auto-refresh issue, Fields, Connection and Help. Other actions stay in the reader and rows. The header More
-menu closes only on presses outside its card, so Clear list and Options always receive their click.
+menu closes only on presses outside its card, so Clear list and Options always receive their click. Outside Terminal, a muted
+`Terminal only` note sits above the terminal rows.
 
 Below Help, a quiet footer reads `Jira Peek <version>` with a **What’s new ↗** link (Options only, never sticky). The
 version is read locally from the installed `mod.json`, and a missing or non-`x.y.z[-suffix]` value hides the whole footer. The link
@@ -281,7 +291,7 @@ Below the version row, a muted plain-text line `Update available: <latest>` show
 than the same `x.y.z`. The line is not a link, action or focus stop, and nothing checks for updates automatically. A missing,
 malformed or non-strict file, or demo mode, hides it.
 
-Help opens collapsed with labelled groups. **? Keys** leads with daily keys and puts the rest under More shortcuts, including copy-safety guidance; More shortcuts reads the live Herdr binding list, and hosts without the keys API omit it. Form Help keeps drafts. Delayed callbacks never focus covered or unmounted inputs, and reader shortcuts never act behind auxiliary screens.
+Help opens collapsed with labelled groups. Each row is one short sentence that does not restate a visible label; the shortcut list has no footer note and the macOS pane chord lives in Keyboard browsing. **? Keys** leads with daily keys and puts the rest under More shortcuts, including copy-safety guidance; More shortcuts reads the live Herdr binding list, and hosts without the keys API omit it. Form Help keeps drafts. Delayed callbacks never focus covered or unmounted inputs, and reader shortcuts never act behind auxiliary screens.
 
 Connection entry focuses the header Back. Set up Jira promotes Cancel, **Test & save**, Retry and **Help** into the shared header
 row. A busy form keeps root focus and cannot be dismissed.
@@ -343,7 +353,9 @@ Code: [Rust setup](../rust-backend/src/setup.rs), [config parser](../rust-backen
 
 ### JP-021 — Set up Jira and Test & save
 
-Accept Jira Cloud site, email, projects, masked token and optional scoped-token Cloud ID, and offer the fixed API-token guide.
+Accept Jira Cloud site, email, projects, masked token and optional scoped-token Cloud ID, and offer the fixed API-token guide. The
+form intro stays `Your token is saved in a private local file.` The permission requirements show only in the error and Help; the
+Cloud ID field appears with the Scoped token toggle, so no note repeats it.
 Validate destinations and run a read-only account check before activating a private managed connection. Reject redirects and
 unsupported destinations. Failed verification keeps the previous connection; tokens are never prefilled and must be re-entered
 to retry. Cancel discards unsaved values; a busy transaction blocks duplicate saves and cancellation. An account check does not
@@ -383,12 +395,12 @@ known custom IDs, up to 32 unique fields; comments cannot occupy Header; no site
 discards; Reset restores configured defaults in the draft. Zero/false values, custom labels and explicit placement are preserved,
 and layout changes never edit Jira screens. `issuelinks` (Linked Issues) is
 optional: Add/Find near the top of Fields adds one draft entry at the end of Body or focuses the existing entry. Header is rejected
-for it, with an explanation, and the last valid layout stays.
+for it, with an explanation, and the last valid layout stays. Fields has no intro sentence; the first control is Add/Find Linked Issues.
 
 Linked Issues groups relationships by type identity and direction, in Jira's label and first-seen order. Each row has an eligible key button, a status (the shared 7px role dot, hollow for Done, beside a muted label; no chip, because link rows are dense) and a selectable summary; out-of-project keys stay text with an explanation. Keys open Jira from the configured origin, never follow embedded URLs, and never change the parent's selection, filter, pin or unread state; parent, source, connection and relationship are revalidated first. Stock herdr-app 0.1.15 does not forward the script Accordion trigger label/focus handle, so use named keyboard-operable Buttons and do not claim a native expanded-state attribute. Expanding never fetches, and Escape closes the disclosure before Details.
 
 Missing or null data is unavailable; an explicit empty array is empty. Counts are retained relationships, not Jira totals. Copy is terse: the header reads `Linked Issues (N)`, or `(N+)` when
-shortened with a "More links in Jira." note; more than 5 rows show one `Show all N` button; empty data reads "No linked issues". Never
+shortened with a "More links in Jira." note; more than 5 rows show one `Show all N` button; empty data reads "No linked issues"; unavailable data shows a plain `Linked Issues` header (no count) and `Unavailable` (the bridge and Markdown copy use the same word); dropped records add `Some links hidden.`. Never
 fetch more linked issues; remote and web links are excluded. Limits: [SECURITY.md](../SECURITY.md).
 
 Pinned by `tests/field-layout.test.js`: "Linked Issues has shared placement validation and honest empty/unavailable states". `tests/view.test.js`: "linked key opens validated Jira URL without changing parent state and rejects stale memberships"; "linked rows pair status with the shared quiet dot, not the reader chip".
@@ -433,7 +445,7 @@ Pinned by `tests/controller.test.js`: "Refresh retires pending comments before b
 
 ### JP-028 — Manual refresh, failure and retry
 
-The compact Refresh button follows the freshness label; loading, debounce, queued work and cooldown show once in that label. Keep
+The compact Refresh button follows the freshness label; loading, debounce, queued work and cooldown show once in that label (`Loading issue…`, `Refreshing…`, `Queued…`, `Waiting to retry…`). Keep
 errors and Retry separate, keep known titles and loaded bodies, and never replace unavailable details with endless loading.
 Refresh forces a request for the actionable issue; a failed refresh keeps its last good content and fetch time with Retry. Passive
 failures use bounded cooldown, not repeated scans or authentication; deliberate selection and manual retry can recover.
@@ -455,7 +467,7 @@ Pinned by `tests/view.test.js`: "idle expiry is local across two panels; remote 
 
 ### JP-030 — Fetch time and date presentation
 
-Show the payload's fetch time beside Refresh, including cache hits. Durable payloads keep their file modification time; TTL-zero
+Show the payload's fetch time beside Refresh, including cache hits. Open Details never repeats it. Durable payloads keep their file modification time; TTL-zero
 responses use in-memory receipt time. While progress replaces the visible time, keep the last successful time in the tooltip and
 accessible label, then restore it. Never invent a time for an unloaded issue; keep it on refresh failure. Compact layouts keep the
 complete date and UTC time visible (`Fetched {date} · {HH:mm} UTC`, dropping `Fetched` when narrow); the tooltip, accessible name
@@ -527,9 +539,9 @@ Pinned by `tests/setup_test.py`: `test_save_verifies_then_activates_compatible_c
 
 ## Clipboard output
 
-### JP-041 — Copy issue as Markdown
+### JP-041 — Copy as Markdown
 
-Options → **Copy issue as Markdown** and the `copy-issue` command copy the viewed issue from already-loaded data: validated key
+Options → **Copy as Markdown** and the `copy-issue` command copy the viewed issue from already-loaded data: validated key
 and URL, fetch time when known, Header fields, Body sections, a Details block when configured and non-empty (even if closed), and
 configured comments. Hidden fields and empty non-comment values are excluded. Loaded comments are included without opening the disclosure; other comment states get an honest note. Copy
 never starts a Jira request or comment load. The output is an unescaped Markdown wrapper around the plain-text projection, so a
@@ -545,7 +557,7 @@ values, freshness, issue rows, Help/Options/forms and collapsed or Hidden conten
 the logical issue selection; starting it pauses Follow and never changes source or issue. Reader shortcuts, Escape/back, the footer
 hint and the single reader focus ring stay active during selection, and Tab adds no text-block stops. Cmd/Ctrl+C copies the visible
 selection through the host. With `TextView.on_selection_change`, tracked text on the current issue (not Card or Guard) also shows
-**Copy quote (KEY)** in the reader toast (JP-012). Selection copy is silent and separate from Y, Shift+Y and Copy issue as Markdown.
+**Copy quote (KEY)** in the reader toast (JP-012). Selection copy is silent and separate from Y, Shift+Y and Copy as Markdown.
 
 Reader text is escaped into a plain-text HTML document; issue content never becomes Markdown, links, images or markup. A projected heading (its text over the `────────` rule) draws as one plain line directly above its section, without the rule or blank line; a standalone divider stays literal. It lays out as proportional prose and never `<pre>`, because herdr-app 0.1.19+ draws `<pre>` as a grey monospace block. A native Cmd+C copies the `&nbsp;` used for indentation as U+00A0 and the host cannot normalize it, so `&nbsp;` is limited to indentation and multi-space runs. State identity is scoped to connection epoch, source, issue and field, so a new issue never reuses another issue's parsed text. Cross-field, keyboard-caret and screen-reader selection are not promised.
 
@@ -669,10 +681,10 @@ All sources share Terminal's toolbar, input, list and reader positions. **Issues
 its right-hand action is Follow for Terminal, **Refresh My work** for My work and **Search Jira** for Search. Terminal and My work
 use **Filter issues** locally. Search replaces it with **Search Jira…**: Enter or the toolbar magnifier submits words or an issue
 key to Jira. Search has no local filter or mode switch, and typing or clearing its draft leaves submitted results intact until the
-next explicit search. Collection status, **Cancel**, **Retry** and **Load more** occupy the existing bottom strip, so loading and
+next explicit search. Collection status, **Cancel**, **Retry** and **Load more** occupy the existing bottom strip (the Issues header owns the count, so the strip never repeats `N loaded`; it says `Partial` or `Partial · limit reached`, or feedback the empty body is not already showing, and otherwise holds one blank line so its height matches every other state), so loading and
 pagination never move the toolbar or reader. Load more uses the submitted query, not the draft.
 
-Refreshing My work keeps an open reader through loading and success if its issue stays in the page. Failure or cancellation keeps the reader; if the issue left the page, the list returns without selecting another issue, and focus moves only if the removed reader owned it. A recoverable failure with retained results shows **May be stale** and **Retry** in the footer. Empty states distinguish a new search, searching, no matches and an empty page with more pages. Source switching restores the source's view, selection, loaded pages, filter and Search draft.
+Refreshing My work keeps an open reader through loading and success if its issue stays in the page. Failure or cancellation keeps the reader; if the issue left the page, the list returns without selecting another issue, and focus moves only if the removed reader owned it. A recoverable failure with retained results shows **May be stale** and **Retry** in the footer. Empty states distinguish a new search (`Search by words or key`), searching (`Searching…` once), no matches and an empty page with more pages, with at most one short line each. A rate limit says `Retry in N min.` (rounded up; `Retry shortly.` when past or unparseable); unsupported discovery says it is not available for this connection. Source switching restores the source's view, selection, loaded pages, filter and Search draft.
 
 My work and Search own separate collection models, with no terminal address and no terminal-session eviction slot. My work loads
 unresolved assigned issues on first deliberate entry. Search keeps its draft apart from the submitted phrase or key. REST enhanced search uses generated JQL intersected with configured projects and validates every returned key (JP-022, JP-035).

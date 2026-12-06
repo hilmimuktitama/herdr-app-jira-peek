@@ -234,9 +234,9 @@ export function linkedIssueText(data) {
     groups.get(id).rows.push(`${row.key}${row.summary ? ` — ${row.summary}` : ""}${row.status ? ` [${row.status}]` : ""}`);
   }
   const text = [...groups.values()].map(group => `${group.label}\n${group.rows.join("\n")}`);
-  if (data.state !== "available") text.push("Linked issue data unavailable");
+  if (data.state !== "available") text.push("Unavailable");
   else if (!data.records.length && !data.malformed) text.push("No linked issues");
-  if (data.malformed) text.push("Some links could not be shown.");
+  if (data.malformed) text.push("Some links hidden.");
   if (data.truncated) text.push("More links in Jira.");
   return text.join("\n\n");
 }
@@ -792,10 +792,10 @@ export class PeekModel {
   rowPlaceholder(key, loading = false) {
     if (this.metadata.has(key)) return "No title";
     if (loading) return "Loading title…";
-    if (this.denied.has(key)) return "Title unavailable · check access";
-    if (this.failures.has(key)) return "Issue failed to load · Refresh to retry";
-    return ({ loading: "Loading title…", omitted: "Title unavailable", failed: "Title failed to load · preview to retry",
-      denied: "Title unavailable · check access" })[this.rowStates.get(key)?.status] || "Select to load";
+    if (this.denied.has(key)) return "No access";
+    if (this.failures.has(key)) return "Failed · Refresh";
+    return ({ loading: "Loading title…", omitted: "Title unavailable", failed: "Failed · Preview",
+      denied: "No access" })[this.rowStates.get(key)?.status] || "Select to load";
   }
   prune() {
     this.syncPresentations();
