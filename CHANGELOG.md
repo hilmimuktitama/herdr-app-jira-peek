@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Reader polish: status shows as a soft chip tinted from the host theme role,
+  with a foreground label, so it reads at a glance with higher contrast.
+  Projected Jira headings drop their rule line and blank gap and sit on their
+  section. The reader title tightens its leading, and linked issues pair
+  status with the shared role dot. No setting or geometry changes.
+
 - Options shows a quiet `Update available: <version>` line when the last
   `manage update` or `update --check` found a newer numbered release. It reads a
   local cache in `data/jira-peek/latest-release.json`, makes no network call and
