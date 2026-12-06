@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.21.0 experimental — 2026-12-07
+
 - Optional Attachments field: add `attachment` in Fields to list each file's
   name and size in Details. Peek never downloads or previews files and drops
   attachment URLs, IDs and authors; Open in Jira shows a file.
@@ -12,7 +14,6 @@
   `Unavailable`, `Terminal only`). The action is now `Copy as Markdown`
   everywhere, rate limits say `Retry in N min.`, and screen-read messages
   drop "baseline". Errors keep their recovery action. No setting changes.
-
 - Reader polish: status shows as a soft chip tinted from the host theme role,
   with a foreground label, so it reads at a glance with higher contrast.
   Projected Jira headings drop their rule line and blank gap and sit on their
@@ -20,17 +21,14 @@
   status with the shared role dot. Linked Issues copy is terse: `Linked Issues (2)`,
   `Show all 12` and "No linked issues", without "returned". No setting or
   geometry changes.
-
 - Options shows a quiet `Update available: <version>` line when the last
   `manage update` or `update --check` found a newer numbered release. It reads a
   local cache in `data/jira-peek/latest-release.json`, makes no network call and
   adds no setting.
-
 - In-place update is guaranteed from 0.12.0 and later. Python-era installs
   (0.11.0 and earlier) must reinstall from the complete source; the legacy
   Python files stay in the tree. `MIN_UPDATE_FROM` in `scripts/release.py` sets
   the floor, the update-compatibility test enforces it, and release notes state it.
-
 - AGENTS.md now holds only the rules no check can enforce. RELEASING, CI,
   reliability, screenshot and runtime docs point to `verify.py --release
   --list`, `ci.yml` and `--help` output instead of restating them.
