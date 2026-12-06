@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.22.0 experimental — 2026-12-07
+
 - The generated toolbar toggle now matches the host's own panel buttons
   (Files, Changes): same size instead of the UI font size, and a Peek icon
   before the label (label hidden with a tooltip when the host hides panel
