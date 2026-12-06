@@ -66,7 +66,7 @@ and prints manual guidance; use the steps below.
 For 0.12.0 and newer, use `runtime/jira-peek-bridge manage integration diagnose`
 and `repair` as described in
 [MAINTENANCE](MAINTENANCE.md#repair-the-toolbar). The Python-era flags below
-remain for updates from 0.11.0 and earlier. The examples use fictional layout
+stay for 0.11.0 and earlier, best effort only; reinstall is the supported path. The examples use fictional layout
 names.
 
 ```sh

@@ -391,6 +391,7 @@ class ManagementTests(unittest.TestCase):
         self.assertIn('selected release: ' + NEXT_VERSION, result.stdout)
         self.assertIn('could not record', result.stderr)
         self.assertTrue(cache.is_dir())
+        self.assertEqual([], [p.name for p in cache.parent.glob('.tmp*')])
 
     def test_rust_updater_tag_source_and_git_failures_preserve_bundle(self):
         env, plan, log, release = self.updater_fixture()

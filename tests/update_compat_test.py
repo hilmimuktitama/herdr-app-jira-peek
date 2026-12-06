@@ -220,6 +220,12 @@ class UpdateCompatTests(unittest.TestCase):
         if missing:
             warnings.warn("Python-era (not guaranteed) files missing: " + ", ".join(missing))
 
+    def test_kept_legacy_files_exist(self):
+        """Policy keeps these files even below MIN_UPDATE_FROM; deleting one needs a user decision."""
+        kept = ("rust-backend/build.rs", "scripts/install-app.py",
+                "scripts/runtime-bundle.py", "scripts/update-app.py")
+        self.assertEqual([], [name for name in kept if not (ROOT / name).is_file()])
+
     def test_frozen_files_exist(self):
         """Every file a guaranteed updater (>= MIN_UPDATE_FROM) reads must exist in this tree."""
         missing = sorted({name for name in frozen_files(load_snapshot())
