@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.22.1 experimental — 2026-12-07
+
 - Fix updating from 0.21.0 to 0.22.0. An installed updater only accepts a source
   whose `mods/jira-peek` files equal the list compiled into that updater, and
   0.22.0 added `icons/branch.svg` and `icons/peek.svg`. The 0.21.0 updater
