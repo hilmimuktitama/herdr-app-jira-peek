@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The feature dictionary keeps the product contract and drops what code and
+  tests already own (about 109 KB to 61 KB). Each pinned rule names its test;
+  every JP heading and anchor is unchanged.
 - `scripts/doc-lint.py` runs in every `verify.py` tier. It checks Markdown links
   and anchors, current-version labels, herdr-app naming, feature dictionary IDs
   and private data in tracked and new files. The pre-push hook also refuses to
