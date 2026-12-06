@@ -53,7 +53,7 @@ checkout as `config.sh`. For TWG, set `JIRA_BACKEND='twg'` and `JIRA_SITE`, then
 run `twg setup`. For REST, set `JIRA_BACKEND='rest'` and an absolute private
 `JIRA_NETRC_FILE` (mode 400/600). Both need `JIRA_BASE` and `JIRA_PROJECTS`;
 scoped REST gateways also need `JIRA_CLOUD_ID`. See the
-[agent guide](AGENT-GUIDE.md#connection-and-data-settings) for all variables and
+[agent guide](AGENT-GUIDE.md#connection-and-data-settings) for the setting names and
 [SECURITY.md](../SECURITY.md) for external-origin checks. Keep credentials outside
 the checkout. **Reconnect** reloads the chosen configuration.
 

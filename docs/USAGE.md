@@ -16,11 +16,8 @@ and validation. Windows is unsupported. The setup form supports Jira Cloud on
 `*.atlassian.net`, not Server/Data Center.
 
 Keyboard entry through the host's pane navigation needs **herdr-app 0.1.12 or
-newer**. Peek detects **0.1.16–0.1.18** host contracts at runtime (native
-checker, window activity, cancellable folder watches, bridge timeouts, reader
-scroll tracking, GPU loading animations, selection-change hooks, agent status
-chips and Command Palette entries); older hosts keep their previous behavior.
-The installation floor remains 0.1.10.
+newer**. Peek detects newer host features (**0.1.16–0.1.18**) at runtime; older
+hosts keep their previous behavior. The installation floor remains 0.1.10.
 
 `manage doctor` stays offline and does not check Jira credentials or fetch
 binaries. Installation checks the matching assets' manifest, source identity,
@@ -33,10 +30,9 @@ needed for a release.
 mod code with your user-account access, so it is not a sandbox or security audit.
 Install only source you trust.
 
-`--attach` creates a personal `main-jira-peek` layout and `tabs-jira-peek` toolbar
-with a **Jira Peek** toggle beside Files/Changes. It preserves shipped layouts and
-shortcuts, and refuses conflicting personal edits. Select the printed layout (or
-use Herdr's Layout menu).
+`--attach` creates a personal layout and toolbar with a **Jira Peek** toggle
+beside Files/Changes. Select the printed layout (or use Herdr's Layout menu).
+Details and conflict handling are in the [toolbar guide](PANEL-INTEGRATION.md).
 
 Install from the complete source, rather than copying `mods/jira-peek` alone. The
 default app home is `~/.config/herdr-app`. For a custom home or layout, use
@@ -99,12 +95,9 @@ You can also enter an allowlisted key or same-site Jira browse URL. When
 Terminal has no detected keys yet, an inline **Scan screen** button appears in
 the empty list when terminal scanning is available.
 
-Rows and the reader show status as a small colour dot plus a muted sentence-case
-label such as **In progress**, not coloured text. Progress is blue, review and
-testing are amber, and blocked uses the blocked colour. Every Done-group status
-(done, closed, resolved) is a hollow ring in the theme's success colour, or in its
-done colour when the theme has no success role. Each full row adds a quiet
-assignee · updated line under the summary, and short Split rows keep two lines.
+Rows and the reader show status as a small colour dot plus a muted label such as
+**In progress**. A Done-group status (done, closed, resolved) is a hollow ring.
+Each full row adds a quiet assignee · updated line under the summary.
 In Stack, the selected row keeps its Copy/Pin buttons visible while unselected
 rows show them on hover; **right-click** any visible row in Stack or Split for a
 context menu (**Copy key**, **Copy link**, **Copy as Markdown**, **Pin/Unpin**,
@@ -139,16 +132,13 @@ Stack paints a clipped slice of the next row as a scroll cue. The size stays for
 this panel session. Fewer filtered matches shrink it temporarily; clearing the
 filter restores your size.
 
-Split has no grip and budgets six rows (two in short chrome), and the list never
-paints a horizontal scrollbar. Peek picks **Stack**, **Split**, **Card** or
-**Guard** from the width and height the host gives it. A short Stack moves the
-selected key into the header when the title hides. Short Split shows two complete
-48px rows plus a clipped next row as a scroll cue; under 26u height it uses a 28px
-footer with a 20px reader title and 14px body, and Issues folded into the title
-row. Card falls back to assignee, priority and updated when no other header fields
-are configured, keeps a 16px inset, puts Open, Copy key and Pin in one row with
-only one primary action, and labels a configured date such as **Updated 31 Oct
-2026**. See [presentation modes](AGENT-GUIDE.md#presentation-modes).
+Peek picks **Stack**, **Split**, **Card** or **Guard** from the width and height
+the host gives it, not from where the panel is docked. Split has no grip. A short
+Stack moves the selected key into the header when the title hides. Card is a
+single-issue summary with one primary action, and Guard is a count with a resize
+hint. The thresholds are in
+[JP-045](FEATURE-DICTIONARY.md#jp-045--responsive-presentation-modes); placement
+recipes are in the [toolbar guide](PANEL-INTEGRATION.md#placement-recipes).
 
 ## Copy or pin
 
@@ -289,11 +279,9 @@ restoration across unmounts is not guaranteed. Terminal-only actions remain unav
 sources. Existing `search` focuses the visible filter or Search field; `back`
 additionally returns a remote reader to results.
 
-Cancel and source/query changes retire pending results. Requests retain their
-occupied slots until completion; selected details have priority within the shared
-two-slot budget. Collection failures do not revoke unrelated issue access. Refresh
-failures retain loaded results with a stale message. Authentication loss clears
-connection state. Rate limiting reports a retry time and blocks collection
+Cancel and source/query changes retire pending results. Collection failures do not
+revoke unrelated issue access. Refresh failures retain loaded results with a stale
+message. Authentication loss clears connection state. Rate limiting reports a retry time and blocks collection
 submission until that time, including queued work after source switching or
 Cancel. Late rate limits from an older connection are ignored. There is no
 automatic collection retry or polling.
@@ -303,17 +291,16 @@ existing issue-reading capability; they do not gain a search transport or silent
 switch backends. Explicit search text and generated scoped queries go to Jira only
 on deliberate submission/entry. Terminal content never becomes a remote query.
 Collection pages are session memory only, with no persistent search cache.
-Collection Refresh updates row titles/statuses and local filtering independently of
-retained reader bodies. A late issue denial still retires that issue across
-retained sources within the same connection; stale connection results are ignored.
+A late issue denial retires that issue across retained sources within the same
+connection; stale connection results are ignored. Source behavior is specified in
+[JP-043](FEATURE-DICTIONARY.md#jp-043--my-work-and-explicit-jira-search) and
+[JP-044](FEATURE-DICTIONARY.md#jp-044--source-reader-and-back).
 
-Configure source shortcuts in Herdr's personal `keys.json` using the optional
-[bindings example](../keys.json): **Alt+1** → Terminal, **Alt+2** → My work,
-**Alt+3** → Search Jira, scoped to `mod:jira-peek`. Replace those chords to suit
-your preferences. Installation does not overwrite personal shortcuts. These
-commands select a source while Peek owns focus; they do not open a hidden panel.
-They preserve drafts and views, and leave auxiliary screens untouched. Existing
-`jira-peek.search` continues to focus the local results filter.
+Optional source shortcuts (**Alt+1** Terminal, **Alt+2** My work, **Alt+3** Search
+Jira) are in the [bindings example](../keys.json), scoped to `mod:jira-peek`.
+They select a source while Peek owns focus, keep drafts and views, and do not
+open a hidden panel. Replace the chords to suit you; installation never changes
+your shortcuts.
 
 The bottom of **Options** shows the installed Jira Peek version and a **What’s
 new** link that opens that version's release notes in your browser.

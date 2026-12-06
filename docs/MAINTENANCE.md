@@ -4,37 +4,11 @@ This page holds the update, rollback, repair, cache, and uninstall details kept
 out of the main README. The [README](../README.md) covers installation and daily
 use.
 
-## Rust maintenance (0.12.0+)
-
-Version 0.12.0 uses the bundled executable for maintenance. For 0.11.0 and
-earlier, use the [older-installation transition](#older-installations).
-
-```sh
-# Run from the installed mods/jira-peek directory.
-runtime/jira-peek-bridge manage update --check
-runtime/jira-peek-bridge manage update
-runtime/jira-peek-bridge manage rollback .jira-peek-backup-012345abcdef --check
-runtime/jira-peek-bridge manage integration diagnose
-runtime/jira-peek-bridge manage integration repair --layout main
-```
-
-These REST lifecycle commands and in-app setup need no Python, jq, curl CLI or
-external SHA tooling. Git is required for release updates; rollback and repair
-work offline. `--app-home` overrides the installed executable's own home.
-Explicit downgrades require both `--version VERSION` and `--allow-downgrade`.
-Preserve a compatible newer executable or source package before restoring an
-older bundle that lacks these commands. Current builds retain historical helper
-files for compatibility; their older entry points keep their own dependencies.
-
-The panel's Clear cache action remains preferred. Low-level maintenance can use
-`runtime/jira-peek-bridge manage clear-cache --state-dir ABSOLUTE_NAMESPACE`
-for one initialized connection directory below `state/connections`; the shared
-state root is refused. It preserves other state and retires in-flight reads,
-including when no disk cache exists. See [runtime details](../rust-backend/README.md).
-
 ## Update
 
-From the installed `mods/jira-peek` directory:
+Version 0.12.0 and newer use the bundled executable. For 0.11.0 and earlier,
+use the [older-installation transition](#older-installations). From the
+installed `mods/jira-peek` directory:
 
 ```sh
 runtime/jira-peek-bridge manage update --check  # report availability
@@ -48,12 +22,19 @@ Without changing directories:
 ```
 
 The installed executable targets its own app home; `--app-home` overrides it.
-The updater needs Git. It selects the highest numbered release tag (including
-GitHub prereleases), validates the source/assets and runs the native checker
-before replacement. A release update may prepare `main-jira-peek` without
-switching to it; select the printed layout once. These checks do not establish
-release signatures or a security audit. `--version VERSION` selects a numbered
-release; a downgrade also requires `--allow-downgrade`.
+`manage --help` lists the lifecycle commands and options.
+
+- The updater needs Git. It selects the highest numbered release tag
+  (including GitHub prereleases), validates the source and assets, and runs the
+  native checker before replacement. These checks are not a release signature
+  or a security audit.
+- `--version VERSION` selects a numbered release. A downgrade also needs
+  `--allow-downgrade`. Keep a compatible newer executable or source package
+  before restoring a bundle that lacks these commands.
+- A release update may prepare `main-jira-peek` without switching to it; select
+  the printed layout once.
+- REST lifecycle commands and in-app setup need no Python, jq, curl CLI or
+  external SHA tooling. Rollback and repair work offline.
 
 **Same-version private preview?** Availability checks cannot distinguish it.
 Use the complete new release package and its Rust
@@ -65,7 +46,8 @@ unmanaged files, apart from Herdr's generated editor files. If an interrupted
 replacement leaves the active bundle missing, rerunning the source installer
 with `--update` can restore the recorded backup when it validates. If recovery
 fails, inspect the reported state before retrying. Availability checks do not
-perform recovery. No background updater is installed.
+perform recovery. No background updater is installed. Runtime internals are in
+the [runtime guide](../rust-backend/README.md).
 
 ## Rollback
 
@@ -92,22 +74,24 @@ runtime/jira-peek-bridge manage integration repair --layout YOUR_LAYOUT
 ```
 
 Diagnosis without a layout inspects the active layout; repair defaults to `main`.
-Pass the original source layout, not its generated copy. It reports managed,
-personal or missing configuration. A generated personal copy with preserved
-edits is not treated as broken; the output also names its recorded stock origin
-and the current `herdr-app` version. Repair preserves conflicting personal files, changes nothing and
-returns `personal_integration_detected`. Select the printed layout when repair
-succeeds. Fresh installs and Python updates include the guide at
-`mods/jira-peek/docs/PANEL-INTEGRATION.md`; the [online copy](PANEL-INTEGRATION.md)
-is a fallback. A Rust update run by a pre-docs lifecycle may omit the installed
-file, so use the online copy until a later source-based install. `manage --help`
-lists lifecycle commands and options.
+Pass the original source layout, not its generated copy. Output reports managed,
+personal or missing configuration, and names a generated copy's recorded stock
+origin beside the current `herdr-app` version. Repair preserves conflicting
+personal files, changes nothing and returns `personal_integration_detected`.
+Select the printed layout when repair succeeds. Manual steps, compatible
+toolbars and the Python-era flags for 0.11.0 and earlier are in the
+[toolbar guide](PANEL-INTEGRATION.md). The installed copy is at
+`mods/jira-peek/docs/PANEL-INTEGRATION.md`; a Rust update run by a lifecycle that
+predates it may omit that file, so use the online copy.
 
 ## Cache
 
 Each configuration folder has its own disk cache and connection epoch.
 **Options → Connection → Clear cache** clears that folder's cache and panel
-memory, then reconnects; credentials and preferences remain. The former shared
+memory, then reconnects; credentials and preferences remain. Low-level
+maintenance can run `runtime/jira-peek-bridge manage clear-cache --state-dir
+ABSOLUTE_NAMESPACE` for one initialized directory below `state/connections`;
+it refuses the shared state root. The former shared
 cache under `data/jira-peek/state/cache` may retain issue data and is not removed
 automatically; close all copies before removing it. See
 [SECURITY.md](../SECURITY.md).

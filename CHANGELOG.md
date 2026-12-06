@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The installed agent guide keeps what an end user's agent needs: settings,
+  `config.sh` and `fields.json` rules, commands, verify steps and the read-only
+  workspace rules (about 69 KB to 20 KB). The usage, maintenance, connection
+  and panel docs each own one topic and drop repeated text.
 - The feature dictionary keeps the product contract and drops what code and
   tests already own (about 109 KB to 61 KB). Each pinned rule names its test;
   every JP heading and anchor is unchanged.
