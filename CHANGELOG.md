@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- In-place update is guaranteed from 0.12.0 and later. Python-era installs
+  (0.11.0 and earlier) must reinstall from the complete source; the legacy
+  Python files stay in the tree. `MIN_UPDATE_FROM` in `scripts/release.py` sets
+  the floor, the update-compatibility test enforces it, and release notes state it.
+
 - AGENTS.md now holds only the rules no check can enforce. RELEASING, CI,
   reliability, screenshot and runtime docs point to `verify.py --release
   --list`, `ci.yml` and `--help` output instead of restating them.

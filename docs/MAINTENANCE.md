@@ -6,8 +6,8 @@ use.
 
 ## Update
 
-Version 0.12.0 and newer use the bundled executable. For 0.11.0 and earlier,
-use the [older-installation transition](#older-installations). From the
+Version 0.12.0 and newer use the bundled executable and update in place. For
+0.11.0 and earlier, see [older installations](#older-installations). From the
 installed `mods/jira-peek` directory:
 
 ```sh
@@ -98,7 +98,9 @@ automatically; close all copies before removing it. See
 
 ## Older installations
 
-The Python helpers remain for upgrades from 0.11.0 and earlier. From the old
+Updating from 0.11.0 and earlier is no longer guaranteed. Reinstall with the
+install steps in the [usage guide](USAGE.md). The Python helpers remain and may
+still work. From the old
 installed mod directory, use `python3 runtime/update-app.py --check`, then
 `python3 runtime/update-app.py` when ready. From an old source checkout, use
 `python3 scripts/update-app.py`. This transition retains the old helper's Python,

@@ -16,7 +16,7 @@ Jira Peek {{VERSION}} is an experimental, AI-assisted release. Use with caution.
 
 ## Install or update
 
-Jira Peek requires **herdr-app {{HERDR_APP_MINIMUM}} or newer** and **herdr-core**'s `hc` on PATH. Terminal link previews require `herdr-app 0.1.17+`, and the agent state age requires `herdr-app 0.1.19+`; other host enhancements are feature-detected. Download the source and matching platform files for a new installation. Existing managed installations can use `runtime/jira-peek-bridge manage update --check` and then `runtime/jira-peek-bridge manage update` from the installed mod directory.
+Jira Peek requires **herdr-app {{HERDR_APP_MINIMUM}} or newer** and **herdr-core**'s `hc` on PATH. Terminal link previews require `herdr-app 0.1.17+`, and the agent state age requires `herdr-app 0.1.19+`; other host enhancements are feature-detected. Download the source and matching platform files for a new installation. Managed installations from {{MIN_UPDATE_FROM}} or newer can update in place with `runtime/jira-peek-bridge manage update --check` and then `runtime/jira-peek-bridge manage update` from the installed mod directory. Older installations reinstall with the install command.
 
 - [Installation and platform requirements](https://github.com/{{REPOSITORY}}/blob/{{TAG}}/README.md#install)
 - [Update and rollback](https://github.com/{{REPOSITORY}}/blob/{{TAG}}/docs/MAINTENANCE.md)

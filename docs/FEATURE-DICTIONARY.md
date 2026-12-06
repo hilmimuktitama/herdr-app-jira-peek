@@ -571,9 +571,9 @@ state are preserved and the previous full bundle is backed up. Refuse edited, un
 specified regular generated Herdr files as extras. Availability checks are read-only. Explicit versions and downgrades need their
 supported flags.
 
-The Rust installer freezes exact source profiles for the 24 numbered tags from 0.1.0 through 0.10.0; other versions use the current contract, and missing files never select an older profile. Unrecognized mod files are rejected before replacement. Every release keeps each file an older updater reads, because installed updaters build the new release's source tree (`tests/update_compat_test.py` guards frozen per-tag lists; regenerate with `--regenerate`). `rust-backend/build.rs` is intentionally empty because `source_digest` requires it.
+The Rust installer freezes exact source profiles for the 24 numbered tags from 0.1.0 through 0.10.0; other versions use the current contract, and missing files never select an older profile. Unrecognized mod files are rejected before replacement. Every release keeps each file an older updater reads, because installed updaters build the new release's source tree (`tests/update_compat_test.py` guards frozen per-tag lists; regenerate with `--regenerate`). `rust-backend/build.rs` is intentionally empty because `source_digest` requires it. In-place update is guaranteed from 0.12.0 and later (`MIN_UPDATE_FROM` in `scripts/release.py`); 0.11.0 and earlier reinstall from the complete source, and the legacy Python files stay. Raising the floor is a breaking change for the release notes.
 
-Pinned by `tests/management_test.py`: `test_frozen_profiles_match_all_locally_tagged_installer_inventories`. `tests/update_compat_test.py`: `test_source_digest_inputs_stay_required`.
+Pinned by `tests/management_test.py`: `test_frozen_profiles_match_all_locally_tagged_installer_inventories`. `tests/update_compat_test.py`: `test_source_digest_inputs_stay_required`, `test_policy_constant_matches_fixture`.
 
 ### JP-038 — Update integration, partial completion and rollback
 

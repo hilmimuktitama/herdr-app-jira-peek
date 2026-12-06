@@ -3,6 +3,7 @@
   "generations": [
     {
       "updater": "rust",
+      "guaranteed": true,
       "tags": [
         "v0.12.0",
         "v0.12.1",
@@ -59,6 +60,7 @@
     },
     {
       "updater": "rust",
+      "guaranteed": true,
       "tags": [
         "v0.13.3",
         "v0.13.4",
@@ -114,6 +116,7 @@
     },
     {
       "updater": "rust",
+      "guaranteed": true,
       "tags": [
         "v0.13.6",
         "v0.14.0",
@@ -177,6 +180,7 @@
     },
     {
       "updater": "python",
+      "guaranteed": false,
       "tags": [
         "v0.11.0"
       ],

@@ -125,6 +125,12 @@ repository and never publishes. Write the headline and resolve every TODO line
 with the checks you actually ran before you paste the text into the draft
 pre-release.
 
+Update-from policy: installed versions from `MIN_UPDATE_FROM` in
+`scripts/release.py` (now 0.12.0) and later must update to a new release.
+`tests/update_compat_test.py` enforces this. Older installs reinstall with the
+install command. Do not remove legacy files for this reason. Raising
+`MIN_UPDATE_FROM` is a breaking change: put it in the release notes.
+
 The updater selects numbered `vMAJOR.MINOR.PATCH` tags, including pre-releases;
 suffixed tags and branch tips are excluded. Version-only checks cannot identify
 a private preview that shares a public version; its first public upgrade uses

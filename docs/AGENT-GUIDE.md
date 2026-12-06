@@ -309,6 +309,7 @@ runtime/jira-peek-bridge manage integration diagnose
 ```
 
 Run `manage update` without `--check` only when the user asks for an update.
+Installs older than 0.12.0 do not update in place; reinstall them.
 Never discard local changes or reset credentials to make an update succeed.
 Supported settings survive managed updates. For new behavior beyond them,
 follow the host's personal-mod-copy workflow instead of editing managed files.
