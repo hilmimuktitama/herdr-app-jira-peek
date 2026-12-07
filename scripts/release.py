@@ -5,6 +5,7 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import importlib.util
 import re
 import subprocess
 import tempfile
@@ -147,6 +148,31 @@ def preflight(root, tag):
     return version
 
 
+_COMPAT = {}
+
+
+def update_compat(root):
+    """Load tests/update_compat_test.py, the single source of the updater snapshot logic."""
+    path = root / "tests/update_compat_test.py"
+    if path not in _COMPAT:
+        spec = importlib.util.spec_from_file_location("update_compat_test", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _COMPAT[path] = module
+    return _COMPAT[path]
+
+
+def updater_preflight(root, tag):
+    """Offline: check the updater snapshot and inventories as if `tag` already pointed at HEAD."""
+    compat = update_compat(root)
+    problems = compat.snapshot_problems(tag) + compat.inventory_problems(tag)
+    if problems:
+        raise ValueError(f"Updater compatibility would fail once {tag} exists (the pre-push hook "
+                         "would refuse the tag push). Fix before tagging; for a stale snapshot run "
+                         f"python3 tests/update_compat_test.py --regenerate --as-tag {tag} and commit it:\n  "
+                         + "\n  ".join(problems))
+
+
 def remote_repository(root):
     try:
         url = git(root, "remote", "get-url", "origin").strip()
@@ -176,7 +202,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--check", action="store_true", help="Check versions and release notes (the default)")
-    actions.add_argument("--preflight", action="store_true", help="Check the clean tree and unused tag, then print the manual commands")
+    actions.add_argument("--preflight", action="store_true", help="Check the clean tree, unused tag and updater snapshot (tag simulated at HEAD), then print the manual commands")
     actions.add_argument("--version", help="Bump both manifests and the bridge crate version, then promote Unreleased notes")
     actions.add_argument("--notes", nargs="?", const="", metavar="VERSION",
                          help="Write draft GitHub release notes for VERSION (default: current version); never publishes")
@@ -201,7 +227,9 @@ def main():
         elif args.preflight:
             if not args.tag:
                 raise ValueError("--preflight requires --tag")
-            print_preflight(args.tag, preflight(ROOT, args.tag), ROOT)
+            version = preflight(ROOT, args.tag)
+            updater_preflight(ROOT, args.tag)
+            print_preflight(args.tag, version, ROOT)
         else:
             tag = args.tag or (os.environ.get("GITHUB_REF_NAME") if os.environ.get("GITHUB_REF_TYPE") == "tag" else None)
             print("Release metadata OK: " + check(ROOT, tag))

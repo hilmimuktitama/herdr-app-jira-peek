@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("release", ROOT / "scripts/release.py")
@@ -174,6 +175,27 @@ class ReleaseTests(unittest.TestCase):
         subprocess.run([*GIT, "tag", "-d", "v0.1.0"], cwd=self.root, check=True, capture_output=True)
         with self.assertRaisesRegex(ValueError, "origin"):
             release.preflight(self.root, "v0.1.0")
+
+    def test_updater_preflight_uses_real_tree_with_simulated_tag(self):
+        compat = release.update_compat(ROOT)
+        if not compat.rust_tags():
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        release.updater_preflight(ROOT, "v0.99.0")  # unchanged file set passes
+
+        real = compat.tag_rust_files
+
+        def stale(tag, as_tag=None):
+            files = real(tag, as_tag)
+            return {**files, "scripts/fictional-new.sh": "fictional"} if files and tag == as_tag else files
+
+        with mock.patch.object(compat, "tag_rust_files", stale):
+            with self.assertRaisesRegex(ValueError, "--regenerate --as-tag v0.99.0"):
+                release.updater_preflight(ROOT, "v0.99.0")
+
+        extra = compat.source_bundle_files() | {"mods/jira-peek/fictional-new.js"}
+        with mock.patch.object(compat, "source_bundle_files", lambda: extra):
+            with self.assertRaisesRegex(ValueError, "compiled inventory differs"):
+                release.updater_preflight(ROOT, "v0.99.0")
 
     def test_preflight_prints_verify_tag_and_repository(self):
         subprocess.run([*GIT, "remote", "add", "origin", "https://github.com/fictional/repo.git"],

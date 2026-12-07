@@ -91,7 +91,10 @@ and documentation in both directions, and record native/platform gaps.
    and wait for all four CI targets (Linux/macOS, arm64/x86_64) on that exact commit.
    Only then run `python3 scripts/release.py --preflight --tag vX.Y.Z` from a
    clean worktree. It refuses an existing local or remote tag and prints the
-   manual tag, push and draft-release commands. Create the authorized numbered
+   manual tag, push and draft-release commands. It also checks, offline and
+   with `vX.Y.Z` simulated at HEAD, the updater snapshot and inventories; if
+   it reports a stale snapshot, run `python3 tests/update_compat_test.py
+   --regenerate --as-tag vX.Y.Z` and commit the result. Create the authorized numbered
    tag only after that preflight; the updater can distribute it immediately.
    Confirm the local tag resolves to that commit before pushing it
    (`test "$(git rev-parse HEAD)" = "$(git rev-parse 'vX.Y.Z^{commit}')"`).

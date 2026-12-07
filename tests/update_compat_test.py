@@ -30,6 +30,8 @@ tests/fixtures/update_compat.json so a shallow checkout without tags still
 enforces it. The snapshot is derived from the historical sources of each tag
 and cross-checked against them when tags exist. After a release that changes
 any list, regenerate with: python3 tests/update_compat_test.py --regenerate
+Before the tag exists, add --as-tag vX.Y.Z: the tag is then read from HEAD.
+scripts/release.py --preflight runs the same checks with the new tag simulated.
 """
 import ast
 import json
@@ -37,6 +39,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from unittest import mock
 import unittest
 import warnings
 
@@ -179,14 +182,23 @@ def version_key(tag):
     return tuple(int(part) for part in tag[1:].split("."))
 
 
-def rust_tags():
+def rust_tags(as_tag=None):
+    """Released Rust-era tags; `as_tag` is simulated as a tag pointing at HEAD."""
     out = git("for-each-ref", "refs/tags", "--format=%(refname:short)") or ""
-    tags = [tag for tag in out.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
+    tags = {tag for tag in out.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)}
+    if as_tag:
+        if not re.fullmatch(r"v\d+\.\d+\.\d+", as_tag):
+            raise ValueError(f"not a release tag: {as_tag}")
+        tags.add(as_tag)
     return sorted((tag for tag in tags if version_key(tag) >= max(FIRST_RUST_TAG, min_update_from())), key=version_key)
 
 
-def tag_rust_files(tag):
-    text = git("show", f"{tag}:{MANIFEST}")
+def tag_ref(tag, as_tag=None):
+    return "HEAD" if tag == as_tag else tag
+
+
+def tag_rust_files(tag, as_tag=None):
+    text = git("show", f"{tag_ref(tag, as_tag)}:{MANIFEST}")
     if text is None or not runtime_list(text):
         return None
     files = rust_files(text)
@@ -205,10 +217,10 @@ def tag_python_files(tag=PYTHON_TAG):
     return files
 
 
-def build_snapshot():
+def build_snapshot(as_tag=None):
     groups = {}
-    for tag in rust_tags():
-        files = tag_rust_files(tag)
+    for tag in rust_tags(as_tag):
+        files = tag_rust_files(tag, as_tag)
         if files:
             groups.setdefault(tuple(sorted(files.items())), []).append(tag)
     generations = [{"updater": "rust", "guaranteed": True, "tags": tags, "files": dict(items)}
@@ -229,6 +241,58 @@ def frozen_files(snapshot, guaranteed=True):
     """Files of the guaranteed generations (tags >= MIN_UPDATE_FROM), or of the others."""
     return sorted({name for gen in snapshot["generations"]
                    if gen["guaranteed"] == guaranteed for name in gen["files"]})
+
+
+def snapshot_problems(as_tag=None):
+    """Messages for every released file set missing from, or differing from, the snapshot."""
+    problems = []
+    tags = rust_tags(as_tag)
+    generations = load_snapshot()["generations"]
+    rust = [gen for gen in generations if gen["updater"] == "rust"]
+    frozen = {tag: gen["files"] for gen in rust for tag in gen["tags"]}
+    known = [gen["files"] for gen in rust]
+    fix = ("run python3 tests/update_compat_test.py --regenerate"
+           + (f" --as-tag {as_tag}" if as_tag else "") + " and commit tests/fixtures/update_compat.json")
+    for tag in tags:
+        files = tag_rust_files(tag, as_tag)
+        if files is None:
+            continue
+        if tag in frozen:
+            if files != frozen[tag]:
+                problems.append(f"{tag} file set differs from the snapshot; {fix}")
+        elif files not in known:
+            # A new release may reuse a frozen set; a new set must be frozen.
+            problems.append(f"{tag} has a new file set; {fix}")
+        text = git("show", f"{tag_ref(tag, as_tag)}:{INSTALL_RS}") or ""
+        for name, marker in RUST_TEXT_MARKERS.items():
+            if marker not in text:
+                problems.append(f"{tag} install.rs no longer references {name}")
+    python = next(gen for gen in generations if gen["updater"] == "python")
+    if git("cat-file", "-e", f"{PYTHON_TAG}:{INSTALLER}") is None:
+        return problems
+    if tag_python_files() != python["files"]:
+        problems.append(f"{PYTHON_TAG} differs from the snapshot")
+    text = git("show", f"{PYTHON_TAG}:{INSTALLER}") or ""
+    problems += [f"{PYTHON_TAG} installer no longer references {marker}"
+                 for marker in PYTHON_TEXT_MARKERS if marker not in text]
+    return problems
+
+
+def inventory_problems(as_tag=None):
+    """Messages for every supported updater whose compiled inventory differs from this tree's."""
+    actual = source_bundle_files()
+    failures = []
+    for tag in rust_tags(as_tag):
+        if tag in UPDATER_EXCEPTIONS:
+            continue
+        text = git("show", f"{tag_ref(tag, as_tag)}:{MANIFEST}")
+        if text is None or not runtime_list(text):
+            continue
+        compiled = compiled_bundle_files(text)
+        if compiled != actual:
+            failures.append(f"{tag} compiled inventory differs: needs {sorted(compiled - actual) or '-'}, "
+                            f"source has extra {sorted(actual - compiled) or '-'}")
+    return failures
 
 
 class UpdateCompatTests(unittest.TestCase):
@@ -321,60 +385,70 @@ class UpdateCompatTests(unittest.TestCase):
 
     def test_snapshot_matches_tags_when_available(self):
         """With tags present, every released file set must be in the snapshot."""
-        tags = rust_tags()
-        if not tags:
+        if not rust_tags():
             self.skipTest("no release tags in this checkout (shallow clone)")
-        generations = load_snapshot()["generations"]
-        rust = [gen for gen in generations if gen["updater"] == "rust"]
-        frozen = {tag: gen["files"] for gen in rust for tag in gen["tags"]}
-        known = [gen["files"] for gen in rust]
-        for tag in tags:
-            files = tag_rust_files(tag)
-            if files is None:
-                continue
-            if tag in frozen:
-                self.assertEqual(files, frozen[tag], f"{tag} file set differs from the snapshot")
-            else:
-                # A new release may reuse a frozen set; a new set must be frozen.
-                self.assertIn(files, known, f"{tag} has a new file set; "
-                              "run python3 tests/update_compat_test.py --regenerate")
-            text = git("show", f"{tag}:{INSTALL_RS}") or ""
-            for name, marker in RUST_TEXT_MARKERS.items():
-                self.assertIn(marker, text, f"{tag} install.rs no longer references {name}")
-        python = next(gen for gen in generations if gen["updater"] == "python")
-        if git("cat-file", "-e", f"{PYTHON_TAG}:{INSTALLER}") is None:
-            return
-        self.assertEqual(tag_python_files(), python["files"], f"{PYTHON_TAG} differs from the snapshot")
-        text = git("show", f"{PYTHON_TAG}:{INSTALLER}") or ""
-        for marker in PYTHON_TEXT_MARKERS:
-            self.assertIn(marker, text, f"{PYTHON_TAG} installer no longer references {marker}")
+        self.assertEqual([], snapshot_problems())
 
     def test_current_bundle_inventory_equals_each_updater_inventory(self):
         """A released Rust updater only installs a source whose bundle files equal its own list."""
-        tags = rust_tags()
-        if not tags:
+        if not rust_tags():
             self.skipTest("no release tags in this checkout (shallow clone)")
-        actual = source_bundle_files()
-        failures = []
-        for tag in tags:
-            if tag in UPDATER_EXCEPTIONS:
-                continue
-            text = git("show", f"{tag}:{MANIFEST}")
-            if text is None or not runtime_list(text):
-                continue
-            compiled = compiled_bundle_files(text)
-            if compiled != actual:
-                failures.append(f"{tag} compiled inventory differs: needs {sorted(compiled - actual) or '-'}, "
-                                f"source has extra {sorted(actual - compiled) or '-'}")
-        self.assertEqual([], failures, "these installed updaters would fail with "
+        self.assertEqual([], inventory_problems(), "these installed updaters would fail with "
                          "unsupported_source_inventory on this tree; see tests/update_compat_test.py")
+
+    def test_preflight_simulated_tag_passes_for_unchanged_file_set(self):
+        """A hypothetical next tag at HEAD is covered by the current snapshot and inventories."""
+        if not rust_tags():
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        self.assertEqual([], snapshot_problems("v0.99.0"))
+        self.assertEqual([], inventory_problems("v0.99.0"))
+
+    def test_simulated_tag_with_new_file_set_needs_regenerate(self):
+        """A stale snapshot is reported for the simulated tag, with the exact fix command."""
+        if not rust_tags():
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        real = tag_rust_files
+
+        def changed(tag, as_tag=None):
+            files = real(tag, as_tag)
+            if files is not None and tag == as_tag:
+                files = {**files, "scripts/fictional-new.sh": "fictional"}
+            return files
+
+        with mock.patch.object(sys.modules[__name__], "tag_rust_files", changed):
+            problems = snapshot_problems("v0.99.0")
+        self.assertEqual(1, len(problems), problems)
+        self.assertIn("v0.99.0 has a new file set", problems[0])
+        self.assertIn("--regenerate --as-tag v0.99.0", problems[0])
+
+    def test_simulated_tag_inventory_mismatch_is_reported(self):
+        """A tree whose bundle files differ from a supported updater's list fails."""
+        if not rust_tags():
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        extra = source_bundle_files() | {"mods/jira-peek/fictional-new.js"}
+        with mock.patch.object(sys.modules[__name__], "source_bundle_files", lambda: extra):
+            problems = inventory_problems("v0.99.0")
+        self.assertTrue(problems)
+        self.assertTrue(all("fictional-new.js" in problem for problem in problems))
+        self.assertTrue(any(problem.startswith("v0.99.0 ") for problem in problems))
+
+    def test_build_snapshot_with_simulated_tag_reads_head(self):
+        """Regenerating with a simulated tag adds it to the generation HEAD matches."""
+        if not rust_tags():
+            self.skipTest("no release tags in this checkout (shallow clone)")
+        tags = [tag for gen in build_snapshot("v0.99.0")["generations"] for tag in gen["tags"]]
+        self.assertIn("v0.99.0", tags)
+        head = tag_rust_files("v0.99.0", "v0.99.0")
+        owner = [gen for gen in build_snapshot("v0.99.0")["generations"] if "v0.99.0" in gen["tags"]]
+        self.assertEqual([head], [gen["files"] for gen in owner])
 
 
 if __name__ == "__main__":
     if "--regenerate" in sys.argv:
+        as_tag = sys.argv[sys.argv.index("--as-tag") + 1] if "--as-tag" in sys.argv[:-1] else None
         if not rust_tags():
             raise SystemExit("jira-peek: no release tags available; fetch tags first")
-        SNAPSHOT.write_text(json.dumps(build_snapshot(), indent=2) + "\n")
+        SNAPSHOT.write_text(json.dumps(build_snapshot(as_tag), indent=2) + "\n")
         print(f"wrote {SNAPSHOT.relative_to(ROOT)}")
     else:
         unittest.main()
