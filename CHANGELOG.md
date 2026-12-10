@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.0 experimental — 2026-12-10
+
 - Stage a Rust-primary bundle with an executable bridge shim. Preserve the
   source paths that published updaters expect and run bridge, toolbar, and
   lifecycle verification against the Rust runtime.
