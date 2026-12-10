@@ -180,22 +180,25 @@ class ReleaseTests(unittest.TestCase):
         compat = release.update_compat(ROOT)
         if not compat.rust_tags():
             self.skipTest("no release tags in this checkout (shallow clone)")
-        release.updater_preflight(ROOT, "v0.99.0")  # unchanged file set passes
+        tag = "v0.99.0"
+        regenerated = compat.build_snapshot(tag)
+        with mock.patch.object(compat, "load_snapshot", return_value=regenerated):
+            release.updater_preflight(ROOT, tag)
 
-        real = compat.tag_rust_files
+            real = compat.tag_rust_files
 
-        def stale(tag, as_tag=None):
-            files = real(tag, as_tag)
-            return {**files, "scripts/fictional-new.sh": "fictional"} if files and tag == as_tag else files
+            def stale(tag, as_tag=None):
+                files = real(tag, as_tag)
+                return {**files, "scripts/fictional-new.sh": "fictional"} if files and tag == as_tag else files
 
-        with mock.patch.object(compat, "tag_rust_files", stale):
-            with self.assertRaisesRegex(ValueError, "--regenerate --as-tag v0.99.0"):
-                release.updater_preflight(ROOT, "v0.99.0")
+            with mock.patch.object(compat, "tag_rust_files", stale):
+                with self.assertRaisesRegex(ValueError, "--regenerate --as-tag v0.99.0"):
+                    release.updater_preflight(ROOT, tag)
 
-        extra = compat.source_bundle_files() | {"mods/jira-peek/fictional-new.js"}
-        with mock.patch.object(compat, "source_bundle_files", lambda: extra):
-            with self.assertRaisesRegex(ValueError, "compiled inventory differs"):
-                release.updater_preflight(ROOT, "v0.99.0")
+            extra = compat.source_bundle_files() | {"mods/jira-peek/fictional-new.js"}
+            with mock.patch.object(compat, "source_bundle_files", return_value=extra):
+                with self.assertRaisesRegex(ValueError, "compiled inventory differs"):
+                    release.updater_preflight(ROOT, tag)
 
     def test_preflight_prints_verify_tag_and_repository(self):
         subprocess.run([*GIT, "remote", "add", "origin", "https://github.com/fictional/repo.git"],
