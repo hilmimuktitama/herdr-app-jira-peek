@@ -142,8 +142,11 @@ fn parse(b: &[u8]) -> Result<(HashMap<String, String>, Vec<String>)> {
     let text = std::str::from_utf8(b).map_err(|_| bad())?;
     let mut values = HashMap::new();
     let mut kept = Vec::new();
-    let re = regex::Regex::new(r#"^([A-Z][A-Z0-9_]*)=(?:'([^'\r\n]*)'|"([^"\r\n]*)"|([^\s'"]+))$"#)
-        .unwrap();
+    static ASSIGN_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = ASSIGN_RE.get_or_init(|| {
+        regex::Regex::new(r#"^([A-Z][A-Z0-9_]*)=(?:'([^'\r\n]*)'|"([^"\r\n]*)"|([^\s'"]+))$"#)
+            .unwrap()
+    });
     for line in text.lines() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -210,7 +213,8 @@ fn validate(v: Value) -> Result<Value> {
         return Err(fail("invalid_email"));
     }
     let projects = get("projects", "invalid_projects")?;
-    let re = regex::Regex::new(r"[|,\s]+").unwrap();
+    static SPLIT_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let re = SPLIT_RE.get_or_init(|| regex::Regex::new(r"[|,\s]+").unwrap());
     let keys: Vec<_> = re.split(projects.trim()).collect();
     let mut seen = std::collections::HashSet::new();
     if keys

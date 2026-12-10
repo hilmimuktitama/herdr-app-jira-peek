@@ -2384,7 +2384,7 @@ export default class JiraPeek extends View {
     const field = form.busy
       ? div().h(34).px(8).flex().items_center().text_color(t.muted).child(secret ? "Token submitted" : (input.value() || "—"))
       : Input.new(input).accessibility_label(label).when(secret, el => el.role("password_input"))
-        .w_full().min_w(0).h(34).px(8).rounded(6).border_1()
+        .w_full().min_w(0).h(34).px(8).rounded(6).bg(t.input || t.surface).border_1()
         .border_color(this.formInputFocus === input ? t.accent : t.border).text_color(t.foreground);
     return v_flex().id(`setup-field-${key}-${form.focusRevision || 0}`).w_full().min_w(0).flex_none().gap(4)
       .on_size_change((size, cx) => this.mountSetupField(form, input, size, cx))
@@ -2399,7 +2399,7 @@ export default class JiraPeek extends View {
     if (form.busy || form.error) root.child(this.pulseLoading(div().flex_none().px(this.contentInset).py(4)
       .text_color(form.error ? t.blocked : t.muted).child(form.error || "Testing your Jira connection…"), form.busy && !form.error));
     const body = v_flex().id("jira-setup-form").flex_1().min_h(0).w_full().min_w(0).overflow_y_scrollbar().px(this.contentInset).py(12).gap(12)
-      .child(div().text_color(t.muted).child("Your token is saved in a private local file."));
+      .child(div().px(10).py(8).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(this.secondaryTextSize).text_color(t.muted).child("Your token is saved in a private local file."));
     if (form.loading) body.child(this.pulseLoading(div().child("Loading connection settings…")));
     else {
       body.child(this.setupField("Site URL", "base", t)).child(this.setupField("Email", "email", t))
@@ -2526,7 +2526,7 @@ export default class JiraPeek extends View {
   }
 
   renderWorkspaceSources(t) {
-    return h_flex().id("jira-workspace-sources").flex_none().gap(4).items_center()
+    return h_flex().id("jira-workspace-sources").flex_none().gap(2).p(2).rounded(8).bg(t.background).border_1().border_color(t.border).items_center()
       .children([["terminal", "Terminal", "terminal"], ["mine", "My work", "user-check"], ["text", "Search Jira", "search"]]
         .map(([id, label, icon]) => this.toggle(`source-${id}`, "", (this.workspaceSource || "terminal") === id,
           (_value, cx) => this.switchWorkspace(id, cx), t, label, label, this.demo,
@@ -2662,7 +2662,7 @@ export default class JiraPeek extends View {
         .child(div().id("jira-follow-dot").size(6).min_w(6).min_h(6).flex_none().rounded(3)
           .when(!!s.follow, el => el.bg(t.success ?? t.accent))
           .when(!s.follow, el => el.border_1().border_color(t.muted)))
-        .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(s.follow ? "Following" : "Paused"))
+        .child(div().text_size(this.secondaryTextSize).font_medium().text_color(t.muted).child(s.follow ? "Following" : "Paused"))
       : null;
     return v_flex().w_full().min_w(0).flex_none().px(inset).py(this.railChromeTop).gap(8)
       // Non-dense Split gives the rail row the reader title row's height, so
@@ -2672,7 +2672,7 @@ export default class JiraPeek extends View {
         .child(this.toggle("reader-focus", h_flex().gap(6).items_center()
           .child(svg(`${ROOT}/icons/${listVisible ? "chevron-down" : "chevron-right"}.svg`).size(16).flex_none())
           .child(div().font_semibold().child("Issues"))
-          .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(String(s?.keys.length || 0))), listVisible,
+          .child(div().px(6).py(1).rounded(999).bg(t.surface).border_1().border_color(t.border).text_size(this.metaTextSize).font_medium().text_color(t.muted).child(String(s?.keys.length || 0))), listVisible,
           (_value, cx) => this.toggleIssues(cx), t,
           `Issues (${s?.keys.length || 0}), ${listVisible ? "expanded. Collapse issue list" : "collapsed. Expand issue list"}`,
           null, !selected && !rows.length && !this.model.mode, { quiet: true }).ml(-5))
@@ -2682,8 +2682,8 @@ export default class JiraPeek extends View {
         .child(this.renderSourceAction(t).mr(-TRAILING_ICON_INSET)))
       .when(this.model.pinned && !!this.model.source && this.model.source !== "manual", el => {
         const info = this.pinnedSourceInfo(sourceLabel);
-        return el.child(h_flex().id("jira-pinned-source").flex_none().min_w(0).gap(5).items_center()
-          .text_color(t.muted).tooltip(info.tooltip)
+        return el.child(h_flex().id("jira-pinned-source").flex_none().min_w(0).gap(5).px(8).py(3).rounded(6).bg(t.surface).border_1().border_color(t.border).items_center()
+          .text_size(this.secondaryTextSize).text_color(t.muted).tooltip(info.tooltip)
           .when(info.canFocus, chip => chip.cursor_pointer().hover(s => s.text_color(t.foreground))
             .on_click((_e, cx) => {
               cx.stop_propagation();
@@ -3597,7 +3597,7 @@ export default class JiraPeek extends View {
     if (glyph && options.spin && typeof glyph.spin === "function") glyph = glyph.spin(900);
     const contents = iconOnly ? (glyph || title) : row ? h_flex().w_full().h_full().min_w(0).gap(6).items_center()
       .when(!!glyph, el => el.child(glyph))
-      .child(div().min_w(0).flex_1().truncate().child(title))
+      .child(div().min_w(0).flex_1().truncate().when(flushLeft, el => el.font_medium()).child(title))
       .when(!!trailing, el => el.child(div().flex_none().text_color(t.muted).child(trailing)))
       .when(!!trailingKeycap, el => el.child(this.keycap(trailingKeycap, t).when(row && flushLeft, cap => cap.mr(-TRAILING_ICON_INSET))))
       .when(!!trailingIcon, el => el.child(svg(`${ROOT}/icons/${trailingIcon}.svg`).size(16).flex_none().text_color(t.muted)))
@@ -3642,7 +3642,9 @@ export default class JiraPeek extends View {
       .child(iconOnly ? svg(`${ROOT}/icons/${icon}.svg`).size(16).flex_none() : row ? h_flex().w_full().h_full().min_w(0).gap(6).items_center()
         .when(!!icon, el => el.child(svg(`${ROOT}/icons/${icon}.svg`).size(16).flex_none()))
         .child(div().min_w(0).flex_1().truncate().child(title))
-        .when(!!trailing, el => el.child(div().flex_none().text_color(pressed && !disabled ? t.accent : t.muted).child(trailing)))
+        .when(!!trailing, el => el.child(div().flex_none().px(7).py(1).rounded(999).text_size(this.metaTextSize).font_medium()
+          .when(pressed && !disabled, pill => pill.bg(t.selected).text_color(t.accent))
+          .when(!pressed || disabled, pill => pill.bg(t.surface).border_1().border_color(t.border).text_color(t.muted)).child(trailing)))
         .when(!!trailingIcon, el => el.child(svg(`${ROOT}/icons/${trailingIcon}.svg`).size(16).flex_none().text_color(t.muted))) : title);
     // hosts through herdr-app 0.1.20 do not forward Toggle tooltips; a supported div owns the help text.
     return div().flex_none().when(row, el => el.w_full().h(rowHeight))
@@ -3930,7 +3932,7 @@ export default class JiraPeek extends View {
   // passes tight to keep the older line_height(1) box of 16 / 19 / 23 px.
   keycap(key, t, tight = false) {
     return div().flex_none().px(5).py(1).min_w(20).rounded(4).border_1().border_color(t.border).line_height(tight ? 1 : 1.5)
-      .bg(t.chrome).text_color(t.muted).font_family(this.monoFont).text_size(this.secondaryTextSize).child(key);
+      .bg(t.raised || t.chrome).shadow_2xs().font_medium().text_color(t.muted).font_family(this.monoFont).text_size(this.secondaryTextSize).child(key);
   }
 
   herdrBindings() {
@@ -4459,13 +4461,13 @@ export default class JiraPeek extends View {
     // One element must not hold both the absolute offset and the scroll box:
     // the scroll box clipped at the panel origin. The outer div only positions;
     // the card only draws and scrolls.
-    const card = v_flex().id("jira-row-context-menu").w_full().rounded(8).border_1().border_color(t.border)
-      .bg(t.popover || t.surface).p(4).gap(2).shadow_sm()
+    const card = v_flex().id("jira-row-context-menu").w_full().rounded(10).border_1().border_color(t.border)
+      .bg(t.popover || t.surface).p(4).gap(2).shadow_md()
       .max_h(Math.max(120, this.height - menu.y - 8)).overflow_y_scrollbar()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
-      .child(div().id("jira-row-context-title").px(8).py(3).text_size(this.metaTextSize)
-        .font_family(this.monoFont).text_color(t.muted).truncate().child(menu.key));
+      .child(div().id("jira-row-context-title").px(8).py(4).mb(2).border_b(1).border_color(t.border).text_size(this.metaTextSize)
+        .font_family(this.monoFont).font_medium().text_color(t.muted).truncate().child(menu.key));
     for (const item of items) {
       this.actionFocus[item.id] ||= this.rootFocus;
       card.child(this.button(item.id, item.title, cx => this.runRowContextAction(item, menu, cx), t, {
@@ -4642,9 +4644,9 @@ export default class JiraPeek extends View {
     const toast = toastNote || toastCopy || quoteSelection ? h_flex().id("jira-peek-toast").absolute()
       .left(toastLeft + toastInset).bottom((compactSurface ? 12 : this.footerHeight) + 8)
       .max_w(Math.max(0, Math.min(this.readerRegionWidth - toastInset * 2, 420)))
-      .gap(8).items_center().px(10).py(4).rounded(8).border_1().border_color(t.border)
+      .gap(8).items_center().px(10).py(5).rounded(10).border_1().border_color(t.border)
       .text_size(this.secondaryTextSize)
-      .bg(surfaceFill).shadow_sm().role("status")
+      .bg(surfaceFill).shadow_md().role("status")
       .accessibility_label([toastNote, toastCopy, quoteSelection ? `Copy quote (${quoteSelection.key})` : ""].filter(Boolean).join(" "))
       .when(!!toastNote, el => el.child(this.button("dismiss-note", "Dismiss", cx => {
         this.note = ""; this.filterClearUndo = null; this.noteTimer?.cancel(); cx.notify();
@@ -4704,8 +4706,8 @@ export default class JiraPeek extends View {
           .child(h_flex().id("jira-header-menu-row").w_full().pt(4)
             .pr(this.surfaceInset + 26).justify_end().items_start()
             .on_mouse_down("left", (_e, cx) => { this.closeHeaderMenu(cx, true, true); })
-            .child(v_flex().id("jira-header-menu").w(this.headerMenuWidth()).rounded(8).border_1().border_color(t.border)
-              .bg(t.popover || t.surface).p(4).gap(2).shadow_sm()
+            .child(v_flex().id("jira-header-menu").w(this.headerMenuWidth()).rounded(10).border_1().border_color(t.border)
+              .bg(t.popover || t.surface).p(4).gap(2).shadow_md()
             // Short Split cannot fit the compact four-action menu above the
             // shared footer; cap it and keep every row reachable by scrolling.
             .max_h(Math.max(120, this.height - this.chromeHeight - 12)).overflow_y_scrollbar()
@@ -4769,7 +4771,8 @@ export default class JiraPeek extends View {
   fieldButton(id, title, action, t, disabled = false, active = false, label = title) {
     disabled ||= !!this.fieldEditor?.busy;
     return Button.new(id).tab_index(0).tab_stop(!disabled).disabled(disabled)
-      .accessibility_label(label).tooltip(label).h(26).px(6).rounded(5)
+      .accessibility_label(label).tooltip(label).h(26).px(7).rounded(5)
+      .border_1().border_color(active ? t.accent : t.border)
       .bg(active ? t.selected : t.background).text_color(disabled ? t.dim : active ? t.accent : t.foreground)
       .hover(el => el.bg(t.hover)).focus(el => el.border_1().border_color(t.accent))
       .on_click((_e, cx) => { cx.stop_propagation(); if (!disabled) { this.interact(); action(cx); } }).child(title);
@@ -4797,9 +4800,9 @@ export default class JiraPeek extends View {
       if (!fields.length) continue;
       body.child(div().font_semibold().child(section[0].toUpperCase() + section.slice(1)));
       for (const [index, field] of fields.entries()) {
-        body.child(v_flex().id(`edit-field-${field.id}`).min_w(0).gap(5).pb(8).border_b(1).border_color(t.border)
-          .child(h_flex().gap(3).items_center()
-            .child(div().flex_1().min_w(0).h(30).px(6).border_1().border_color(t.border).rounded(5)
+        body.child(v_flex().id(`edit-field-${field.id}`).min_w(0).gap(6).p(10).rounded(8).bg(t.surface).border_1().border_color(t.border)
+          .child(h_flex().gap(4).items_center()
+            .child(div().flex_1().min_w(0).h(30).px(6).bg(t.input || t.background).border_1().border_color(t.border).rounded(5)
               .child(Input.new(editor.labels.get(field.id)).disabled(editor.busy).h_full().accessibility_label(`Display label for ${field.id}`)))
             .child(this.fieldButton(`field-up-${field.id}`, "↑", cx => this.moveField(field.id, -1, cx), t, index === 0, false, `Move ${field.label} up in ${section}`))
             .child(this.fieldButton(`field-down-${field.id}`, "↓", cx => this.moveField(field.id, 1, cx), t, index === fields.length - 1, false, `Move ${field.label} down in ${section}`))
@@ -4807,8 +4810,8 @@ export default class JiraPeek extends View {
               editor.fields = editor.fields.filter(item => item.id !== field.id);
               editor.labels.get(field.id).release(); editor.labels.delete(field.id); editor.add.focus(); cx.notify();
             }, t, false, false, `Remove ${field.label} from the layout`)))
-          .child(div().text_color(t.muted).child(field.id))
-          .child(h_flex().gap(3).flex_wrap().children(FIELD_SECTIONS.map(destination =>
+          .child(div().font_family(this.monoFont).text_size(this.metaTextSize).text_color(t.muted).child(field.id))
+          .child(h_flex().gap(4).flex_wrap().children(FIELD_SECTIONS.map(destination =>
             this.fieldButton(`field-place-${field.id}-${destination}`, destination[0].toUpperCase() + destination.slice(1), cx => {
               field.section = destination; cx.notify();
             }, t, ["comments", "issuelinks"].includes(field.id) && destination === "header", section === destination, `Place ${field.label} in ${destination}`)))));
@@ -4861,8 +4864,8 @@ export default class JiraPeek extends View {
     const count = Math.max(1, Math.floor(columns) || 1), cells = fields.map(field =>
       v_flex().id(`header-field-${field.id}`).flex_1().min_w(0).gap(2)
         .tooltip(`${field.label}: ${field.value.slice(0, 512)}`)
-        .child(div().min_w(0).truncate().text_size(this.secondaryTextSize).line_height(1.3).text_color(t.muted).child(field.label))
-        .child(div().min_w(0).truncate().text_size(this.secondaryTextSize).line_height(1.3)
+        .child(div().min_w(0).truncate().text_size(this.metaTextSize).font_medium().line_height(1.3).text_color(t.muted).child(field.label))
+        .child(div().min_w(0).truncate().text_size(this.secondaryTextSize).line_height(1.35)
           .text_color(field.id === "status" ? statusColor(field.value, t) : t.foreground)
           .child(displayDate(field.value).replace(/\s+/g, " "))));
     const rows = [];
@@ -4991,7 +4994,7 @@ export default class JiraPeek extends View {
     for (const [index, row] of rows.entries()) {
       if (group !== row.group) {
         group = row.group;
-        content.child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(row.label));
+        content.child(div().text_size(this.metaTextSize).font_medium().text_color(t.muted).child(row.label));
       }
       const allowed = !!issueLink(this.model.config.base, row.key, this.model.config.projects);
       content.child(v_flex().id(`linked-row-${row.identity}`).min_w(0).gap(4)
@@ -5063,13 +5066,19 @@ export default class JiraPeek extends View {
         .when(issue.commentsTotal > (issue.comments?.length || 0), section => section.child(div().text_color(t.muted)
           .child(issue.comments?.length ? "More in Jira."
             : `${issue.commentsTotal} ${issue.commentsTotal === 1 ? "comment" : "comments"} in Jira.`)))
-        .children((issue.comments || []).map((comment, i) => v_flex().id(`comment-${i}`).min_w(0).gap(8)
-          .when(i < issue.comments.length - 1, el => el.pb(8))
-          .child(h_flex().min_w(0).gap(8).items_center()
-            .child(div().flex_1().min_w(0).font_semibold().child(comment.author))
-            .child(div().flex_none().text_size(this.secondaryTextSize).text_color(t.muted).child(displayDate(comment.created))))
-          .child(this.readerTextView(this.readerTextId(issue.key, `comment-${i}-${this.commentHash(comment)}`),
-            comment.body ?? "", t, { scope: "comments" }))))));
+        .children((issue.comments || []).map((comment, i) => {
+          const [initial = "?"] = String(comment.author || "").trim();
+          return v_flex().id(`comment-${i}`).min_w(0).gap(6)
+            .when(i < issue.comments.length - 1, el => el.pb(10).border_b(1).border_color(t.border))
+            .child(h_flex().min_w(0).gap(6).items_center()
+              .child(div().size(20).min_w(20).min_h(20).flex_none().rounded(999).bg(t.raised || t.chrome)
+                .border_1().border_color(t.border).flex().items_center().justify_center()
+                .text_size(this.metaTextSize).font_semibold().text_color(t.muted).child(initial.toUpperCase()))
+              .child(div().flex_1().min_w(0).font_semibold().truncate().child(comment.author))
+              .child(div().flex_none().text_size(this.metaTextSize).text_color(t.muted).child(displayDate(comment.created))))
+            .child(this.readerTextView(this.readerTextId(issue.key, `comment-${i}-${this.commentHash(comment)}`),
+              comment.body ?? "", t, { scope: "comments" }));
+        }))));
   }
 
   issueKeyWidth(key, regionWidth = this.rowRegionWidth) {
@@ -5181,7 +5190,7 @@ export default class JiraPeek extends View {
             quiet: true, disabled: selectionExcluded || !link || this.demo, label: `Open ${selected} in Jira`,
             help: `Open ${selected} in Jira (⌘/Ctrl+Enter)`,
           }).flex_none().min_w(0).max_w(keyWidth + KEY_BUTTON_INSET)
-            .min_h(this.resultHeaderHeight).h(this.resultHeaderHeight).ml(-KEY_BUTTON_INSET).px(KEY_BUTTON_INSET - 1).py(3).text_size(this.secondaryTextSize).font_family(this.monoFont).text_color(t.accent)))
+            .min_h(this.resultHeaderHeight).h(this.resultHeaderHeight).ml(-KEY_BUTTON_INSET).px(KEY_BUTTON_INSET - 1).py(3).text_size(this.secondaryTextSize).font_family(this.monoFont).font_medium().text_color(t.accent)))
         .when(inlineStatusConfigured, el => el.child(inlineStatus
           ? this.renderHeaderField(inlineStatus, t, false, rail ? this.secondaryTextSize : this.metaTextSize).flex_1().ml(6)
           : div().flex_1().min_w(0))))
@@ -5772,7 +5781,7 @@ export default class JiraPeek extends View {
           })
           // The strip is always there; its two-pixel grip rests at the quiet
           // border tone, then brightens on hover or during a drag.
-          .child(div().id("jira-list-grip").w(28).h(2).rounded(1).bg(t.border)
+          .child(div().id("jira-list-grip").w(36).h(2).rounded(999).bg(t.border)
             .when(!!this.listResize, item => item.bg(t.accent))
             .when(!this.listResize && !!this.listEdgeHover, item => item.bg(t.accent)))
           .on_mouse_down("left", (e, cx) => {
@@ -5843,10 +5852,10 @@ export default class JiraPeek extends View {
       // Stack and Split move configured header fields into the reader scroll.
       // A hidden Split rail must leave a visible way back, not only the I key.
       const restoreIssues = split && !listVisible
-        ? this.button("reader-issues", h_flex().gap(5).items_center()
+        ? this.button("reader-issues", h_flex().gap(6).items_center()
           .child(svg(`${ROOT}/icons/chevron-right.svg`).size(16).flex_none())
           .child(div().font_semibold().child("Issues"))
-          .child(div().text_size(this.secondaryTextSize).text_color(t.muted).child(String(s?.keys.length || 0))),
+          .child(div().px(6).py(1).rounded(999).bg(t.surface).border_1().border_color(t.border).text_size(this.metaTextSize).font_medium().text_color(t.muted).child(String(s?.keys.length || 0))),
         cx => this.toggleIssuesKeyboard(cx), t, {
           quiet: true, label: `Issues (${s?.keys.length || 0}), collapsed. Expand issue list`,
           help: "Expand Issues (I)",

@@ -14,6 +14,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -273,10 +275,12 @@ def copy_tree(destination):
             shutil.copyfile(source, target)
 
 
-def node_tests(node, cwd, test):
+def node_tests(node, cwd, test, pattern=None):
+    command = [node, "--test", "--test-reporter=tap"]
+    if pattern:
+        command.extend(["--test-name-pattern", pattern])
     try:
-        result = subprocess.run([node, "--test", "--test-reporter=tap", test], cwd=cwd,
-                                capture_output=True, text=True, timeout=120)
+        result = subprocess.run([*command, test], cwd=cwd, capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         return 124, ["<timeout>"]
     return result.returncode, [match.group(1) for match in FAILED.finditer(result.stdout + result.stderr)]
@@ -304,40 +308,42 @@ def report(results, started, advisory):
     return 0
 
 
-def run(mutants, node, advisory):
-    started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="peek-mutation-") as temporary:
+def evaluate_mutant(mutant, node):
+    with tempfile.TemporaryDirectory(prefix=f"peek-mut-{mutant['id']}-") as temporary:
         tree = Path(temporary)
         copy_tree(tree)
-        baselines = sorted({mutant["test"] for mutant in mutants})
-        for test in baselines:
-            code, failures = node_tests(node, tree, test)
-            if code:
-                raise MutationError(f"baseline {test} already fails: {failures[:3]}")
-            print(f"baseline ok  {test}")
-        results = []
-        for mutant in mutants:
-            path = tree / mutant["file"]
-            pristine = path.read_text()
-            try:
-                apply(tree, mutant)
-                code, failures = node_tests(node, tree, mutant["test"])
-            except MutationError as error:
-                results.append((mutant, "stale", str(error)))
-                path.write_text(pristine)
-                continue
-            path.write_text(pristine)
-            if not code:
-                results.append((mutant, "survived", "no failing test"))
-            elif code == 124:
-                results.append((mutant, "hang", "test process did not terminate in 120s"))
-            elif any(mutant["expect"] in name for name in failures):
-                name = next(name for name in failures if mutant["expect"] in name)
-                results.append((mutant, "killed", name))
-            elif not failures:
-                results.append((mutant, "invalid", "test process crashed before reporting a failure"))
-            else:
-                results.append((mutant, "mismatch", failures[0]))
+        try:
+            apply(tree, mutant)
+        except MutationError as error:
+            return (mutant, "stale", str(error))
+        code, failures = node_tests(node, tree, mutant["test"], pattern=re.escape(mutant["expect"]))
+        if not any(mutant["expect"] in name for name in failures) and code != 124:
+            code, failures = node_tests(node, tree, mutant["test"])
+        if not code:
+            return (mutant, "survived", "no failing test")
+        if code == 124:
+            return (mutant, "hang", "test process did not terminate in 120s")
+        if any(mutant["expect"] in name for name in failures):
+            name = next(name for name in failures if mutant["expect"] in name)
+            return (mutant, "killed", name)
+        if not failures:
+            return (mutant, "invalid", "test process crashed before reporting a failure")
+        return (mutant, "mismatch", failures[0])
+
+
+def run(mutants, node, advisory, jobs):
+    started = time.monotonic()
+    with ThreadPoolExecutor(max_workers=min(jobs, len(mutants))) as pool:
+        with tempfile.TemporaryDirectory(prefix="peek-mutation-") as temporary:
+            tree = Path(temporary)
+            copy_tree(tree)
+            baselines = sorted({mutant["test"] for mutant in mutants})
+            results = pool.map(partial(node_tests, node, tree), baselines)
+            for test, (code, failures) in zip(baselines, results):
+                if code:
+                    raise MutationError(f"baseline {test} already fails: {failures[:3]}")
+                print(f"baseline ok  {test}")
+        results = list(pool.map(partial(evaluate_mutant, node=node), mutants))
     return report(results, started, advisory)
 
 
@@ -400,7 +406,11 @@ def main():
     parser.add_argument("--only", action="append", metavar="ID", help="Run one mutation id; repeatable")
     parser.add_argument("--rust", action="store_true", help="Mutate Rust guards instead of JavaScript (slow)")
     parser.add_argument("--advisory", action="store_true", help="Report survivors without failing")
+    parser.add_argument("--jobs", "-j", type=int, default=min(os.cpu_count() or 1, 6),
+                        help="Maximum number of parallel JavaScript test workers")
     args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     source = RUST_MUTANTS if args.rust else MUTANTS
     mutants = [mutant for mutant in source if not args.only or mutant["id"] in args.only]
     if not mutants:
@@ -419,7 +429,7 @@ def main():
             node = shutil.which("node")
             if not node:
                 parser.exit(1, "jira-peek: node is required\n")
-            code = run(mutants, node, args.advisory)
+            code = run(mutants, node, args.advisory, args.jobs)
     except MutationError as error:
         parser.exit(1, f"jira-peek: {error}\n")
     if code:

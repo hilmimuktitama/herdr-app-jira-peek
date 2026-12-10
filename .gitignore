@@ -42,3 +42,7 @@ __pycache__/
 # Rust bridge build products and local release assets
 /rust-backend/target/
 /.release-runtime/
+
+# Local build and dependency directories
+/target/
+node_modules/

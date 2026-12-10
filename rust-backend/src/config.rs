@@ -1,15 +1,43 @@
 use crate::{fail, Result};
 use regex::Regex;
 use std::collections::{BTreeSet, HashMap};
+use std::sync::{Mutex, OnceLock};
 
-pub fn matches(pattern: &str, text: &str) -> bool {
-    Regex::new(pattern).is_ok_and(|r| r.is_match(text))
+pub fn matches(pattern: &'static str, text: &str) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, Option<Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = guard
+        .entry(pattern)
+        .or_insert_with(|| Regex::new(pattern).ok());
+    entry.as_ref().is_some_and(|r| r.is_match(text))
 }
 pub fn field(id: &str) -> bool {
-    matches(
-        r"^(summary|status|assignee|reporter|priority|issuetype|project|created|updated|duedate|resolution|labels|components|fixVersions|versions|parent|issuelinks|attachment|customfield_[0-9]{1,12})$",
+    if matches!(
         id,
-    )
+        "summary"
+            | "status"
+            | "assignee"
+            | "reporter"
+            | "priority"
+            | "issuetype"
+            | "project"
+            | "created"
+            | "updated"
+            | "duedate"
+            | "resolution"
+            | "labels"
+            | "components"
+            | "fixVersions"
+            | "versions"
+            | "parent"
+            | "issuelinks"
+            | "attachment"
+    ) {
+        return true;
+    }
+    id.strip_prefix("customfield_")
+        .is_some_and(|n| (1..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
 }
 pub fn fields(s: &str, picker: bool) -> bool {
     if s.is_empty() {
@@ -21,7 +49,7 @@ pub fn fields(s: &str, picker: bool) -> bool {
             && if picker {
                 field(id)
             } else {
-                id != "summary" && (field(id) || matches(r"^(description|comments|link)$", id))
+                id != "summary" && (field(id) || matches!(id, "description" | "comments" | "link"))
             }
     })
 }
@@ -71,9 +99,26 @@ impl Config {
                 continue;
             }
             let (k, raw) = line.split_once('=').ok_or(fail("connection_failed"))?;
-            if !matches(
-                r"^(JIRA_BASE|JIRA_SITE|JIRA_BACKEND|JIRA_CLOUD_ID|JIRA_NETRC_FILE|JIRA_PROJECTS|CACHE_TTL_MIN|MAX_CANDIDATES|AUTO_REFRESH_SEC|PICKER_LAYOUT|SOURCE_HIGHLIGHT|KEY_RE|PICKER_FIELDS|PREVIEW_FIELDS|READER_FIELDS|FIELD_LABELS|COLOR_THEME|TEXT_STYLE)$",
+            if !matches!(
                 k,
+                "JIRA_BASE"
+                    | "JIRA_SITE"
+                    | "JIRA_BACKEND"
+                    | "JIRA_CLOUD_ID"
+                    | "JIRA_NETRC_FILE"
+                    | "JIRA_PROJECTS"
+                    | "CACHE_TTL_MIN"
+                    | "MAX_CANDIDATES"
+                    | "AUTO_REFRESH_SEC"
+                    | "PICKER_LAYOUT"
+                    | "SOURCE_HIGHLIGHT"
+                    | "KEY_RE"
+                    | "PICKER_FIELDS"
+                    | "PREVIEW_FIELDS"
+                    | "READER_FIELDS"
+                    | "FIELD_LABELS"
+                    | "COLOR_THEME"
+                    | "TEXT_STYLE"
             ) {
                 return Err(fail("connection_failed"));
             }
@@ -101,17 +146,19 @@ impl Config {
         ) && matches(
             r"^[A-Z][A-Z0-9_]*(\|[A-Z][A-Z0-9_]*)*$",
             c.get("JIRA_PROJECTS"),
-        ) && matches(r"^(twg|rest)$", c.get("JIRA_BACKEND"))
-            && matches(r"^[0-9]+$", c.get("CACHE_TTL_MIN"))
+        ) && matches!(c.get("JIRA_BACKEND"), "twg" | "rest")
+            && !c.get("CACHE_TTL_MIN").is_empty()
+            && c.get("CACHE_TTL_MIN").bytes().all(|b| b.is_ascii_digit())
             && c.get("CACHE_TTL_MIN").parse::<u64>().is_ok()
-            && matches(r"^[0-9]+$", c.get("MAX_CANDIDATES"))
+            && !c.get("MAX_CANDIDATES").is_empty()
+            && c.get("MAX_CANDIDATES").bytes().all(|b| b.is_ascii_digit())
             && (1..=100).contains(&c.number("MAX_CANDIDATES"))
             && matches(r"^(0|[1-9]|[1-5][0-9]|60)$", c.get("AUTO_REFRESH_SEC"))
-            && matches(r"^(top|bottom)$", c.get("PICKER_LAYOUT"))
-            && matches(r"^(off|auto)$", c.get("SOURCE_HIGHLIGHT"))
-            && matches(r"^(plain|bold)$", c.get("TEXT_STYLE"))
+            && matches!(c.get("PICKER_LAYOUT"), "top" | "bottom")
+            && matches!(c.get("SOURCE_HIGHLIGHT"), "off" | "auto")
+            && matches!(c.get("TEXT_STYLE"), "plain" | "bold")
             && (!c.v.contains_key("COLOR_THEME")
-                || matches(r"^(terminal|ocean|warm|mono)$", c.get("COLOR_THEME")))
+                || matches!(c.get("COLOR_THEME"), "terminal" | "ocean" | "warm" | "mono"))
             && fields(c.get("PICKER_FIELDS"), true)
             && fields(c.get("READER_FIELDS"), false)
             && fields(c.get("PREVIEW_FIELDS"), false);
@@ -132,7 +179,7 @@ impl Config {
             .filter(|_| !c.get("FIELD_LABELS").is_empty())
         {
             let (id, label) = pair.split_once(':').ok_or(fail("connection_failed"))?;
-            if !(field(id) || matches(r"^(description|comments|link)$", id))
+            if !(field(id) || matches!(id, "description" | "comments" | "link"))
                 || !seen.insert(id.to_owned())
                 || label.trim().is_empty()
                 || !matches(r"^[A-Za-z0-9_. -]+$", label)
@@ -185,5 +232,39 @@ impl Config {
             .into_iter()
             .filter(|s| seen.insert(s.clone()))
             .collect()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn field_accepts_builtins_and_bounded_customfields() {
+        assert!(field("status"));
+        assert!(field("issuelinks"));
+        assert!(field("attachment"));
+        assert!(field("customfield_1"));
+        assert!(field("customfield_123456789012"));
+        assert!(!field("customfield_"));
+        assert!(!field("customfield_1234567890123"));
+        assert!(!field("customfield_1a"));
+        assert!(!field("description"));
+    }
+    #[test]
+    fn cached_matches_handles_valid_and_invalid_patterns() {
+        assert!(matches(r"^[A-Z]+-[0-9]+$", "DEMO-42"));
+        assert!(matches(r"^[A-Z]+-[0-9]+$", "OPS-9"));
+        assert!(!matches(r"^[A-Z]+-[0-9]+$", "demo-42"));
+        assert!(!matches(r"[unclosed", "anything"));
+    }
+    #[test]
+    fn config_load_validates_defaults_and_rejects_bad_enums() {
+        let ok = Config::load(
+            b"JIRA_BASE='https://jira.example.test'\nJIRA_SITE='demo'\nJIRA_PROJECTS='ABC|DEF'\nCOLOR_THEME='ocean'\n",
+        );
+        assert!(ok.is_ok());
+        let bad_theme = Config::load(
+            b"JIRA_BASE='https://jira.example.test'\nJIRA_SITE='demo'\nJIRA_PROJECTS='ABC'\nCOLOR_THEME='neon'\n",
+        );
+        assert!(bad_theme.is_err());
     }
 }

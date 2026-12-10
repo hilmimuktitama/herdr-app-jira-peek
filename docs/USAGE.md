@@ -104,7 +104,8 @@ context menu (**Copy key**, **Copy link**, **Copy branch name**, **Copy as Markd
 **Open in Jira**, **Refresh**) without changing selection or Follow.
 
 Click the issue key to open Jira; expand **Details (D)**, **Comments (C)**, or
-**Linked Issues (L)** for more content. On capable hosts, opening a disclosure
+**Linked Issues (L)** for more content. Comments show the author's initial beside
+their name and a fine divider between entries. On capable hosts, opening a disclosure
 scrolls the reader to reveal it and reader scroll position is preserved across
 Options, Help and Fields for the same issue. Progress appears immediately left of
 Refresh, replacing the timestamp while busy; the last fetch time remains in its
@@ -126,7 +127,7 @@ bare issue key, use the **Issues** field described above.
 ## List resize and presentation modes
 
 **Stack only:** drag the strip just below the issue list up or down to resize it
-smoothly, up to four rows. Its grip rests quietly at the border tone and
+smoothly, up to four rows. Its rounded grip rests at the border tone and
 brightens on hover or drag. When more issues remain beyond the visible page,
 Stack paints a clipped slice of the next row as a scroll cue. The size stays for
 this panel session. Fewer filtered matches shrink it temporarily; clearing the

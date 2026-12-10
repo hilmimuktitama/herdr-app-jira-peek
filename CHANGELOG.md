@@ -5,6 +5,29 @@
 - Stage a Rust-primary bundle with an executable bridge shim. Preserve the
   source paths that published updaters expect and run bridge, toolbar, and
   lifecycle verification against the Rust runtime.
+- Reuse compiled regular expressions in Rust configuration, credential loading
+  and setup. Validate fixed configuration choices directly.
+- Visual polish across the dock, reader and auxiliary screens while preserving
+  existing responsive geometry (JP-010, JP-045), frameless resting Stack list
+  (JP-010), non-interactive `Following` / `Paused` readout (JP-004), flush
+  reader disclosures (JP-011) and dense Linked Issues rows (JP-024):
+  - Header and toolbar: grouped the three workspace source icons in a compact
+    segmented track (preserving 32px targets, JP-043), added a rounded count
+    badge on **Issues**, styled the clickable pinned-source chip (`JP-006`) on
+    a surface fill, and widened the Stack resize grip into a pill handle.
+  - Reader and popovers: added a 20px author-initial badge and subtle hairline
+    dividers between flush comments, tightened field-label and key typography,
+    gave boxed keycaps subtle raised elevation, and increased corner radius and
+    shadow depth on the **More** menu, row context menu (with a key-header
+    divider) and reader toast.
+  - Setup, Options and Fields: added input background fills and a quiet callout
+    for the Setup privacy note, rounded status pills for Options toggles, and
+    bordered surface cards with monospace field IDs in the Fields editor.
+  - Developer and QA tooling: parallelized `scripts/mutation-check.py` with
+    `--jobs` and targeted test runs,
+    added unit-test guards for JP-004/JP-010/JP-011 visual invariants in
+    `tests/view.test.js`, expanded the painted-reader checklist and added a
+    quick-reference visual invariants table to `docs/FEATURE-DICTIONARY.md`.
 
 ## 0.22.1 experimental — 2026-12-07
 

@@ -164,6 +164,20 @@ Invalid input keeps the selection. Enter commits an explicitly previewed result;
 
 Pinned by `tests/controller.test.js`: "invalid explicit lookups preserve selection and never request the rejected key".
 
+### Visual and layout invariants (quick reference)
+
+Non-negotiable visual rules enforced across `mods/jira-peek/main.js` and `tests/view.test.js`:
+
+| Contract | Rule | Scope |
+| --- | --- | --- |
+| JP-004 | `Following` / `Paused` stays a quiet, non-interactive readout (no pill border or fill) | `jira-follow-state` |
+| JP-006 | Pinned terminal source renders as a clickable chip with live status dot | `jira-pinned-source` |
+| JP-010 | Resting Stack list is completely frameless (no border or tinted fill); focus ring is an overlay; type floor is `max(11, u - 2)` | `jira-compact-results`, `jira-list-resize` |
+| JP-011 | Reader disclosures (`Comments`, `Details`, `Linked Issues`, header fields) share the flush reader gutter with no padded card insets | `comment-*`, `jira-details-fields`, `linked-row-*`, `jira-header-fields` |
+| JP-024 | Linked Issues rows stay dense with the shared 7px role dot (no status chip, no boxed card); Fields editor drafts use bordered surface cards | `linked-row-*`, `edit-field-*` |
+| JP-043 | Header workspace source icons keep 32px targets beside the title at every width inside their segmented track | `jira-workspace-sources`, `source-*` |
+| JP-045 | Mode thresholds (`Guard`, `Card`, `Split`, `Stack`), row heights (64px / 48px) and footer heights (28px / 24px) remain unit-relative | `presentationMode` |
+
 ### JP-010 — Issue reader and responsive presentation
 
 One geometry contract picks one of four presentations from the measured logical size in host units `u`. JP-045 owns the
@@ -215,9 +229,11 @@ Pinned by `tests/presentation.test.js`: "statusColor separates progress, review 
 
 ### JP-011 — Details and Comments disclosures
 
-Reader disclosures use flush rows: label and expanded content share the reader gutter. A shortcut hint is a boxed keycap
-(`C`, `D`; `L` for Linked Issues). Details is the reader's last section, after the body and header-field grid; it shows
-configured secondary fields only (the fetch time lives once, under the title, and Details adds no second row or gap), and Comments shows discussion.
+Reader disclosures use flush rows: label and expanded content share the reader gutter (no padded card insets around Details,
+Comments, Linked Issues or the header-field grid). A shortcut hint is a subtly raised boxed keycap (`C`, `D`; `L` for Linked
+Issues). Details is the reader's last section, after the body and header-field grid; it shows configured secondary fields only
+(the fetch time lives once, under the title, and Details adds no second row or gap), and Comments shows discussion with a
+20px author-initial badge and a bottom hairline between entries.
 A partial Comments list adds one muted line: `More in Jira.`, or `M comments in Jira.` when none loaded. Both pause Follow, survive a same-issue
 refresh, and reset for another issue or source. C/D/L respect visibility and placement and reveal and focus the disclosure on
 capable hosts. The description stays readable while comments load, are empty or fail. Linked Issues (JP-024) starts open and
@@ -402,7 +418,8 @@ known custom IDs, up to 32 unique fields; comments cannot occupy Header; no site
 discards; Reset restores configured defaults in the draft. Zero/false values, custom labels and explicit placement are preserved,
 and layout changes never edit Jira screens. `issuelinks` (Linked Issues) is
 optional: Add/Find near the top of Fields adds one draft entry at the end of Body or focuses the existing entry. Header is rejected
-for it, with an explanation, and the last valid layout stays. Fields has no intro sentence; the first control is Add/Find Linked Issues.
+for it, with an explanation, and the last valid layout stays. Fields has no intro sentence; the first control is Add/Find Linked Issues. Each draft field renders in a surface card with a
+monospace field ID and bordered placement controls.
 
 Linked Issues groups relationships by type identity and direction, in Jira's label and first-seen order. Each row has an eligible key button, a status (the shared 7px role dot, hollow for Done, beside a muted label; no chip, because link rows are dense) and a selectable summary; out-of-project keys stay text with an explanation. Keys open Jira from the configured origin, never follow embedded URLs, and never change the parent's selection, filter, pin or unread state; parent, source, connection and relationship are revalidated first. Stock herdr-app 0.1.15 does not forward the script Accordion trigger label/focus handle, so use named keyboard-operable Buttons and do not claim a native expanded-state attribute. Expanding never fetches, and Escape closes the disclosure before Details.
 
@@ -690,8 +707,8 @@ unverified.
 
 ### JP-043 — My work and explicit Jira Search
 
-The header source icons are **Terminal**, **My work** and **Search Jira**. The selected source stays highlighted and exposes its
-pressed state; in the offline demo the icons are disabled. Selecting the active icon again does not refresh, reset or go Back. The
+The header source icons are **Terminal**, **My work** and **Search Jira**, grouped inside a compact segmented track that keeps
+their 32px targets. The selected source stays highlighted and exposes its pressed state; in the offline demo the icons are disabled. Selecting the active icon again does not refresh, reset or go Back. The
 icons stay beside the title at every width; the title truncates first.
 
 All sources share Terminal's toolbar, input, list and reader positions. **Issues** is the list/reader disclosure for every source;

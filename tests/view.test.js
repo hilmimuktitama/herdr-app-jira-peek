@@ -9581,3 +9581,52 @@ test("JP-012: B stays plain text in inputs and is ignored with modifiers", () =>
   h.dispatch("b", { shift: true }); h.dispatch("b", { platform: true }); h.dispatch("b", { control: true }); h.dispatch("b", { alt: true });
   assert.deepEqual(h.host.clipboard, [], "modified B is not Copy branch name");
 });
+
+test("JP-004: Following/Paused readout stays quiet and frameless without pill chrome", () => {
+  const h = harness({ width: 420, height: 640 });
+  const nodes = h.render();
+  const state = nodes.get("jira-follow-state");
+  assert.ok(state, "Following/Paused readout renders at 420px width");
+  assert.equal(state.properties.border_1, undefined, "Following/Paused readout has no pill border");
+  assert.equal(state.properties.border_color, undefined, "Following/Paused readout has no border color");
+  assert.equal(state.properties.bg, undefined, "Following/Paused readout has no surface fill");
+});
+
+test("JP-010: resting Stack list has no surface fill and resize strip has no top border", () => {
+  const h = harness({ width: 380, height: 640 });
+  h.view.issuesExpanded = true;
+  const nodes = h.render();
+  const list = nodes.get("jira-compact-results");
+  assert.ok(list, "expanded Stack list renders");
+  assert.equal(list.properties.bg, undefined, "resting Stack list stays frameless with no tinted fill");
+  assert.equal(list.properties.border_1, undefined, "resting Stack list has no border");
+  const resize = nodes.get("jira-list-resize");
+  assert.ok(resize, "Stack resize strip renders");
+  assert.equal(resize.properties.border_t, undefined, "resize strip adds no top border line");
+});
+
+test("JP-011: reader disclosures and header fields stay flush to the reader gutter", () => {
+  const h = harness({ width: 380, height: 640 });
+  const { issue } = linkedFixture(h, 1);
+  addLinked(h);
+  h.view.fieldLayout.fields.find(field => field.id === "assignee").section = "header";
+  const [firstComment] = issue.comments;
+  issue.comments = [firstComment, { ...firstComment, author: "Casey Example" }];
+  h.view.commentsOpen = true;
+  h.view.detailsOpen = true;
+  const nodes = h.render();
+  const linkedRowId = [...nodes.keys()].find(id => String(id).startsWith("linked-row-"));
+  assert.ok(linkedRowId, "fixture's linked row renders");
+  for (const id of ["comment-0", "comment-1", "jira-details-fields", "jira-header-fields", linkedRowId]) {
+    const row = nodes.get(id);
+    assert.ok(row, `${id} renders`);
+    for (const property of ["p", "px", "border_1"]) {
+      assert.equal(row.properties[property], undefined, `${id} stays flush without ${property}`);
+    }
+  }
+  assert.deepEqual(nodes.get("comment-0").properties.border_b, [1]);
+  assert.equal(nodes.get("comment-1").properties.border_b, undefined);
+  const badge = descendants(nodes.get("comment-1")).find(node => node.properties.size?.[0] === 20);
+  assert.ok(badge, "comment renders a 20px author badge");
+  assert.deepEqual(childText(badge), ["C"]);
+});
