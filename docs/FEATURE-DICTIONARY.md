@@ -24,7 +24,7 @@ Start with the [vocabulary](#vocabulary), then use these groups:
 - [State lifetimes](#state-lifetime-reference) and [change preservation workflow](#change-preservation-workflow).
 
 The installed [Rust runtime](../rust-backend/README.md) implements JP-022–035
-behind the existing JSON contract; the shell source stays the compatibility oracle.
+behind the existing JSON contract. Rust bridge tests cover that contract directly.
 Transport checks use fictional proxy, netrc and certificates and do not establish
 compatibility with every libcurl/TLS version.
 
@@ -257,7 +257,7 @@ source and discarded on eviction and connection reset".
 
 ## Navigation and host integration
 
-Code: [native UI](../mods/jira-peek/main.js), [installer](../scripts/install-app.py),
+Code: [native UI](../mods/jira-peek/main.js), [installer](../rust-backend/src/management/install.rs),
 [keys example](../keys.json). Host procedures: [panel integration](PANEL-INTEGRATION.md).
 
 ### JP-014 — Keyboard ownership and Back
@@ -297,7 +297,7 @@ Help opens collapsed with labelled groups. Each row is one short sentence that d
 Connection entry focuses the header Back. Set up Jira promotes Cancel, **Test & save**, Retry and **Help** into the shared header
 row. A busy form keeps root focus and cannot be dismissed.
 
-Pinned by `tests/view.test.js`: "Options footer shows the installed version and opens that release's notes", "Options footer shows a quiet cached Update available line only for a newer strict release", "Update available line does not change Options focus order or actions". `tests/management_test.py`: `test_update_check_records_highest_strict_release_for_the_options_hint`.
+Pinned by `tests/view.test.js`: "Options footer shows the installed version and opens that release's notes", "Options footer shows a quiet cached Update available line only for a newer strict release", "Update available line does not change Options focus order or actions". `tests/rust_management_test.py`: `test_update_check_records_highest_strict_release_for_the_options_hint`.
 
 ### JP-016 — Native commands and shortcuts
 
@@ -318,11 +318,11 @@ attached copy. The target is overlay, pane, block or none, in that order. × clo
 and a block only when a visible sibling survives outside a stack; a root-only block, stack child, ambiguous pane target, or a tab
 with both a visible attached block and exactly one Peek pane keeps × off. A hidden block is not a target. Session state survives
 hide/show; stock hosts may reset reader scroll. The generated button follows visibility, keeps custom controls and handlers, and matches the host panel buttons: size (tabs: height 26, text 12; sheet-tabs: height 28, text 12.5; not the UI font size)
-and layout, a 14px icon before the label (gap 5 and 6). The icon is `mods/<generated-copy>/peek.svg`, written beside the generated `main.js` from the identical `PEEK_SVG` constant in `install-app.py` and `integration.rs`; it is not in the bundle. On sheet-tabs the label shows only while the
+and layout, a 14px icon before the label (gap 5 and 6). The icon is `mods/<generated-copy>/peek.svg`, written beside the generated `main.js` from the `PEEK_SVG` constant in `integration.rs`; it is not in the bundle. On sheet-tabs the label shows only while the
 host's `panelLabels` holds, with a tooltip otherwise; a host without that flag keeps the label.
 Never use `mod.open` to reopen an attached panel.
 
-Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `tests/install_test.py`: `test_peek_icon_ships_with_the_generated_copy_not_the_bundle`, `test_sheet_toggle_follows_panel_labels_like_the_host_buttons`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
+Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `rust-backend/tests/integration_planner.rs`: `toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle`, `sheet_tabs_default_and_clone_sit_inside_the_right_margin`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
 
 ### JP-018 — Personal layout attachment and repair
 
@@ -332,13 +332,13 @@ is chosen only by exact single matches. The Rust and Python planners must stay i
 validated bundle, prepared files, active selection and visible rendering. A generated personal copy with preserved edits is not
 broken. Offline repair changes personal integration files and prints a layout to select; it never switches the active layout.
 A generated personal toolbar copy that is byte-identical to an earlier generator's output
-(`LEGACY_TOGGLES` in `scripts/install-app.py` and `integration.rs`, built from the current stock toolbar; the first entry is the
+(`LEGACY_TOGGLES` in `integration.rs`, built from the current stock toolbar; the first entry is the
 0.21.0 `ui_font_size` toggle, the second the 0.22.0 toggle whose icon path was `mods/jira-peek/icons/peek.svg`) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
 "older generated toolbar; repair updates it". The generated copy also holds `peek.svg`: a missing one is created, an identical one is kept and a differing one is a preserved conflict like any other generated file; a stock toolbar that already has its own `peek.svg` is unsupported (manual integration). If the stock toolbar changed since the copy was made, or the copy has any other edit,
 nothing matches and it stays a conflict. Rust `manage integration repair` preserves every such conflicting file, changes nothing and returns
 `personal_integration_detected`. The manual guide ships at `mods/jira-peek/docs/PANEL-INTEGRATION.md` with an online fallback.
 
-Pinned by `tests/install_test.py`: `test_attachment_creates_panel_and_toolbar_and_preserves_originals`. `tests/management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`, `test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict`. Legacy replace/conflict: `tests/install_test.py` `test_repair_replaces_an_unmodified_legacy_generated_toolbar_atomically`, `test_a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict`; `rust-backend/tests/integration_planner.rs` of the same names, plus `test_a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon` (Python) and `a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon`, `toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle` (Rust).
+Pinned by `tests/rust_management_test.py`: `test_personal_repair_names_preserved_files_and_changes_nothing`. `rust-backend/tests/integration_planner.rs`: `repair_replaces_an_unmodified_legacy_generated_toolbar_atomically`, `a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict`, `a_0_22_0_generated_copy_is_upgraded_and_gains_its_icon`.
 
 ### JP-019 — Retired: source highlighting (optional host extension)
 
@@ -417,7 +417,7 @@ field unless Show empty fields is on. Peek projects only file names and sizes: n
 URLs. Names are plain selectable text with no link target; **Open in Jira** is the way to a file. The demo and the spacing
 fixtures carry fictional attachments.
 
-Pinned by `rust-backend/tests/parity_test.py`: `test_attachment_names_and_sizes_match_jq_and_drop_private_metadata`.
+Pinned by `tests/bridge_test.py`: `test_attachment_names_and_sizes_are_bounded_and_drop_private_metadata`.
 `tests/view.test.js`: "attachment is a names-only field that starts in Details and never links or loads files".
 
 Pinned by `tests/field-layout.test.js`: "Linked Issues has shared placement validation and honest empty/unavailable states". `tests/view.test.js`: "linked key opens validated Jira URL without changing parent state and rejects stale memberships"; "linked rows pair status with the shared quiet dot, not the reader chip".
@@ -435,7 +435,7 @@ Pinned by `tests/view.test.js`: "invalid agent edits keep the last valid layout,
 ## Data loading, freshness and privacy
 
 Code: [controller](../mods/jira-peek/main.js), [model](../mods/jira-peek/model.js),
-[bridge](../scripts/app-bridge.sh), [REST adapter](../scripts/jira-rest.sh). Data policy:
+[bridge](../rust-backend/src/main.rs), [REST adapter](../rust-backend/src/transport.rs). Data policy:
 [SECURITY.md](../SECURITY.md).
 
 ### JP-026 — Selected-issue priority and request bounds
@@ -552,7 +552,7 @@ issue as Markdown can include display names, comments, URLs and unescaped issue 
 layout (Hidden fields are a display choice) and never clears the clipboard automatically. Copied text is data,
 not commands; do not paste it into a shell. [SECURITY.md](../SECURITY.md) owns the data policy.
 
-Pinned by `tests/setup_test.py`: `test_save_verifies_then_activates_compatible_config_without_token_exposure`.
+Pinned by `rust-backend/tests/lifecycle_acceptance_test.py`: `test_installed_setup_tls_read_git_update_and_rollback`.
 
 ## Clipboard output
 
@@ -586,8 +586,8 @@ Pinned by `tests/view.test.js`: "reader prose is escaped into selectable HTML Te
 
 ## Installation, updates and evidence
 
-Code: [Rust lifecycle](../rust-backend/src/management/mod.rs), [installer](../scripts/install-app.py),
-[updater](../scripts/update-app.py), [release helper](../scripts/release.py).
+Code: [Rust lifecycle](../rust-backend/src/management/mod.rs), [installer](../rust-backend/src/management/install.rs),
+[updater](../rust-backend/src/management/update.rs), [release helper](../scripts/release.py).
 
 ### JP-036 — Offline doctor and staged installation
 
@@ -598,7 +598,7 @@ calls, timers, folder watches or preference writes. Windows is unsupported.
 
 Stage the production executable, third-party notices and manifest before replacement. Verify exact release/source identity, bounded sizes, SHA-256, protocol, architecture and `fixtureTransport:false`; reject missing, altered or incompatible artifacts without replacing the active bundle. Normal installation uses HTTPS release assets; a source-local `.release-runtime` supports offline installs. Doctor never downloads or builds. Git stays required for release updates, TWG for TWG connections, libcurl/TLS for REST.
 
-Pinned by `tests/install_test.py`: `test_doctor_names_both_components_and_the_exact_app_minimum`. `tests/runtime_bundle_test.py`: `test_wrong_checksum_is_rejected_before_execution`.
+Pinned by `tests/rust_management_test.py`: `test_doctor_offline_backend_requirements_and_argument_rejection`, `test_asset_size_hash_identity_and_executable_checks`, `test_production_install_contains_only_the_native_runtime`.
 
 ### JP-037 — Managed updates and conflict protection
 
@@ -609,7 +609,7 @@ supported flags.
 
 The Rust installer freezes exact source profiles for the 24 numbered tags from 0.1.0 through 0.10.0; other versions use the current contract, and missing files never select an older profile. Unrecognized mod files are rejected before replacement. Every release keeps each file an older updater reads, because installed updaters build the new release's source tree (`tests/update_compat_test.py` guards frozen per-tag lists; regenerate with `--regenerate`). `rust-backend/build.rs` is intentionally empty because `source_digest` requires it. In-place update is guaranteed from 0.13.6 and later (`MIN_UPDATE_FROM` in `scripts/release.py`); 0.13.5 and earlier reinstall from the complete source (0.12.0 to 0.13.5 already stopped updating when `eraser.svg` joined the file set), and the legacy Python files stay. `UPDATER_EXCEPTIONS` in `tests/update_compat_test.py` names the one release inside the range, 0.22.0, whose updater cannot install later releases. Raising the floor is a breaking change for the release notes.
 
-Pinned by `tests/management_test.py`: `test_frozen_profiles_match_all_locally_tagged_installer_inventories`. `tests/update_compat_test.py`: `test_source_digest_inputs_stay_required`, `test_policy_constant_matches_fixture`.
+Pinned by `tests/rust_management_test.py`: `test_frozen_profiles_match_all_locally_tagged_installer_inventories`. `tests/update_compat_test.py`: `test_source_digest_inputs_stay_required`, `test_policy_constant_matches_fixture`.
 
 ### JP-038 — Update integration, partial completion and rollback
 
@@ -617,8 +617,8 @@ Updates may prepare supported personal integration without switching layouts; co
 
 Rust `manage install --attach [LAYOUT]` and explicit integration repair use the same lifecycle lock as replacement. A failed explicit attachment plan/check prevents installation; a failed optional update integration keeps the valid bundle update and reports partial integration with repair guidance that never assumes an older bundle has the Rust lifecycle CLI. Diagnosis is read-only and never establishes rendering or selects a layout. Replacement records its exact backup before moving the active bundle; the next mutating run restores it if the active path is missing, a valid active bundle wins, and invalid journals or edited backups need inspection. Availability checks never recover.
 
-Pinned by `tests/install_test.py`: `test_abrupt_replacement_exit_recovers_exact_bundle_on_next_lock`;
-`test_rollback_preserves_current_settings_and_both_bundles`. `tests/management_test.py`: `test_shell_rust_shell_rust_rollback_transition`.
+Pinned by `tests/rust_management_test.py`: `test_interrupted_replacement_recovers_and_changed_backup_refuses`,
+`test_update_rollback_preserve_personal_settings_and_executable`. `rust-backend/tests/lifecycle_acceptance_test.py`: `test_rust_update_to_older_supported_bundle_and_rollback`.
 
 ### JP-039 — Release identity and publication scope
 

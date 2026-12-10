@@ -64,7 +64,7 @@ class PlanTests(unittest.TestCase):
                          os=list(ci_plan.FULL_OS))
 
     def test_parity_harness_change_runs_the_bridge(self):
-        self.assert_plan(["scripts/ci_parity.py"],
+        self.assert_plan(["scripts/ci_parallel_tests.py"],
                          rust=True, integration=True, mode="full",
                          os=list(ci_plan.FULL_OS))
 

@@ -58,15 +58,15 @@ and documentation in both directions, and record native/platform gaps.
    existing tag points at this candidate.
 3. Install into a fresh canonical absolute temporary app home with the matching
    production executable and `manage install --source-root ABS --app-home PATH --check`.
-   Also exercise the retained Python compatibility installer. Verify bundle hashes and
-   run the fictional runtime outside the source checkout. Exercise managed
-   updates from the previous release: run `python3 scripts/package-runtime.py`, then
-   `python3 scripts/check-old-updater.py --from vX.Y.Z` with the previous tag. It
-   installs that release into a fresh temporary app home and updates it to this
-   tree with that release's own, already published updater, which accepts only the
-   `mods/jira-peek` file set it compiled in. Add or remove no file there; run it also
-   for every older supported tag a change could touch. It needs network only to fetch
-   the old runtime assets (`--asset-dir`, `--source-dir` and a local tag keep it offline).
+   Verify bundle hashes and run the fictional runtime outside the source
+   checkout. To verify an update from a published release, put that release's
+   assets in its source checkout and install it into a fresh temporary app
+   home. From that home, use the old release's installed binary to stage this
+   candidate with `manage install --source-root ABS --app-home PATH --update --check`.
+   Build matching candidate assets with `python3 scripts/package-runtime.py`
+   first. Run this check for the previous release and any earlier supported
+   release whose embedded file list changed. Keep the source inventory markers
+   even though the new installer does not stage them.
    Also exercise historical 0.3.0, repeated updates,
    settings preservation and backup restore, including shell → Rust → shell → Rust.
    Retain the new helper when restoring old bundles: historical helpers copy files

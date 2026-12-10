@@ -21,11 +21,8 @@ No actual Herdr instance, account, credentials or network repository is used.
 This is PATH dependency evidence, not an OS sandbox against absolute executables.
 """
 import base64
-import contextlib
 import hashlib
 import http.client
-import importlib.util
-import io
 import select
 import socket
 import ssl
@@ -825,13 +822,6 @@ class LifecycleAcceptance(unittest.TestCase):
         self.assertEqual(json.loads((backup / 'install.json').read_text())['version'], old)
 
 
-def load_oracle(name):
-    spec = importlib.util.spec_from_file_location('lifecycle_oracle_' + name.replace('-', '_'), ROOT / 'scripts' / name)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class FixtureSelfTest(unittest.TestCase):
     def test_tls_fixture_trust_authentication_and_authority_boundary(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -857,52 +847,13 @@ class FixtureSelfTest(unittest.TestCase):
             finally:
                 fixture.close()
 
-    def test_tls_fixture_with_historical_setup_oracle(self):
-        curl = shutil.which('curl')
-        if not curl:
-            raise RuntimeError('Oracle prerequisite missing: curl (driver only)')
-        version = subprocess.check_output([curl, '--version'], text=True)
-        match = re.search(r'libcurl/(\d+)\.(\d+)\.(\d+)', version)
-        self.assertIsNotNone(match, 'Oracle curl must report its libcurl version')
-        quoted_netrc = tuple(map(int, match.groups())) >= (7, 84, 0)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            fixture = JiraTLSFixture(root / 'tls')
-            try:
-                connection = root / 'app/data/jira-peek/connection'
-                env = {'PATH': os.defpath, 'HOME': str(root), 'LANG': 'C', **fixture.environment()}
-                # Explicit driver dependency, never used by LifecycleAcceptance.call.
-                env['PATH'] = str(Path(curl).parent) + os.pathsep + os.defpath
-                def call(*args):
-                    result = subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/app-setup.py'),
-                                             *map(str, args)], env=env, capture_output=True,
-                                            text=True, check=True, timeout=30)
-                    self.assertNotIn(fixture.token, result.stdout + result.stderr)
-                    return json.loads(result.stdout)
-                ticket = call('prepare', connection, call('inspect', connection)['revision'])
-                self.assertTrue(ticket['ok'])
-                path = Path(ticket['path'])
-                path.write_text(json.dumps({'base': 'https://' + fixture.authority,
-                                'email': fixture.email, 'token': fixture.token, 'projects': 'ABC', 'cloudId': ''}))
-                path.chmod(0o600)
-                # The retained Python helper requires curl's quoted-netrc
-                # support. On older baseline curl, prove that the fixture
-                # rejects its quoted credentials and activation stays closed.
-                # Every Rust product scenario above must succeed independently.
-                expected = {'ok': True} if quoted_netrc else {'ok': False, 'error': 'authentication_failed'}
-                self.assertEqual(call('save', connection, ticket['ticket']), expected)
-                self.assertEqual(call('inspect', connection)['configured'], quoted_netrc)
-                self.assertEqual(fixture.calls, [{'method': 'GET', 'path': '/rest/api/3/myself', 'authenticated': quoted_netrc}])
-            finally:
-                fixture.close()
-
     def test_local_git_tags_fetch_and_network_denial(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             source = root / 'input'
             (source / 'mods/jira-peek').mkdir(parents=True)
             (source / 'scripts').mkdir()
-            (source / 'scripts/install-app.py').write_text('# Fictional Git fixture marker\n')
+            (source / 'scripts/fixture').write_text('Fictional Git fixture marker\n')
             (source / '.release-runtime').mkdir()
             for name in ('package.json', 'mods/jira-peek/mod.json'):
                 (source / name).write_text('{"version":"0.1.0"}\n')
@@ -926,44 +877,6 @@ class FixtureSelfTest(unittest.TestCase):
             subprocess.run([*args, 'clone', '--quiet', '--branch', 'v0.1.0', remote.repository, str(checkout)],
                            env=env, capture_output=True, check=True, timeout=15)
             self.assertEqual(source_version(checkout), '0.1.0')
-            # The unmodified historical updater independently consumes the same tags/config.
-            updater = load_oracle('update-app.py')
-            with mock.patch.dict(os.environ, env, clear=True):
-                tags = updater.release_tags()
-                self.assertEqual(set(tags), {'0.1.0', '0.1.1'})
-                fetched = root / 'historical-fetch'
-                updater.download_release(fetched, '0.1.1', tags['0.1.1'])
-                self.assertEqual(source_version(fetched), '0.1.1')
-
-    def test_partial_integration_fixture_against_independent_oracle(self):
-        installer = load_oracle('install-app.py')
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory).resolve()
-            stock_layout(home)
-            source = snapshot(home)
-            plan = installer.attachment_plan(home, 'main')
-            with contextlib.redirect_stdout(io.StringIO()):
-                installer.attach(plan, home)
-            layout = home / 'layouts/main-jira-peek.json'
-            toolbar = home / 'mods/tabs-jira-peek/main.js'
-            expected = layout.read_bytes()
-            layout.unlink()
-            before = snapshot(home)
-            # A matching subset is repairable, without overwriting the survivor.
-            plan = installer.attachment_plan(home, 'main')
-            self.assertEqual(snapshot(home), before)
-            with contextlib.redirect_stdout(io.StringIO()):
-                installer.attach(plan, home)
-            self.assertEqual(layout.read_bytes(), expected)
-            layout.unlink()
-            toolbar.write_text('// fictional personal edit\n')
-            before = snapshot(home)
-            with self.assertRaises(ValueError):
-                installer.attachment_plan(home, 'main')
-            self.assertEqual(snapshot(home), before)
-            self.assertEqual(snapshot(home)['layouts/main.json'], source['layouts/main.json'])
-
-
     def test_compiled_denial_fixture_records_and_fails(self):
         compiler = shutil.which('cc')
         if not compiler:

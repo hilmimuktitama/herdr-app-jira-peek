@@ -10,6 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import platform
 import plistlib
 import re
 from pathlib import Path
@@ -1857,6 +1858,37 @@ def main():
     capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer, interaction_only=args.interaction_check)
 
 
+def production_bridge():
+    target = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"arm64": "aarch64", "aarch64": "aarch64", "x86_64": "x86_64"}.get(platform.machine())
+    binary = ROOT / ".release-runtime" / f"jira-peek-bridge-{target}-{arch}"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise RuntimeError("Build host assets with python3 scripts/package-runtime.py")
+    return binary
+
+
+def attach_fixture(home, source, app, env):
+    """Prepare the real toolbar beside a clean install, then copy fixture outputs."""
+    with tempfile.TemporaryDirectory(prefix="peek-attachment-", dir=home.parent) as temporary:
+        staging = Path(temporary)
+        shutil.copytree(home / "layouts", staging / "layouts")
+        shutil.copytree(home / "mods", staging / "mods", ignore=shutil.ignore_patterns("jira-peek"))
+        if (home / "keys.json").is_file():
+            shutil.copy2(home / "keys.json", staging / "keys.json")
+        subprocess.run([production_bridge(), "manage", "install", "--source-root", ROOT,
+                        "--app-home", staging, "--attach", source],
+                       env=env, capture_output=True, timeout=60, check=True)
+        name = f"{source}-jira-peek.json"
+        prepared = staging / "layouts" / name
+        layout = json.loads(prepared.read_text())
+        toolbar = next(node["content"]["mod"] for node in layout_nodes(layout)
+                       if str(node.get("content", {}).get("mod", "")).endswith("tabs-jira-peek"))
+        generated = staging / "mods" / toolbar
+        subprocess.run([app, "check", str(generated)], env=env, capture_output=True, timeout=60, check=True)
+        shutil.copytree(generated, home / "mods" / toolbar, dirs_exist_ok=True)
+        shutil.copy2(prepared, home / "layouts" / name)
+
+
 def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False, interaction_only=False):
     """Native app frames only; never use the person's app home or core socket."""
     if no_pointer and (menu_only or interaction_only or output_dir is None):
@@ -1892,7 +1924,8 @@ def capture_app(binary=None, review=False, output_dir=None, row_stress=False, pa
         for directory in (home / "layouts", home / "mods/capture-context", base / "run", base / "config/herdr-core"):
             directory.mkdir(parents=True, mode=0o700)
         (base / "config/herdr-core/config.toml").write_text("notes = false\n")
-        subprocess.run([sys.executable, str(ROOT / "scripts/install-app.py"), "--app-home", str(home)], env=env, check=True, stdout=subprocess.DEVNULL)
+        subprocess.run([production_bridge(), "manage", "install", "--source-root", ROOT, "--app-home", home],
+                       env=env, check=True, stdout=subprocess.DEVNULL)
         (home / "settings.json").write_text(json.dumps({"core": core, "telemetry": False, "sounds": {"enabled": False}, "appearance": "dark"}))
         (home / "shared.json").write_text(json.dumps({"frame.welcomed": "skipped"}))
         app_version = identity["version"].split()[-1]
@@ -3243,15 +3276,7 @@ export default class Context extends View {
                 input("Activate this isolated window, then press Enter to start native checks: ")
             # Use the actual shipped tabs/layout contract and the selected
             # native checker, without replacing the fixture's instrumented mod.
-            spec = importlib.util.spec_from_file_location("toolbar_installer", ROOT / "scripts/install-app.py")
-            toolbar_installer = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(toolbar_installer)
-            toolbar_plan = toolbar_installer.attachment_plan(home, "main")
-            toolbar_check = base / "toolbar-check"
-            toolbar_check.mkdir()
-            toolbar_installer.stage_attachment(toolbar_plan, toolbar_check)
-            subprocess.run([app, "check", str(toolbar_check)], env=env, capture_output=True, timeout=60, check=True)
-            toolbar_installer.attach(toolbar_plan, home)
+            attach_fixture(home, "main", app, env)
             # Exercise a real host-created tabs clone, a supporting import and
             # an existing nondefault Peek ID without changing the public gallery.
             subprocess.run([app, "do", "mod.clone", '{"name":"tabs","as":"worktree-tabs"}'],
@@ -3264,18 +3289,13 @@ export default class Context extends View {
             (personal / "main.js").write_text(source)
             (personal / "controls.js").write_text('import { run } from "herdr";\nexport const customAction = () => run("layout.toggle", { id: "sidebar" });\n')
             custom_layout = json.loads((home / "layouts/main.json").read_text())
-            entries = list(toolbar_installer.layout_entries(custom_layout))
-            next(node for node, _ in entries if node.get("id") == "tabs")["content"]["mod"] = "worktree-tabs"
-            next(node for node, _ in entries if node.get("id") == "work-body")["children"].append({
+            find_layout_node(custom_layout, "tabs")["content"]["mod"] = "worktree-tabs"
+            find_layout_node(custom_layout, "work-body")["children"].append({
                 "id": "peek-sidebar", "type": "block", "size": {"px": 360},
                 "content": {"mod": "jira-peek", "props": {"demo": True}}})
             (home / "layouts/workbench.json").write_text(json.dumps(custom_layout))
-            custom_plan = toolbar_installer.attachment_plan(home, "workbench")
-            custom_check = base / "custom-toolbar-check"
-            toolbar_installer.stage_attachment(custom_plan, custom_check)
-            subprocess.run([app, "check", str(custom_check)], env=env, capture_output=True, timeout=60, check=True)
-            toolbar_installer.attach(custom_plan, home)
-            toolbar_installer.attachment_plan(home, "workbench")  # Identical preparation remains repeatable.
+            attach_fixture(home, "workbench", app, env)
+            attach_fixture(home, "workbench", app, env)
             transcript = base / "fictional-terminal.sh"
             transcript_text = "#!/bin/sh\nprintf 'ABC-1 fictional history\\n'\ni=0\nwhile [ \"$i\" -lt 120 ]; do printf 'fictional filler line\\n'; i=$((i+1)); done\nprintf 'ABC-2 fictional visible issue\\n'\n"
             # A raw receiver can print controlled fictional arrivals in every
@@ -3442,10 +3462,7 @@ export default class Context extends View {
                 # Exercise the installer's real panel + toolbar attachment.
                 # Stock keyboard entry uses pane.go over a focusable mod; this
                 # fixture cannot drive pane.go, so it captures pointer review only.
-                spec = importlib.util.spec_from_file_location("peek_installer", ROOT / "scripts/install-app.py")
-                installer = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(installer)
-                installer.attach(installer.attachment_plan(home, "main"), home)
+                attach_fixture(home, "main", app, env)
                 toolbar_layout = json.loads((home / "layouts/main-jira-peek.json").read_text())
                 find_layout_node(toolbar_layout, "main")["content"] = {"terminal":address}
                 panel = find_layout_node(toolbar_layout, "jira-peek")

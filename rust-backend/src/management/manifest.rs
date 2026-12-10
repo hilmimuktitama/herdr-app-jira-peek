@@ -83,22 +83,7 @@ pub fn relative(s: &str) -> bool {
         && !s.split('/').any(|s| s.is_empty() || s == "." || s == "..")
         && s != "install.json"
 }
-pub const RUNTIME: &[&str] = &[
-    "app-bridge.sh",
-    "app-setup.py",
-    "app-issue.jq",
-    "app-metadata.jq",
-    "common.sh",
-    "connection.sh",
-    "preferences.sh",
-    "field-plan.sh",
-    "fields.jq",
-    "jira-rest.sh",
-    "clear-cache.sh",
-    "install-app.py",
-    "update-app.py",
-    "runtime-bundle.py",
-];
+pub const RUNTIME: &[&str] = &["app-bridge.sh"];
 pub const MOD: &[&str] = &[
     "main.js",
     "model.js",

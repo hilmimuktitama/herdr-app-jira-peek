@@ -133,11 +133,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install jq and libcurl headers on Linux
+      - name: Install libcurl headers on Linux
         if: runner.os == 'Linux'
         run: |
           missing=()
-          command -v jq >/dev/null || missing+=(jq)
           command -v pkg-config >/dev/null || missing+=(pkg-config)
           pkg-config --exists libcurl 2>/dev/null || missing+=(libcurl4-openssl-dev)
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -146,9 +145,6 @@ jobs:
               sudo apt-get install --no-install-recommends --yes "${missing[@]}"
             fi
           fi
-      - name: Install jq on macOS
-        if: runner.os == 'macOS'
-        run: command -v jq >/dev/null || brew install jq
       - name: Cache Rust toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -192,11 +188,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install jq and libcurl headers on Linux
+      - name: Install libcurl headers on Linux
         if: runner.os == 'Linux'
         run: |
           missing=()
-          command -v jq >/dev/null || missing+=(jq)
           command -v pkg-config >/dev/null || missing+=(pkg-config)
           pkg-config --exists libcurl 2>/dev/null || missing+=(libcurl4-openssl-dev)
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -205,9 +200,6 @@ jobs:
               sudo apt-get install --no-install-recommends --yes "${missing[@]}"
             fi
           fi
-      - name: Install jq on macOS
-        if: runner.os == 'macOS'
-        run: command -v jq >/dev/null || brew install jq
       - name: Cache Rust toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -246,13 +238,12 @@ jobs:
           (
             python3 -B rust-backend/tests/setup_test.py -v
             python3 rust-backend/tests/clear_cache_test.py -v
-            python3 scripts/ci_parity.py --count 2
-          ) > "$logs/parity.log" 2>&1 &
-          parity=$!
+          ) > "$logs/setup-cache.log" 2>&1 &
+          setup_cache=$!
           status=0
           wait "$transport" || status=1
-          wait "$parity" || status=1
-          cat "$logs/transport.log" "$logs/parity.log"
+          wait "$setup_cache" || status=1
+          cat "$logs/transport.log" "$logs/setup-cache.log"
           exit "$status"
 
   # Install, update and lifecycle compatibility. The historical fixtures are
@@ -273,11 +264,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install jq and libcurl headers on Linux
+      - name: Install libcurl headers on Linux
         if: runner.os == 'Linux'
         run: |
           missing=()
-          command -v jq >/dev/null || missing+=(jq)
           command -v pkg-config >/dev/null || missing+=(pkg-config)
           pkg-config --exists libcurl 2>/dev/null || missing+=(libcurl4-openssl-dev)
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -286,9 +276,6 @@ jobs:
               sudo apt-get install --no-install-recommends --yes "${missing[@]}"
             fi
           fi
-      - name: Install jq on macOS
-        if: runner.os == 'macOS'
-        run: command -v jq >/dev/null || brew install jq
       - name: Cache Rust toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -327,7 +314,10 @@ jobs:
           fi
       - name: Show shard plan
         run: python3 scripts/ci_shards.py --check
-      - name: Test bridge, setup and lifecycle compatibility with fictional data
+      - name: Test the Rust-generated toolbar
+        if: matrix.shard == 0
+        run: node --test tests/toolbar.test.js
+      - name: Test the bridge and lifecycle with fictional data
         run: |
           export JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY="$PWD/rust-backend/target/release/jira-peek-bridge"
           export JIRA_PEEK_LEGACY_SOURCE="$RUNNER_TEMP/jira-peek-history/v0.9.1"
@@ -361,11 +351,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install jq and libcurl headers on Linux
+      - name: Install libcurl headers on Linux
         if: runner.os == 'Linux'
         run: |
           missing=()
-          command -v jq >/dev/null || missing+=(jq)
           command -v pkg-config >/dev/null || missing+=(pkg-config)
           pkg-config --exists libcurl 2>/dev/null || missing+=(libcurl4-openssl-dev)
           if [ "${#missing[@]}" -gt 0 ]; then
@@ -374,9 +363,6 @@ jobs:
               sudo apt-get install --no-install-recommends --yes "${missing[@]}"
             fi
           fi
-      - name: Install jq on macOS
-        if: runner.os == 'macOS'
-        run: command -v jq >/dev/null || brew install jq
       - name: Cache Rust toolchain
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:

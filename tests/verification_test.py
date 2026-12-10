@@ -134,16 +134,13 @@ class VerifyTierTests(unittest.TestCase):
         self.assertEqual(self.names(self.verify.stages(True)), [
             "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
             "Documentation lint",
-            "Whitespace", "Runtime assets", "Node suite", "Python compatibility suites"])
-        self.assertEqual(self.names(self.verify.stages(True, self.scratch)), [
-            "Reliability checklist", "Reliability plan", "Verifier tests", "Release metadata",
-            "Documentation lint",
-            "Whitespace", "Runtime assets", "Node suite", "Fixture runtime",
-            "Python compatibility suites"])
+            "Whitespace", "Runtime assets", "Node suite", "Fixture runtime", "Python compatibility suites"])
+        self.assertNotIn("tests/toolbar.test.js", dict(self.verify.stages(False))["Node suite"])
+        self.assertIn("tests/toolbar.test.js", dict(self.verify.stages(True))["Node suite"])
 
     def test_release_keeps_every_full_stage_in_order(self):
         release = self.names(self.verify.release_stages(self.scratch))
-        full = self.names(self.verify.stages(True, self.scratch))
+        full = self.names(self.verify.stages(True))
         self.assertEqual([name for name in release if name in full], full)
         self.assertEqual(len(release), len(set(release)))
 
@@ -151,11 +148,11 @@ class VerifyTierTests(unittest.TestCase):
         release = self.names(self.verify.release_stages(self.scratch))
         for name in ("Rust format", "Rust clippy", "Rust unit tests", "Shell syntax", "ShellCheck",
                      "Lifecycle fixtures", "Runtime assets (temp output)", "Release tag metadata", "Transport and setup protocol",
-                     "Parity", "Lifecycle acceptance", "Mutation check"):
+                     "Lifecycle acceptance", "Mutation check"):
             self.assertIn(name, release)
         order = {name: release.index(name) for name in release}
         self.assertLess(order["Lifecycle fixtures"], order["Python compatibility suites"])
-        self.assertLess(order["Fixture runtime"], order["Parity"])
+        self.assertLess(order["Fixture runtime"], order["Python compatibility suites"])
         self.assertLess(order["Runtime assets"], order["Lifecycle acceptance"])
 
     def test_release_commands_follow_releasing_md(self):
@@ -216,22 +213,13 @@ class VerifyTierTests(unittest.TestCase):
         check = self.verify.skip_violations
         clean = "Ran 3 tests in 0.1s\n\nOK\n"
         self.assertEqual(check("Python compatibility suites", clean), [])
-        verbose = ("test_a (management_test.ManagementTests) ... skipped 'Set JIRA_PEEK_LEGACY_SOURCE'\n"
+        verbose = ("test_a (rust_management_test.ManagementTests) ... skipped 'Set JIRA_PEEK_LEGACY_SOURCE'\n"
                    "Ran 3 tests in 0.1s\n\nOK (skipped=1)\n")
         self.assertEqual(len(check("Python compatibility suites", verbose)), 1)
         self.assertEqual(check("Python compatibility suites", verbose,
                                allowed=[("test_a", "reason")]), [])
         self.assertEqual(len(check("Python compatibility suites", "OK (skipped=2)\n", allowed=[])), 1)
         self.assertEqual(len(check("Verifier tests", "OK (skipped=1)\n")), 1)
-
-    def test_parity_skips_must_match_the_static_excluded_table(self):
-        check = self.verify.skip_violations
-        count = self.verify.parity_excluded_count()
-        self.assertGreater(count, 0)
-        output = f"OK (skipped={count - 1})\nOK (skipped=1)\n"
-        self.assertEqual(check("Parity", output), [])
-        self.assertEqual(len(check("Parity", f"OK (skipped={count + 1})\n")), 1)
-        self.assertEqual(len(check("Parity", "OK\n")), 1)
 
     def test_node_skips_fail(self):
         self.assertEqual(self.verify.skip_violations("Node suite", "\u2139 skipped 0\n\u2139 todo 0\n"), [])

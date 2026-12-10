@@ -2,8 +2,9 @@
 
 Installations use this process-per-operation runtime. The JavaScript/GPUI panel
 stays in place. REST reads use libcurl inside the executable; TWG keeps its CLI.
-There is no daemon. The shell source and the Python helpers remain independent
-regression oracles. Source of truth: the code, `jira-peek-bridge --help` and
+There is no daemon. A fresh installation stages the executable, verified asset
+metadata and notices, and an executable `runtime/app-bridge.sh` forwarding shim.
+See `jira-peek-bridge --help` and
 `jira-peek-bridge manage --help`. Update, rollback, repair and cache commands
 are in [MAINTENANCE.md](../docs/MAINTENANCE.md).
 
@@ -74,7 +75,7 @@ restore a Rust backup; historical helpers do not preserve executable modes.
 - Connection namespaces, fingerprints, epochs, cache shapes and owner-token
   locks are compatible with the shell backend. Network calls hold no
   publication lock. TTL zero keeps responses in memory only.
-- Projection ports `fields.jq`, `app-issue.jq` and `app-metadata.jq`. Setup
+- Rust projects fields, issues and metadata through its in-process JSON pipeline. Setup
   (`setup inspect|prepare|save|cancel`) verifies the account before activating
   settings. Coupled contracts: JP-021 to JP-035. Tests claim no native UI or
   live Jira verification.
@@ -109,8 +110,7 @@ curl, netrc, TWG version or operating system.
   access. Check release CI and assets on the exact publication commit.
 - libcurl and the shell's curl may differ in version or TLS provider. The
   netrc/proxy/TLS fixtures do not prove complete configuration compatibility.
-- Legacy accepted `COLOR_THEME` values follow the shell oracle, not the product
-  dictionary's stricter prose.
+- Older configuration files can still use the legacy `COLOR_THEME` values.
 - Input files and REST JSON are capped at 64 MiB with serde's nesting limit. The
   shell has no input cap. Both bound projected output.
 - TWG launches its CLI with that CLI's process behavior. The runtime adds no TWG

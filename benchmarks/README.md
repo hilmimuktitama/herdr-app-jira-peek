@@ -4,7 +4,7 @@ Build the opt-in Rust fixture executable and run from the repository root:
 
 ```sh
 cargo build --locked --release --features fixture-http --manifest-path rust-backend/Cargo.toml
-python3 benchmarks/bridge.py --samples 60 --warmup 5
+python3 benchmarks/bridge.py --legacy-source /absolute/archived-v0.22.1 --samples 60 --warmup 5
 ```
 
 Results default to `/tmp/jira-peek-perf-evidence/bridge-benchmark.json`. Use
@@ -56,7 +56,7 @@ Compare the Python/curl setup oracle with the production Rust setup protocol:
 
 ```sh
 python3 benchmarks/setup.py --binary /absolute/production/jira-peek-bridge \
-  --samples 40 --warmup 5 --repeats 3 \
+  --legacy-source /absolute/archived-v0.22.1 --samples 40 --warmup 5 --repeats 3 \
   --output /tmp/jira-peek-setup-unique-run.json
 ```
 

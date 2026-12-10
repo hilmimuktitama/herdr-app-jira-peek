@@ -361,15 +361,8 @@ class UpdateCompatTests(unittest.TestCase):
             self.assertTrue(gen["tags"] and gen["files"])
             self.assertTrue(all(gen["files"].values()), "every frozen file needs a reason")
 
-    def test_current_runtime_list_keeps_legacy_scripts(self):
-        """The current RUNTIME list may grow but must keep every legacy script."""
-        current = runtime_list(self.read(MANIFEST))
-        legacy = [n.removeprefix("scripts/") for n in frozen_files(load_snapshot())
-                  if n.startswith("scripts/")]
-        missing = [name for name in legacy if name not in current]
-        self.assertEqual([], missing, "current RUNTIME dropped legacy scripts: " + ", ".join(missing))
-        absent = [name for name in current if not (ROOT / "scripts" / name).is_file()]
-        self.assertEqual([], absent, "current RUNTIME names a missing script: " + ", ".join(absent))
+    def test_current_runtime_list_only_stages_the_bridge_shim(self):
+        self.assertEqual(["app-bridge.sh"], runtime_list(self.read(MANIFEST)))
         install = self.read(INSTALL_RS)
         self.assertIn("manifest::inventory", install, "install.rs no longer stages manifest inventory")
         self.assertIn("source_path(root, name)", install, "install.rs no longer copies via source_path")
@@ -397,11 +390,17 @@ class UpdateCompatTests(unittest.TestCase):
                          "unsupported_source_inventory on this tree; see tests/update_compat_test.py")
 
     def test_preflight_simulated_tag_passes_for_unchanged_file_set(self):
-        """A hypothetical next tag at HEAD is covered by the current snapshot and inventories."""
-        if not rust_tags():
+        """A hypothetical release using a frozen inventory passes preflight."""
+        releases = [tag for tag in rust_tags() if tag not in UPDATER_EXCEPTIONS]
+        if not releases:
             self.skipTest("no release tags in this checkout (shallow clone)")
-        self.assertEqual([], snapshot_problems("v0.99.0"))
-        self.assertEqual([], inventory_problems("v0.99.0"))
+
+        def unchanged_ref(tag, as_tag=None):
+            return releases[-1] if tag == as_tag else tag
+
+        with mock.patch.object(sys.modules[__name__], "tag_ref", unchanged_ref):
+            self.assertEqual([], snapshot_problems("v0.99.0"))
+            self.assertEqual([], inventory_problems("v0.99.0"))
 
     def test_simulated_tag_with_new_file_set_needs_regenerate(self):
         """A stale snapshot is reported for the simulated tag, with the exact fix command."""

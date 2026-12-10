@@ -188,10 +188,12 @@ fn stage_with_download(
         return Err(fail("runtime_build_identity_mismatch"));
     }
     fs::write(runtime.join("runtime.json"), serde_json::to_vec_pretty(&m)?)?;
+    let shim = runtime.join("app-bridge.sh");
     fs::write(
-        runtime.join("app-bridge.sh"),
+        &shim,
         b"#!/bin/sh\nexec \"${0%/*}/jira-peek-bridge\" \"$@\"\n",
     )?;
+    fs::set_permissions(shim, fs::Permissions::from_mode(0o700))?;
     Ok(())
 }
 

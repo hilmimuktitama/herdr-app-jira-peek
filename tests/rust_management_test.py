@@ -1,11 +1,9 @@
-"""Rust lifecycle parity against unchanged Python oracles, using fictional homes.
+"""Exercise Rust lifecycle commands with fictional homes.
 Run after scripts/package-runtime.py. No native host or Jira is contacted.
 """
-import contextlib
 import fcntl
 import hashlib
 import importlib.util
-import io
 import json
 import os
 import re
@@ -25,7 +23,6 @@ def module(name, file):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-installer = module('management_oracle', 'install-app.py')
 bundle = module('management_bundle_oracle', 'runtime-bundle.py')
 
 class ManagementTests(unittest.TestCase):
@@ -54,6 +51,13 @@ class ManagementTests(unittest.TestCase):
             shutil.copyfile(ROOT / name, self.source / name)
         self.target = self.home / 'mods/jira-peek'
 
+    def managed_install(self):
+        manifest = json.loads((self.target / 'install.json').read_text())
+        self.assertEqual(manifest['owner'], 'herdr-jira-peek')
+        for name, expected in manifest['files'].items():
+            self.assertEqual(hashlib.sha256((self.target / name).read_bytes()).hexdigest(), expected, name)
+        return manifest
+
     def run_manage(self, *args, ok=True, env=None):
         result = subprocess.run([self.binary, 'manage', *map(str, args)], capture_output=True, text=True, env=env, timeout=30)
         if ok:
@@ -65,12 +69,19 @@ class ManagementTests(unittest.TestCase):
     def install(self, *args, ok=True):
         return self.run_manage('install', '--source-root', self.source, '--app-home', self.home, *args, ok=ok)
 
-    def test_production_install_python_oracle_and_no_cli_dependencies(self):
+    def test_production_install_contains_only_the_native_runtime(self):
         empty = self.base / 'empty-path'; empty.mkdir()
         self.run_manage('install', '--source-root', self.source, '--app-home', self.home,
                         '--config-dir', '/fictional/private/config', env={'PATH': str(empty)})
-        manifest = installer.managed_install(self.target)
-        self.assertEqual(set(manifest['files']), installer.REQUIRED_FILES)
+        manifest = self.managed_install()
+        self.assertEqual({name for name in manifest['files'] if name.startswith('runtime/')}, {
+            'runtime/app-bridge.sh', 'runtime/jira-peek-bridge', 'runtime/runtime.json',
+            'runtime/THIRD-PARTY-NOTICES.txt',
+        })
+        shim = self.target / 'runtime/app-bridge.sh'
+        self.assertEqual(shim.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(subprocess.check_output([shim, '--build-info'], cwd=empty),
+                         subprocess.check_output([self.binary, '--build-info'], cwd=empty))
         self.assertEqual(manifest['configDir'], '/fictional/private/config')
         self.assertEqual((self.target / 'runtime/jira-peek-bridge').stat().st_mode & 0o777, 0o700)
         self.assertEqual((self.target / 'install.json').stat().st_mode & 0o777, 0o600)
@@ -154,43 +165,6 @@ class ManagementTests(unittest.TestCase):
         self.assertIn('Next action: personal integration detected', result.stdout)
         self.assertNotIn('Active integration configured: no', result.stdout)
 
-    def test_diagnosis_reports_an_older_generated_toolbar_as_updatable_not_a_conflict(self):
-        self.install()
-        mods = self.home / 'mods'
-        (mods / 'tabs').mkdir()
-        stock = (ROOT / 'tests/fixtures/tabs.js').read_text()
-        (mods / 'tabs/main.js').write_text(stock)
-        (self.home / 'layouts').mkdir()
-        layout = {'id': 'root', 'type': 'column', 'children': [
-            {'id': 'tabs', 'type': 'block', 'content': {'mod': 'tabs'}},
-            {'id': 'work-body', 'type': 'row', 'children': [
-                {'id': 'terminal', 'type': 'block', 'content': {'tab': 'active'}},
-                {'id': 'jira-peek', 'type': 'block', 'content': {'mod': 'jira-peek'}}]}]}
-        (self.home / 'layouts/main.json').write_text(json.dumps(layout))
-        plan = installer.attachment_plan(self.home, 'main')
-        for path, content in plan.files.items():
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(installer.content_bytes(content))
-        legacy = mods / 'tabs-jira-peek/main.js'
-        legacy.write_text(installer.integrate_toolbar(stock, 'jira-peek', 'tabs-jira-peek', 0))
-        tools = self.base / 'tools'; tools.mkdir()
-        checker = tools / 'herdr-app'
-        checker.write_text('#!/bin/sh\nif [ "$1" = "--version" ]; then echo "herdr-app 0.1.16"; '
-                           'else printf \'{"layout":"main-jira-peek","errors":[]}\\n\'; fi\n')
-        checker.chmod(0o700)
-        before = legacy.read_bytes()
-        result = self.run_manage('integration', 'diagnose', '--app-home', self.home, env={'PATH': str(tools)})
-        self.assertIn('older generated toolbar; repair updates it', result.stdout)
-        self.assertIn('generated toolbar copy is from an older Jira Peek', result.stdout)
-        self.assertNotIn('conflict', result.stdout.replace('conflicting files', ''))
-        self.assertNotIn('Preserve conflicting', result.stdout)
-        self.assertEqual(legacy.read_bytes(), before)
-        # An edited copy is a conflict again.
-        legacy.write_text(before.decode() + '// fictional personal edit\n')
-        result = self.run_manage('integration', 'diagnose', '--app-home', self.home, env={'PATH': str(tools)})
-        self.assertNotIn('older generated toolbar', result.stdout)
-        self.assertIn('mods/tabs-jira-peek/main.js', result.stdout)
-
     def test_update_rollback_preserve_personal_settings_and_executable(self):
         self.home.mkdir(); (self.home / 'keys.json').write_text('fictional personal keys')
         self.install('--config-dir', '/fictional/first')
@@ -200,7 +174,7 @@ class ManagementTests(unittest.TestCase):
         self.install('--update', '--config-dir', '/fictional/current')
         backup = next((self.home / 'mods').glob('.jira-peek-backup-*'))
         self.run_manage('rollback', backup.name, '--app-home', self.home)
-        self.assertEqual(installer.managed_install(self.target)['configDir'], '/fictional/current')
+        self.assertEqual(self.managed_install()['configDir'], '/fictional/current')
         self.assertTrue(os.access(self.target / 'runtime/jira-peek-bridge', os.X_OK))
         self.assertTrue(backup.exists())
         self.assertEqual((self.target / 'runtime/app-bridge.sh').stat().st_mode & 0o777, 0o755)
@@ -230,9 +204,9 @@ class ManagementTests(unittest.TestCase):
     def test_interrupted_replacement_recovers_and_changed_backup_refuses(self):
         self.install(); mods = self.home / 'mods'; name = '.jira-peek-backup-012345abcdef'
         journal = mods / '.jira-peek-replacement.json'
-        record = {'backup': name, 'manifest': installer.digest(self.target / 'install.json')}
+        record = {'backup': name, 'manifest': hashlib.sha256((self.target / 'install.json').read_bytes()).hexdigest()}
         self.target.rename(mods / name); journal.write_text(json.dumps(record))
-        self.install('--update'); self.assertFalse(journal.exists()); installer.managed_install(self.target)
+        self.install('--update'); self.assertFalse(journal.exists()); self.managed_install()
         self.target.rename(mods / name); (mods / name / 'main.js').write_text('// edited backup')
         journal.write_text(json.dumps(record)); self.install('--update', ok=False)
         self.assertTrue(journal.exists()); self.assertFalse(self.target.exists())
@@ -252,7 +226,7 @@ class ManagementTests(unittest.TestCase):
 
     def test_current_source_inventory_mismatch_preserves_install_and_settings(self):
         self.install()
-        before = installer.managed_install(self.target)
+        before = self.managed_install()
         settings = self.home / 'data/jira-peek/fields.json'
         settings.write_text('{"fictional":true}')
         for name in ('future-reader.js', 'icons/future.svg'):
@@ -261,7 +235,7 @@ class ManagementTests(unittest.TestCase):
             with self.subTest(name=name):
                 result = self.install('--update', ok=False)
                 self.assertIn('unsupported_source_inventory', result.stderr)
-                self.assertEqual(installer.managed_install(self.target), before)
+                self.assertEqual(self.managed_install(), before)
                 self.assertEqual(settings.read_text(), '{"fictional":true}')
                 self.assertFalse(list((self.home / 'mods').glob('.jira-peek-backup-*')))
             path.unlink()
@@ -288,37 +262,6 @@ class ManagementTests(unittest.TestCase):
         path.write_text(original); self.install()
         (self.target / 'runtime/jira-peek-bridge').chmod(0o600)
         self.install('--update', ok=False)
-
-    def test_historical_inventories_match_python_oracle(self):
-        self.install(); original = json.loads((self.target / 'install.json').read_text())
-        saved = self.base / 'saved'; shutil.copytree(self.target, saved)
-        # Current-only icons are not part of the frozen historical profiles.
-        historical = (installer.REQUIRED_FILES - installer.RUST_FILES - installer.DOC_FILES
-                      - installer.CURRENT_ONLY_ICON_FILES)
-        cases = []
-        for required in (historical, historical-installer.NATIVE_PROJECTION_FILES,
-                         historical-installer.WORKSPACE_ICON_FILES,
-                         historical-installer.WORKSPACE_ICON_FILES-installer.NATIVE_PROJECTION_FILES):
-            former = required-installer.UPDATE_FILES-installer.ICON_FILES
-            previous = former-installer.AGENT_FILES
-            cases.extend((('0.4.0', required), ('0.4.0', required-installer.ICON_FILES),
-                          ('0.4.0', former), ('0.4.0', previous),
-                          ('0.3.0', previous-{'runtime/app-setup.py'}),
-                          ('0.5.0', previous|{'runtime/app-document.py'})))
-        for version, names in cases:
-            with self.subTest(version=version, count=len(names)):
-                shutil.rmtree(self.target); shutil.copytree(saved, self.target)
-                m = dict(original, version=version); m.pop('format'); m['files'] = {}
-                for file in list(self.target.rglob('*')):
-                    if file.is_file() and file.relative_to(self.target).as_posix() not in names: file.unlink()
-                for name in names:
-                    file = self.target / name
-                    if not file.exists(): file.write_text('# fictional historical helper')
-                    m['files'][name] = installer.digest(file)
-                for directory in sorted(self.target.rglob('*'), reverse=True):
-                    if directory.is_dir() and not any(directory.iterdir()): directory.rmdir()
-                (self.target / 'install.json').write_text(json.dumps(m)); installer.managed_install(self.target)
-                self.install('--update'); installer.managed_install(self.target)
 
     def test_actual_fixture_binary_cannot_be_installed(self):
         fixture = os.environ.get('JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY')
@@ -389,13 +332,13 @@ class ManagementTests(unittest.TestCase):
 
     def test_rust_update_with_fictional_git_and_isolated_checker(self):
         env, plan, log, release = self.updater_fixture()
-        before = installer.managed_install(self.target)
+        before = self.managed_install()
         plan.write_text(json.dumps({'tags': ['v0.9.0', 'v' + NEXT_VERSION, 'v999.0.0-preview', 'v01.0.0'], 'sha': 'a'*40}))
         result = self.run_manage('update', '--app-home', self.home, '--check', env=env)
         self.assertIn('selected release: ' + NEXT_VERSION, result.stdout)
-        self.assertEqual(installer.managed_install(self.target), before)
+        self.assertEqual(self.managed_install(), before)
         self.run_manage('update', '--app-home', self.home, '--version', NEXT_VERSION, env=env)
-        installed = installer.managed_install(self.target)
+        installed = self.managed_install()
         self.assertEqual(installed['version'], NEXT_VERSION)
         self.assertEqual(installed['configDir'], '/fictional/current')
         self.assertIn('refs/tags/v' + NEXT_VERSION, log.read_text())
@@ -432,7 +375,7 @@ class ManagementTests(unittest.TestCase):
 
     def test_rust_updater_tag_source_and_git_failures_preserve_bundle(self):
         env, plan, log, release = self.updater_fixture()
-        before = installer.managed_install(self.target)
+        before = self.managed_install()
         for changes, expected in [({'sha': 'b'*40}, 'release_tag_changed'),
                                   ({'tags': []}, 'numbered_release_unavailable'),
                                   ({'error': True}, 'git_release_read_failed')]:
@@ -440,24 +383,24 @@ class ManagementTests(unittest.TestCase):
             result = self.run_manage('update', '--app-home', self.home, env=env, ok=False)
             self.assertIn(expected, result.stderr)
             self.assertNotIn('fictional-private-git-diagnostic', result.stderr)
-            self.assertEqual(installer.managed_install(self.target), before)
+            self.assertEqual(self.managed_install(), before)
         plan.write_text(json.dumps({'tags': ['v' + NEXT_VERSION], 'sha': 'a'*40}))
         metadata = release / 'package.json'; original = metadata.read_text(); metadata.write_text('{"version":"0.99.0"}')
         self.run_manage('update', '--app-home', self.home, env=env, ok=False); metadata.write_text(original)
         (release / 'unmanaged-symlink').symlink_to(release / 'LICENSE')
         self.run_manage('update', '--app-home', self.home, env=env, ok=False)
-        self.assertEqual(installer.managed_install(self.target), before)
+        self.assertEqual(self.managed_install(), before)
 
     def test_rust_updater_requires_explicit_downgrade(self):
         env, plan, log, release = self.updater_fixture('0.10.1')
-        before = installer.managed_install(self.target)
+        before = self.managed_install()
         self.run_manage('update', '--app-home', self.home, '--check', env=env)
         self.run_manage('update', '--app-home', self.home, env=env, ok=False)
         self.run_manage('update', '--app-home', self.home, '--version', '0.10.1', env=env, ok=False)
         self.run_manage('update', '--app-home', self.home, '--allow-downgrade', env=env, ok=False)
-        self.assertEqual(installer.managed_install(self.target), before)
+        self.assertEqual(self.managed_install(), before)
         self.run_manage('update', '--app-home', self.home, '--version', '0.10.1', '--allow-downgrade', env=env)
-        self.assertEqual(installer.managed_install(self.target)['version'], '0.10.1')
+        self.assertEqual(self.managed_install()['version'], '0.10.1')
 
     def test_rust_updater_detects_edits_during_download(self):
         env, plan, log, release = self.updater_fixture()
@@ -483,11 +426,11 @@ class ManagementTests(unittest.TestCase):
                    GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='url.'+release.as_uri()+'.insteadOf',
                    GIT_CONFIG_VALUE_0='https://github.com/hilmimuktitama/herdr-app-jira-peek.git')
         self.run_manage('update', '--app-home', self.home, env=env)
-        self.assertEqual(installer.managed_install(self.target)['version'], NEXT_VERSION)
+        self.assertEqual(self.managed_install()['version'], NEXT_VERSION)
 
     def test_updater_check_does_not_recover_and_installed_binary_targets_own_home(self):
         env, plan, log, release = self.updater_fixture()
-        current = installer.managed_install(self.target)
+        current = self.managed_install()
         plan.write_text(json.dumps({'tags': ['v'+current['version']], 'sha': 'a'*40}))
         journal = self.home / 'mods/.jira-peek-replacement.json'; journal.write_text('interrupted intent')
         self.run_manage('update', '--app-home', self.home, '--check', env=env)
@@ -498,27 +441,6 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(journal.exists()); self.assertFalse((self.base / 'different-home').exists())
 
-    def test_shell_rust_shell_rust_rollback_transition(self):
-        self.install('--config-dir', '/fictional/current')
-        m = installer.managed_install(self.target)
-        names = (installer.REQUIRED_FILES - installer.RUST_FILES - installer.UPDATE_FILES
-                 - installer.ICON_FILES - installer.AGENT_FILES - installer.DOC_FILES
-                 - {'runtime/app-setup.py'})
-        for path in list(self.target.rglob('*')):
-            if path.is_file() and path.relative_to(self.target).as_posix() not in names: path.unlink()
-        for path in sorted(self.target.rglob('*'), reverse=True):
-            if path.is_dir() and not any(path.iterdir()): path.rmdir()
-        m.pop('format'); m['version'] = '0.3.0'; m['files'] = {name: installer.digest(self.target / name) for name in names}
-        (self.target / 'install.json').write_text(json.dumps(m)); installer.managed_install(self.target)
-        self.install('--update')
-        old = next((self.home / 'mods').glob('.jira-peek-backup-*'))
-        self.run_manage('rollback', old.name, '--app-home', self.home)
-        self.assertEqual(installer.managed_install(self.target)['version'], '0.3.0')
-        rust = next(p for p in (self.home / 'mods').glob('.jira-peek-backup-*') if p != old)
-        self.run_manage('rollback', rust.name, '--app-home', self.home)
-        self.assertTrue(os.access(self.target / 'runtime/jira-peek-bridge', os.X_OK))
-        self.assertEqual(installer.managed_install(self.target)['configDir'], '/fictional/current')
-
     def test_exact_historical_source_downgrade_and_return_to_rust(self):
         fixture = os.environ.get('JIRA_PEEK_LEGACY_SOURCE')
         if not fixture: self.skipTest('Set JIRA_PEEK_LEGACY_SOURCE to immutable public v0.9.1 source')
@@ -528,7 +450,7 @@ class ManagementTests(unittest.TestCase):
         result = self.run_manage('update', '--app-home', self.home, '--version', '0.9.1', '--allow-downgrade', env=env)
         self.assertIn('Repair integration: ' + repr(str(self.binary)), result.stdout)
         self.assertNotIn(str(self.target / 'runtime/jira-peek-bridge'), result.stdout)
-        legacy = installer.managed_install(self.target)
+        legacy = self.managed_install()
         self.assertEqual(legacy['version'], '0.9.1')
         self.assertEqual(legacy['configDir'], '/fictional/current')
         self.assertNotIn('runtime/jira-peek-bridge', legacy['files'])
@@ -540,7 +462,7 @@ class ManagementTests(unittest.TestCase):
         plan.write_text(json.dumps({'tags': ['v'+version], 'sha': 'a'*40}))
         self.run_manage('update', '--app-home', self.home, env=env)
         self.assertTrue(os.access(self.target / 'runtime/jira-peek-bridge', os.X_OK))
-        self.assertEqual(installer.managed_install(self.target)['version'], version)
+        self.assertEqual(self.managed_install()['version'], version)
 
     def test_installed_caller_downgrade_keeps_repair_guidance_usable(self):
         fixture = os.environ.get('JIRA_PEEK_LEGACY_SOURCE')
@@ -552,14 +474,14 @@ class ManagementTests(unittest.TestCase):
                                  '--version', '0.9.1', '--allow-downgrade'],
                                 env=env, text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(installer.managed_install(self.target)['version'], '0.9.1')
+        self.assertEqual(self.managed_install()['version'], '0.9.1')
         self.assertNotIn(str(self.target / 'runtime/jira-peek-bridge'), result.stdout)
         self.assertTrue('retained executable' in result.stdout or '.jira-peek-backup-' in result.stdout)
 
     def test_historical_source_profile_rejects_edits_and_current_damage(self):
         fixture = os.environ.get('JIRA_PEEK_LEGACY_SOURCE')
         if not fixture: self.skipTest('Set JIRA_PEEK_LEGACY_SOURCE to immutable public v0.9.1 source')
-        self.install(); before = installer.managed_install(self.target)
+        self.install(); before = self.managed_install()
         source = self.base / 'legacy'; shutil.copytree(fixture, source)
         main = source / 'mods/jira-peek/main.js'; original = main.read_bytes()
         main.write_text('// altered historical code')
@@ -568,9 +490,9 @@ class ManagementTests(unittest.TestCase):
         self.run_manage('install', '--source-root', source, '--app-home', self.home, '--update', ok=False)
         (source / 'rust-backend').rmdir(); main.unlink()
         self.run_manage('install', '--source-root', source, '--app-home', self.home, '--update', ok=False)
-        (self.source / 'scripts/runtime-bundle.py').unlink()
+        (self.source / '.release-runtime' / self.manifest_name).unlink()
         self.install('--update', ok=False)
-        self.assertEqual(installer.managed_install(self.target), before)
+        self.assertEqual(self.managed_install(), before)
 
     def test_frozen_profiles_match_all_locally_tagged_installer_inventories(self):
         # Developer oracle only: evaluate reviewed constant declarations, never
@@ -615,7 +537,7 @@ class ManagementTests(unittest.TestCase):
         for version, profile in profiles.items():
             with self.subTest(version=version):
                 self.run_manage('install', '--source-root', root/('v'+version), '--app-home', self.home, '--update', env={'PATH': '/fictional/no-tools'})
-                installed = installer.managed_install(self.target)
+                installed = self.managed_install()
                 self.assertEqual(set(installed['files']), set(profile['files']))
                 self.assertEqual(installed['version'], version)
                 self.assertEqual(installed['configDir'], '/fictional/preserved')
@@ -636,13 +558,13 @@ class ManagementTests(unittest.TestCase):
                 shutil.copytree(root/('v'+version), release, ignore=shutil.ignore_patterns('target'))
                 plan.write_text(json.dumps({'tags': ['v'+version], 'sha': 'a'*40}))
                 self.run_manage('update', '--app-home', self.home, '--version', version, '--allow-downgrade', env=env)
-                self.assertEqual(installer.managed_install(self.target)['version'], version)
+                self.assertEqual(self.managed_install()['version'], version)
                 self.assertEqual((self.target/'runtime/jira-peek-bridge').exists(), version == '0.10.0')
         self.install('--update')
 
     def test_historical_rust_requires_unchanged_source_and_valid_runtime_assets(self):
         root = self.historical_sources(); self.install()
-        before = installer.managed_install(self.target)
+        before = self.managed_install()
         source = self.base/'old-rust'
         shutil.copytree(root/'v0.10.0', source, ignore=shutil.ignore_patterns('target'))
         manifest = source/'.release-runtime'/self.manifest_name
@@ -655,7 +577,7 @@ class ManagementTests(unittest.TestCase):
         self.run_manage('install', '--source-root', source, '--app-home', self.home, '--update', ok=False)
         code.write_bytes(original_code); manifest.unlink()
         self.run_manage('install', '--source-root', source, '--app-home', self.home, '--update', ok=False)
-        self.assertEqual(installer.managed_install(self.target), before)
+        self.assertEqual(self.managed_install(), before)
 
     def test_doctor_offline_backend_requirements_and_argument_rejection(self):
         tools = self.base / 'tools'; tools.mkdir()

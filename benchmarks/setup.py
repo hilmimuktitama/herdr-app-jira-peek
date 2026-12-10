@@ -36,6 +36,7 @@ def metrics(values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path, required=True)
+    parser.add_argument('--legacy-source', type=Path, required=True, help='Archived source with the Python setup helper')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--samples', type=int, default=40)
     parser.add_argument('--warmup', type=int, default=5)
@@ -61,12 +62,16 @@ def main():
         temporary.replace(output)
 
     binary = args.binary.resolve(strict=True)
+    legacy_setup = args.legacy_source.resolve() / 'scripts/app-setup.py'
+    if not legacy_setup.is_file() or legacy_setup == ROOT / 'scripts/app-setup.py':
+        parser.error('--legacy-source must contain the historical Python setup helper')
+    report['legacy_setup_sha256'] = digest(legacy_setup)
     curl = shutil.which('curl')
     if not curl:
         raise RuntimeError('Python oracle requires curl for this developer benchmark')
     report['binary_sha256'] = digest(binary)
     report['source_sha256'] = {str(path.relative_to(ROOT)): digest(path) for path in
-                              [Path(__file__), FIXTURE, ROOT / 'scripts/app-setup.py',
+                              [Path(__file__), FIXTURE,
                                ROOT / 'rust-backend/Cargo.toml', ROOT / 'rust-backend/Cargo.lock',
                                ROOT / 'rust-backend/build.rs',
                                *sorted(p for p in (ROOT / 'rust-backend/src').rglob('*') if p.is_file())]}
@@ -86,7 +91,7 @@ def main():
         measured = root / 'jira-peek-bridge'
         shutil.copy2(binary, measured)
         python_helper = root / 'app-setup.py'
-        shutil.copy2(ROOT / 'scripts/app-setup.py', python_helper)
+        shutil.copy2(legacy_setup, python_helper)
         # Allow the isolated HOME's normal import cache to warm during untimed
         # connection setup. Apple's Python caches stdlib bytecode under HOME;
         # forcing -B with a fresh HOME would recompile it on every sample.

@@ -26,7 +26,7 @@ and height the host gives it and picks Guard, Card, Split or Stack. Thresholds a
 boundary pairs are in
 [JP-045](FEATURE-DICTIONARY.md#jp-045--responsive-presentation-modes) and
 `tests/presentation.test.js`. The installer's attached block is 360 px with min
-300 and max 640 ([attachment](../scripts/install-app.py)).
+300 and max 640 ([attachment](../rust-backend/src/management/integration.rs)).
 
 | Recipe | Layout | Result |
 | --- | --- | --- |
@@ -53,8 +53,10 @@ terminal in the same tab.
 
 ## Persistent toolbar toggle
 
-For a source ZIP or checkout, `python3 scripts/install-app.py --check --attach`
-creates the personal toolbar and a `main-jira-peek` layout together. Add
+From a complete source checkout with matching [runtime assets](USAGE.md), run
+`jira-peek-bridge manage install --source-root "$PWD" --check --attach` using
+the platform executable in `.release-runtime`. This creates the personal
+toolbar and a `main-jira-peek` layout together. Add
 `--update` for an existing managed installation. Select the new layout with
 the command printed by the installer. This keeps shipped files, personal files
 and shortcuts. A bare mod-folder copy has no toolbar button. Ordinary updates
@@ -65,18 +67,9 @@ and prints manual guidance; use the steps below.
 
 For 0.12.0 and newer, use `runtime/jira-peek-bridge manage integration diagnose`
 and `repair` as described in
-[MAINTENANCE](MAINTENANCE.md#repair-the-toolbar). The Python-era flags below
-stay for 0.11.0 and earlier, best effort only; reinstall is the supported path. The examples use fictional layout
-names.
-
-```sh
-python3 scripts/update-app.py --diagnose-integration
-# Explicit source, also usable when Herdr is closed:
-python3 scripts/update-app.py --diagnose-integration workbench
-python3 scripts/update-app.py --repair-integration
-# Without a checkout (targets its own app home; --app-home overrides):
-python3 "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/jira-peek/runtime/update-app.py" --repair-integration
-```
+[MAINTENANCE](MAINTENANCE.md#repair-the-toolbar). Follow the [upgrade steps for
+older installations](MAINTENANCE.md#older-installations) before repairing a
+Python-era installation.
 
 - Diagnostics use `herdr-app status` for the active layout, then report the
   toolbar, Peek panel ID, whether automatic repair is supported, any

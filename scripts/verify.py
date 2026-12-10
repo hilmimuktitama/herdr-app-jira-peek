@@ -20,8 +20,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
 FAST_SKIPS = ("runtime assets, Python compatibility suites, cargo, "
-              "transport/TLS, parity, lifecycle acceptance, native acceptance")
-FULL_SKIPS = ("cargo fmt/clippy/test, transport/TLS, parity, lifecycle acceptance, "
+              "Rust-generated toolbar, transport/TLS, lifecycle acceptance, native acceptance")
+FULL_SKIPS = ("cargo fmt/clippy/test, transport/TLS, lifecycle acceptance, "
               "native acceptance")
 SHELLCHECK_VERSION = "0.11.0"
 RELEASE_NOT_COVERED = (
@@ -32,17 +32,17 @@ RELEASE_NOT_COVERED = (
     "release notes editing: write the headline and resolve every TODO (release.py --notes)",
     "private data scan of the tree and history, visual screenshot review, documentation link review",
     "fresh app home install: manage install --source-root ABS --app-home PATH --check",
-    "the retained Python compatibility installer on a fresh app home",
     "bundle hash comparison of an installed runtime against the packaged assets",
     "managed update paths from the previous release and historical 0.3.0 outside the lifecycle suite",
     "settings preservation and backup restore on a real app home",
 )
 
 
-def node_files():
+def node_files(full):
     patterns = ("tests/*.test.js", "tests/reliability/*.test.js",
                 "rust-backend/tests/setup_controller.test.js")
-    return sorted(path.relative_to(ROOT).as_posix() for pattern in patterns for path in ROOT.glob(pattern))
+    return sorted(path.relative_to(ROOT).as_posix() for pattern in patterns for path in ROOT.glob(pattern)
+                  if full or path.name != "toolbar.test.js")
 
 
 def base_revision():
@@ -51,7 +51,7 @@ def base_revision():
     return "origin/main" if result.returncode == 0 else "HEAD"
 
 
-def stages(full, fixtures=None):
+def stages(full):
     node = shutil.which("node")
     if not node:
         raise SystemExit("jira-peek: node is required for the verification loop")
@@ -67,8 +67,8 @@ def stages(full, fixtures=None):
     ]
     if full:
         plan.append(("Runtime assets", [PYTHON, "scripts/package-runtime.py"]))
-    plan.append(("Node suite", [node, "--test", *node_files()]))
-    if full and fixtures:
+    plan.append(("Node suite", [node, "--test", *node_files(full)]))
+    if full:
         plan.append(("Fixture runtime", [cargo, "build", "--locked", "--release", "--features",
                                         "fixture-http", "--manifest-path",
                                         "rust-backend/Cargo.toml"]))
@@ -107,12 +107,12 @@ def release_stages(scratch):
     release_dir = str(ROOT / "rust-backend/target/release/jira-peek-bridge")
     production = str(ROOT / "rust-backend/target/production/release/jira-peek-bridge")
     # Lint and unit tests use their own target directory so a default-feature
-    # test build can never replace the fixture executable that parity runs.
+    # test build can never replace the fixture executable that the bridge tests run.
     lint_target = {"CARGO_TARGET_DIR": str(scratch / "lint-target")}
     files = shell_files()
     # The Python suites read the default gitignored .release-runtime, as --full does.
     full = [(name, [*command, "-v"] if name == "Python compatibility suites" else command)
-            for name, command in stages(True, history)]
+            for name, command in stages(True)]
     head = [
         ("Rust format", ["cargo", "fmt", "--manifest-path", manifest, "--check"]),
         ("Rust clippy", with_env(lint_target, ["cargo", "clippy", "--locked", "--release", "--all-targets",
@@ -130,7 +130,6 @@ def release_stages(scratch):
             "sh", "-c", " && ".join(f"{shlex.quote(PYTHON)} {test}" for test in (
                 "rust-backend/tests/transport_test.py -v", "-B rust-backend/tests/setup_transport_test.py -v",
                 "-B rust-backend/tests/setup_test.py -v", "rust-backend/tests/clear_cache_test.py -v"))])),
-        ("Parity", [PYTHON, "scripts/ci_parity.py", "--count", "2"]),
         ("Lifecycle acceptance", with_env({
             "JIRA_PEEK_MANAGEMENT_BINARY": production,
             "JIRA_PEEK_SOURCE_FIXTURE": str(ROOT),
@@ -144,23 +143,15 @@ def release_stages(scratch):
 
 
 # Skips --release accepts, as (test-name fragment, reason). Any other skip fails.
-# Parity skips are the static EXCLUDED table in rust-backend/tests/parity_test.py;
-# they are compared by count, because ci_parity.py runs its shards without -v.
 RELEASE_ALLOWED_SKIPS = {}
 SKIP_CHECKED = ("Verifier tests", "Python compatibility suites", "Transport and setup protocol",
-                "Parity", "Lifecycle acceptance", "Node suite")
+                "Lifecycle acceptance", "Node suite")
 SKIP_LINE = re.compile(r"^(?P<test>\S+ \(\S+\)|\S+) \.\.\. skipped '(?P<reason>.*)'$", re.M)
 SKIP_SUMMARY = re.compile(r"\bskipped=(\d+)")
 NODE_SKIPPED = re.compile(r"^(?:\u2139|#) (skipped|todo) (\d+)$", re.M)
 
 
-def parity_excluded_count():
-    text = (ROOT / "rust-backend/tests/parity_test.py").read_text()
-    block = text.split("EXCLUDED={", 1)[1].split("\n}", 1)[0]
-    return len(re.findall(r'^\s*"test_\w+":', block, re.M))
-
-
-def skip_violations(name, output, allowed=None, excluded=None):
+def skip_violations(name, output, allowed=None):
     """Return reasons why the skips in one stage's output are not acceptable."""
     allowed = RELEASE_ALLOWED_SKIPS.get(name, ()) if allowed is None else allowed
     if name == "Node suite":
@@ -169,11 +160,6 @@ def skip_violations(name, output, allowed=None, excluded=None):
             return ["Node summary has no single skipped/todo count; cannot prove nothing was skipped"]
         return [f"{count} {kind} Node test(s)" for kind, count in counts if int(count)]
     total = sum(int(count) for count in SKIP_SUMMARY.findall(output))
-    if name == "Parity":
-        excluded = parity_excluded_count() if excluded is None else excluded
-        if total != excluded:
-            return [f"parity skipped {total} tests but the static EXCLUDED table lists {excluded}"]
-        return []
     problems = []
     named = SKIP_LINE.findall(output)
     for test, reason in named:
@@ -186,7 +172,7 @@ def skip_violations(name, output, allowed=None, excluded=None):
 
 def release_tool_errors():
     errors = []
-    for tool in ("cargo", "rustc", "node", "git", "sh", "jq", "shellcheck"):
+    for tool in ("cargo", "rustc", "node", "git", "sh", "shellcheck"):
         if not shutil.which(tool):
             errors.append(f"{tool} is required for --release but is not on PATH"
                           + (f" (install ShellCheck {SHELLCHECK_VERSION}, the CI version)" if tool == "shellcheck" else ""))
@@ -211,9 +197,9 @@ def environment(fixtures=None, scrub=False):
         # Release checks must not inherit a developer's fixture or binary overrides.
         env = {key: value for key, value in env.items() if not key.startswith("JIRA_PEEK_")}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY"] = str(ROOT / "rust-backend/target/release/jira-peek-bridge")
     if fixtures:
         env.update({
-            "JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY": str(ROOT / "rust-backend/target/release/jira-peek-bridge"),
             "JIRA_PEEK_LEGACY_SOURCE": str(fixtures / "v0.9.1"),
             "JIRA_PEEK_HISTORICAL_SOURCES": str(fixtures),
         })
@@ -223,9 +209,6 @@ def environment(fixtures=None, scrub=False):
 def notes(full, fixtures=None):
     if not full or fixtures:
         return
-    if not os.environ.get("JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY"):
-        print("note: fixture-backed management tests skip; set "
-              "JIRA_PEEK_MANAGEMENT_FIXTURE_BINARY to a fixture-http build to run them")
     if not os.environ.get("JIRA_PEEK_LEGACY_SOURCE") or not os.environ.get("JIRA_PEEK_HISTORICAL_SOURCES"):
         print("note: historical lifecycle tests skip; set JIRA_PEEK_LEGACY_SOURCE and "
               "JIRA_PEEK_HISTORICAL_SOURCES from scripts/prepare-lifecycle-fixtures.py to run them")
@@ -324,7 +307,7 @@ def main():
         parser.error("--fixtures requires --full")
     if fixtures and not ((fixtures / "complete.json").is_file() and (fixtures / "v0.9.1").is_dir()):
         parser.exit(1, "jira-peek: --fixtures needs a complete prepare-lifecycle-fixtures.py directory\n")
-    plan = stages(full, fixtures)
+    plan = stages(full)
     if args.list:
         for name, command in plan:
             print(f"{name}: {shlex.join(command)}")

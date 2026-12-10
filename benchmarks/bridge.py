@@ -23,10 +23,16 @@ def main():
     parser.add_argument("--warmup",type=int,default=5)
     parser.add_argument("--binary",type=Path,default=ROOT/"rust-backend/target/release/jira-peek-bridge")
     parser.add_argument("--baseline-binary",type=Path,help="Compare an existing Rust reader instead of the shell oracle")
+    parser.add_argument("--legacy-source", type=Path, help="Archived complete source with the shell bridge")
     parser.add_argument("--baseline-revision",help="Declared source revision for the separately built baseline")
     parser.add_argument("--operation-offset",type=int,default=0,help="Rotate operation order across independent runs")
     parser.add_argument("--output",type=Path,default=Path("/tmp/jira-peek-perf-evidence/bridge-benchmark.json"))
     args=parser.parse_args()
+    if bool(args.legacy_source) == bool(args.baseline_binary):
+        parser.error("Choose one of --legacy-source or --baseline-binary")
+    legacy = args.legacy_source.resolve() if args.legacy_source else None
+    if legacy and not (legacy / "scripts/common.sh").is_file():
+        parser.error("--legacy-source must contain the historical shell scripts")
     if args.samples<20: parser.error("Use at least 20 samples for p95")
     if args.warmup<0: parser.error("Warmup must be nonnegative")
     if args.output.resolve().is_relative_to(ROOT): parser.error("Keep benchmark evidence outside the repository")
@@ -56,10 +62,12 @@ def main():
             env={k:v for k,v in os.environ.items() if not k.startswith(("HERDR_","VIEWER_","TWG_","CURL_","SSL_","JIRA_PEEK_"))}
             env.update(JIRA_PEEK_FIXTURE_HTTP=fixture.url,JIRA_PEEK_FIXTURE_CA=str(fixture.certificate),CURL_BIN_PATH=str(curl),TWG_BIN_PATH="/nonexistent/fictional")
             measured=root/'candidate';shutil.copy2(args.binary.resolve(),measured)
-            commands={baseline:["sh",str(ROOT/"scripts/app-bridge.sh")],"rust":[str(measured)]}
+            commands={"rust":[str(measured)]}
             if args.baseline_binary:
                 prior=root/'baseline';shutil.copy2(args.baseline_binary.resolve(),prior)
                 commands[baseline]=[str(prior)]
+            else:
+                commands[baseline]=["sh",str(legacy/"scripts/app-bridge.sh")]
             states={kind:root/(kind+"-state") for kind in commands}
             def run(kind,op,*params):
                 start=time.perf_counter_ns()
@@ -78,8 +86,9 @@ def main():
             report.update(binary_build_info=build_info,completed=False,started_at=started_at)
             revision=subprocess.run(["git","rev-parse","HEAD"],cwd=ROOT,text=True,capture_output=True)
             report["source_revision"]=revision.stdout.strip() if revision.returncode==0 else None
-            report["shell_source_sha256"]={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in sorted((ROOT/"scripts").iterdir()) if p.suffix in (".sh",".jq")}
+            if legacy:
+                report["shell_source_sha256"]={str(p.relative_to(legacy)):hashlib.sha256(p.read_bytes()).hexdigest()
+                    for p in sorted((legacy/"scripts").iterdir()) if p.suffix in (".sh",".jq")}
             report["cargo_manifest_sha256"]=hashlib.sha256((ROOT/"rust-backend/Cargo.toml").read_bytes()).hexdigest()
             report["rust_source_sha256"]={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
                 for p in [ROOT/"rust-backend/Cargo.lock",ROOT/"rust-backend/build.rs",*sorted(p for p in (ROOT/"rust-backend/src").rglob("*") if p.is_file())]}

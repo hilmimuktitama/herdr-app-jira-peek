@@ -109,13 +109,9 @@ automatically; close all copies before removing it. See
 Updating from 0.13.5 and earlier is no longer guaranteed (0.12.0 to 0.13.5 stopped
 updating once `eraser.svg` joined the file set). Reinstall with the install command
 from a newer release, adding `--update`. Reinstall with the
-install steps in the [usage guide](USAGE.md). The Python helpers remain and may
-still work. From the old
-installed mod directory, use `python3 runtime/update-app.py --check`, then
-`python3 runtime/update-app.py` when ready. From an old source checkout, use
-`python3 scripts/update-app.py`. This transition retains the old helper's Python,
-Git and validation dependencies; it downloads the new release's compatibility
-installer. Once on 0.12.0, use the Rust commands above.
+install steps in the [usage guide](USAGE.md). Fresh installs contain the Rust
+executable and an executable forwarding shim for older callers. Published Rust
+updaters still find the source files they expect during an upgrade.
 
 The legacy Python **setup** helper needs curl/libcurl 7.84.0+ to read its quoted
 credential files. The 0.12.0 Rust setup and reader support the older system

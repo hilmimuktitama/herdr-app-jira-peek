@@ -27,9 +27,7 @@ RUST_PATTERNS = (
     "scripts/runtime-bundle.py",
     "scripts/app-bridge.sh",
     "scripts/ci_plan.py",
-    "scripts/ci_parity.py",
     "tests/ci_plan_test.py",
-    "tests/ci_parity_test.py",
     ".github/workflows/**",
 )
 
@@ -64,7 +62,6 @@ FORCE_FULL_PATTERNS = (
     "scripts/ci_shards.py",
     "scripts/ci_run_shard.py",
     "scripts/ci_parallel_tests.py",
-    "scripts/ci_parity.py",
     "scripts/ci_build_assets.sh",
     "tests/ci_*_test.py",
 )

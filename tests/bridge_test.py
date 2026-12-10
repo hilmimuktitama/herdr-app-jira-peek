@@ -3,14 +3,34 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIDGE = ROOT / "scripts/app-bridge.sh"
+sys.path.insert(0, str(ROOT / "benchmarks"))
+from fixture import Fixture
+
+BINARY = Path(os.environ.get("JIRA_PEEK_RUST_BINARY",
+                             ROOT / "rust-backend/target/release/jira-peek-bridge"))
+
+
+def fixture_build_error(binary=None):
+    """Return one actionable message unless the binary has the fixture-http feature."""
+    binary=Path(binary or BINARY)
+    hint=("bridge tests need a fixture build: cargo build --release --manifest-path "
+          "rust-backend/Cargo.toml --features fixture-http (binary at %s)"%binary)
+    env={k:v for k,v in os.environ.items() if not k.startswith("JIRA_PEEK_")}
+    try:
+        out=subprocess.run([str(binary),"--build-info"],env=env,capture_output=True,text=True,timeout=10,check=True).stdout
+        info=json.loads(out)
+    except (OSError,subprocess.SubprocessError,ValueError) as error:
+        return "%s; cannot read --build-info (%s)"%(hint,type(error).__name__)
+    if not isinstance(info,dict) or info.get("fixtureTransport") is not True: return hint
+    return None
 FAKE_TWG = r'''#!/usr/bin/env python3
 import json, os, pathlib, re, sys, time
 root = pathlib.Path(os.environ["APP_TEST_ROOT"])
@@ -46,40 +66,13 @@ else: print(json.dumps({"data":{"items":[{"ok":True,"data":issue(k)} for k in ke
 '''
 
 
-FAKE_REST = r'''#!/usr/bin/env python3
-import json,os,pathlib,re,sys
-from urllib.parse import urlsplit,parse_qs
-root=pathlib.Path(os.environ["APP_TEST_ROOT"])
-args=sys.argv[1:]; url=urlsplit(args[-1]); query=parse_qs(url.query)
-out=pathlib.Path(args[args.index("-o")+1])
-mode=os.environ.get("APP_TEST_REST_MODE") or ((root/"rest-mode").read_text() if (root/"rest-mode").exists() else "ok")
-kind="site" if url.path.endswith("/_edge/tenant_info") else "comments" if url.path.endswith("/comment") else "metadata" if url.path.endswith("/bulkfetch") else "issue"
-key=re.search(r"ABC-\d+",url.path).group(0) if "ABC-" in url.path else "ABC-1"
-with (root/"rest-calls").open("a") as f: f.write(json.dumps({"kind":kind,"key":key,"query":query})+"\n")
-code="200"
-if kind=="site":
-    assert "--netrc-file" not in args and "--no-netrc" in args
-    body={"cloudId":"fictional-cloud-123" if mode!="site-mismatch" else "another-fictional-cloud"}
-elif kind=="comments":
-    count=100; total=205
-    body={"startAt":0,"maxResults":100,"total":total,"comments":[
-      {"author":{"displayName":"Fictional Reader","accountId":"PRIVATE_METADATA_SENTINEL"},
-       "body":"Fictional recent comment "+str(total-i)} for i in range(count)]}
-    if mode=="comments-denied": code="403"; body={"errorMessages":["FICTIONAL_RAW_RESPONSE_SENTINEL"]}
-    if mode=="comments-malformed": body={"startAt":0,"total":205,"comments":[]}
-elif kind=="metadata": body={"issues":[]}
-else:
-    body={"key":key,"fields":{"summary":"Fictional immediate context","description":"Core description", "status":{"name":"Open"}}}
-    if key=="ABC-2" and mode in ("issue-denied","issue-unauthorized"):
-        code="403" if mode=="issue-denied" else "401"; body={"errorMessages":["FICTIONAL_RAW_RESPONSE_SENTINEL"]}
-if kind in ("metadata", "issue") and (root/"override.json").exists():
-    issue=json.loads((root/"override.json").read_text())
-    body={"issues":[issue]} if kind=="metadata" else issue
-out.write_text(json.dumps(body)); print(code,end="")
-'''
-
-
 class BridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        error = fixture_build_error()
+        if error:
+            raise RuntimeError(error)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="peek-app-test-")
         self.addCleanup(self.temp.cleanup)
@@ -91,6 +84,9 @@ class BridgeTests(unittest.TestCase):
         self.env = {key:value for key,value in os.environ.items() if not key.startswith(("HERDR_", "VIEWER_", "TWG_", "CURL_", "SSL_", "JIRA_PEEK_"))}
         self.env.update(TWG_BIN_PATH=str(binary), APP_TEST_ROOT=str(self.root))
         self.write_config()
+        self.fixture = Fixture(self.root)
+        self.addCleanup(self.fixture.close)
+        self.env["JIRA_PEEK_FIXTURE_HTTP"] = self.fixture.url
 
     def write_config(self, extra=""):
         (self.config / "config.sh").write_text(
@@ -104,34 +100,7 @@ class BridgeTests(unittest.TestCase):
         return self.state_root / 'connections' / hashlib.sha256(identity.encode()).hexdigest()
 
     def command(self, op, *args):
-        return ["sh", str(getattr(self, "bridge", BRIDGE)), op, str(self.config), str(self.state_root), *args]
-
-    def pause_runtime(self, filename, boundary):
-        """Insert a bounded barrier in a disposable runtime, never production hooks."""
-        runtime = self.root / "runtime"
-        shutil.copytree(ROOT / "scripts", runtime)
-        path = runtime / filename
-        source = path.read_text()
-        self.assertEqual(source.count(boundary), 1)
-        barrier = '''
-    if [ "${APP_TEST_PAUSE:-}" = yes ]; then
-      : > "$APP_TEST_ROOT/boundary"
-      wait_count=0
-      while [ ! -f "$APP_TEST_ROOT/release" ]; do
-        wait_count=$((wait_count + 1)); [ "$wait_count" -lt 1000 ] || exit 13
-        sleep 0.01
-      done
-    fi
-'''
-        path.write_text(source.replace(boundary, barrier + boundary))
-        self.bridge = runtime / "app-bridge.sh"
-
-    def wait_boundary(self, child):
-        for _ in range(500):
-            if (self.root / "boundary").exists(): return
-            if child.poll() is not None: break
-            time.sleep(.01)
-        self.fail("Fictional request did not reach the barrier")
+        return [str(BINARY), op, str(self.config), str(self.state_root), *args]
 
     def test_legacy_cleanup_preserves_live_owners_links_and_known_diagnostics(self):
         self.connect()
@@ -221,44 +190,6 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.write_config(extra)
                 self.assertEqual(self.call("config")["error"], "connection_failed")
-
-    def test_old_denial_cannot_delete_newer_success_after_generation_check(self):
-        self.use_rest()
-        context = self.connect()
-        self.pause_runtime("common.sh", '    json_error=$(mktemp "$STATE/.twg-error.$$.XXXXXX") || {')
-        child = subprocess.Popen(self.command("issue", context, "ABC-2"),
-            env={**self.env, "APP_TEST_PAUSE": "yes", "APP_TEST_REST_MODE": "issue-denied"},
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            self.wait_boundary(child)
-            self.assertTrue(self.call("issue", context, "ABC-2")["ok"])
-            cached = (self.state / "cache/ABC-2.json").read_bytes()
-            generation = (self.state / "cache-generations/ABC-2").read_bytes()
-            (self.root / "release").touch()
-            stdout, stderr = child.communicate(timeout=15)
-            self.assertEqual(stderr, "")
-            self.assertEqual(json.loads(stdout), {"ok": False, "error": "request_failed"})
-            self.assertEqual((self.state / "cache/ABC-2.json").read_bytes(), cached)
-            self.assertEqual((self.state / "cache-generations/ABC-2").read_bytes(), generation)
-            self.assertFalse((self.state / "fetch-errors/fetch-error-ABC-2").exists())
-        finally:
-            if child.poll() is None: child.kill(); child.communicate()
-
-    def test_projection_rejects_replaced_cache_with_another_field_signature(self):
-        context = self.connect()
-        self.pause_runtime("app-bridge.sh", '    f=$FETCHED_FILE\n')
-        child = subprocess.Popen(self.command("issue", context, "ABC-1", "", "customfield_10017"),
-            env={**self.env, "APP_TEST_PAUSE": "yes"},
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            self.wait_boundary(child)
-            self.assertTrue(self.call("issue", context, "ABC-1", "", "priority")["ok"])
-            (self.root / "release").touch()
-            stdout, stderr = child.communicate(timeout=15)
-            self.assertEqual(stderr, "")
-            self.assertEqual(json.loads(stdout), {"ok": False, "error": "request_failed"})
-        finally:
-            if child.poll() is None: child.kill(); child.communicate()
 
     def call(self, op, *args):
         result = subprocess.run(self.command(op, *args), env=self.env, text=True, capture_output=True, check=True)
@@ -526,13 +457,13 @@ class BridgeTests(unittest.TestCase):
 
     def use_rest(self):
         netrc = self.root / "fixture.netrc"
-        netrc.write_text("machine jira.example.test login fictional password fictional\n"); netrc.chmod(0o600)
-        curl = self.root / "curl"; curl.write_text(FAKE_REST); curl.chmod(0o700)
-        self.env["CURL_BIN_PATH"] = str(curl)
+        netrc.write_text("machine jira.example.test login fictional password fictional\n"
+                         "machine api.atlassian.com login fictional password fictional\n")
+        netrc.chmod(0o600)
         self.write_config(f"JIRA_BACKEND='rest'\nJIRA_NETRC_FILE='{netrc}'\n")
 
     def rest_requests(self):
-        return [json.loads(line) for line in (self.root / "rest-calls").read_text().splitlines()]
+        return self.fixture.calls
 
     def test_projection_cache_and_fields(self):
         self.write_config("PICKER_FIELDS='summary,customfield_10016,assignee'\n")
@@ -585,75 +516,6 @@ class BridgeTests(unittest.TestCase):
         self.write_config(f'JIRA_SITE="$(touch {sentinel})"\n')
         self.assertFalse(self.call("config")["ok"])
         self.assertFalse(sentinel.exists())
-
-    def test_hash_failure_cannot_publish_a_partial_fingerprint(self):
-        binaries = self.root / "hash-bin"; binaries.mkdir()
-        env = {**self.env, "PATH": str(binaries)}
-        for name in ("sha256sum", "shasum"):
-            with self.subTest(name=name):
-                binary = binaries / name
-                binary.write_text("#!/bin/sh\nprintf 'partial  -\\n'\nexit 7\n")
-                binary.chmod(0o700)
-                result = subprocess.run(["/bin/sh", "-c", '. "$1"; connection_hash',
-                    "test", str(ROOT / "scripts/connection.sh")], env=env,
-                    input="Fictional input", text=True, capture_output=True)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, "")
-                binary.unlink()
-
-    def test_connection_marker_reads_literal_lines_and_rejects_symlinks(self):
-        self.state.mkdir(parents=True)
-        marker = self.state / "connection-context"
-        command = ["/bin/sh", "-c",
-            '. "$1"; STATE=$2; connection_read_marker || exit 1; '
-            'printf "%s\\0%s\\0" "$connection_saved_id" "$connection_saved_epoch"',
-            "test", str(ROOT / "scripts/connection.sh"), str(self.state)]
-        for value, expected in ((None, b"\0\0"), ("first\nsecond\n", b"first\0second\0"),
-                ("first", b"first\0\0"), ("first\nsecond", b"first\0second\0"),
-                (" first\\literal \n second\\literal \nignored\n",
-                 b" first\\literal \0 second\\literal \0")):
-            with self.subTest(value=value):
-                if value is not None: marker.write_text(value)
-                result = subprocess.run(command, env=self.env, capture_output=True)
-                self.assertEqual(result.returncode, 0)
-                self.assertEqual(result.stdout, expected)
-        target = self.root / "marker-target"
-        marker.rename(target); marker.symlink_to(target)
-        self.assertNotEqual(subprocess.run(command, env=self.env, capture_output=True).returncode, 0)
-
-    def test_connection_marker_replacement_cannot_mix_generations(self):
-        self.state.mkdir(parents=True)
-        marker = self.state / "connection-context"
-        replacement = self.state / "replacement"
-        marker.write_text("old-identity\nold-epoch\n")
-        replacement.write_text("new-identity\nnew-epoch\n")
-        # Replace the directory entry after the first line has been read. Both
-        # lines must still come from the already-open generation; the next call
-        # must see the replacement. No scheduling or sleep is involved.
-        script = r'''
-            . "$1"
-            STATE=$2
-            reads=0
-            read() {
-                read_status=0
-                command read "$@" || read_status=$?
-                reads=$((reads + 1))
-                if [ "$reads" = 1 ]; then
-                    /bin/mv "$STATE/replacement" "$STATE/connection-context" || exit 1
-                fi
-                return "$read_status"
-            }
-            connection_read_marker || exit 1
-            printf '%s\0%s\0' "$connection_saved_id" "$connection_saved_epoch"
-            connection_read_marker || exit 1
-            printf '%s\0%s\0' "$connection_saved_id" "$connection_saved_epoch"
-        '''
-        result = subprocess.run(["/bin/sh", "-c", script, "test",
-            str(ROOT / "scripts/connection.sh"), str(self.state)],
-            env=self.env, capture_output=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, b"old-identity\0old-epoch\0new-identity\0new-epoch\0")
-        self.assertEqual(marker.read_text(), "new-identity\nnew-epoch\n")
 
     def test_reader_override_fetches_added_fields_and_isolates_cached_field_sets(self):
         context = self.connect()
@@ -907,26 +769,6 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(list((self.state / "cache").iterdir()), [])
         self.assertEqual(list(self.state.glob(".issue-*")), [])
 
-    def test_bsd_stat_fallback_discards_failed_gnu_output(self):
-        binaries = self.root / "bin"; binaries.mkdir()
-        stat = binaries / "stat"
-        stat.write_text('''#!/usr/bin/env python3
-import pathlib, sys
-if sys.argv[1] in ("-c", "-Lc"):
-    print("FICTIONAL_FAILED_STAT_OUTPUT"); sys.exit(1)
-if sys.argv[1:3] == ["-Lf", "%d:%i"]:
-    info = pathlib.Path(sys.argv[3]).stat()
-    print(f"{info.st_dev}:{info.st_ino}"); sys.exit(0)
-if sys.argv[1:3] != ["-f", "%.9Fm"]: sys.exit(1)
-seconds, nanos = divmod(pathlib.Path(sys.argv[3]).stat().st_mtime_ns, 1000000000)
-print(f"{seconds}.{nanos:09d}")
-'''); stat.chmod(0o700)
-        self.env["PATH"] = str(binaries) + os.pathsep + self.env.get("PATH", os.defpath)
-        context = self.connect()
-        issue = self.call("issue", context, "ABC-1")["issue"]
-        payload = self.state / "cache/ABC-1.json"
-        self.assertEqual(issue["fetchedAt"], payload.stat().st_mtime_ns // 1000000)
-
     def test_clear_rejects_missing_stale_and_changed_context_without_mutation(self):
         context = self.connect()
         self.call("issue", context, "ABC-1")
@@ -994,8 +836,8 @@ print(f"{seconds}.{nanos:09d}")
                     self.assertTrue((self.root / "started").exists())
                     cache = self.state / "cache"; cache.rmdir()
                     calls = (self.root / "calls").read_bytes()
-                    cleared = subprocess.run(["sh", str(ROOT / "scripts/clear-cache.sh")],
-                        env={**self.env, "HERDR_PLUGIN_STATE_DIR": str(self.state)},
+                    cleared = subprocess.run([str(BINARY), "manage", "clear-cache", "--state-dir", str(self.state)],
+                        env=self.env,
                         text=True, capture_output=True, check=True, timeout=10)
                     self.assertEqual(cleared.stderr, "")
                     self.assertEqual((self.root / "calls").read_bytes(), calls)
@@ -1015,28 +857,6 @@ print(f"{seconds}.{nanos:09d}")
                     (self.root / "block").unlink(missing_ok=True)
                     if child.poll() is None: child.kill(); child.communicate()
 
-    def test_standalone_clear_missing_state_is_a_noop(self):
-        result = subprocess.run(["sh", str(ROOT / "scripts/clear-cache.sh")],
-            env={**self.env, "HERDR_PLUGIN_STATE_DIR": str(self.state)},
-            text=True, capture_output=True, check=True, timeout=10)
-        self.assertEqual(result.stderr, "")
-        self.assertFalse(self.state.exists())
-        self.assertFalse((self.root / "calls").exists())
-
-    def test_standalone_clear_rejects_unresolved_root_without_changing_any_namespace(self):
-        context = self.connect()
-        self.call("issue", context, "ABC-1")
-        marker = (self.state / "connection-context").read_bytes()
-        cached = (self.state / "cache/ABC-1.json").read_bytes()
-        result = subprocess.run(["sh", str(ROOT / "scripts/clear-cache.sh")],
-            env={**self.env, "HERDR_PLUGIN_STATE_DIR": str(self.state_root)},
-            text=True, capture_output=True, timeout=10)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("select a connection", result.stderr)
-        self.assertFalse((self.state_root / "connection-context").exists())
-        self.assertEqual((self.state / "connection-context").read_bytes(), marker)
-        self.assertEqual((self.state / "cache/ABC-1.json").read_bytes(), cached)
-
     def test_scoped_external_configuration_is_verified_once_per_epoch_before_reads(self):
         self.use_rest()
         with (self.config / "config.sh").open("a") as stream:
@@ -1054,24 +874,6 @@ print(f"{seconds}.{nanos:09d}")
         self.assertEqual([r["kind"] for r in self.rest_requests()], ["site", "issue", "site"])
         self.assertFalse(self.call("issue", self.call("stamp")["context"], "ABC-1")["ok"])
         self.assertTrue(all(r["kind"] == "site" for r in self.rest_requests()[2:]))
-
-    def test_standalone_clear_rejects_symlink_and_non_directory_cache(self):
-        self.connect()
-        marker = self.state / "connection-context"; before = marker.read_bytes()
-        cache = self.state / "cache"; cache.rmdir()
-        outside = self.root / "unrelated"; outside.mkdir()
-        payload = outside / "keep.json"; payload.write_text("fictional unrelated state")
-        cache.symlink_to(outside)
-        for kind in ("symlink", "file"):
-            with self.subTest(kind=kind):
-                result = subprocess.run(["sh", str(ROOT / "scripts/clear-cache.sh")],
-                    env={**self.env, "HERDR_PLUGIN_STATE_DIR": str(self.state)},
-                    text=True, capture_output=True, timeout=10)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertEqual(marker.read_bytes(), before)
-                self.assertEqual(payload.read_text(), "fictional unrelated state")
-                cache.unlink()
-                if kind == "symlink": cache.write_text("not a directory")
 
     def test_unclipped_description_does_not_report_truncation(self):
         (self.root / "override.json").write_text(json.dumps({"key":"ABC-1", "description":"x" * 5000}))
@@ -1251,22 +1053,6 @@ print(f"{seconds}.{nanos:09d}")
         self.assertEqual(self.call("issue", context, "ABC-1", "refresh")["error"], "request_failed")
         self.assertEqual(self.call("stamp")["context"], context)
 
-    def test_missing_backend_dependencies_have_fixed_actionable_code(self):
-        self.env["TWG_BIN_PATH"] = str(self.root / "missing-twg")
-        self.assertEqual(self.call("config"), {"ok": False, "error": "dependencies_missing"})
-        self.write_config("JIRA_BACKEND='rest'\n")
-        self.env["CURL_BIN_PATH"] = str(self.root / "missing-curl")
-        self.assertEqual(self.call("config"), {"ok": False, "error": "dependencies_missing"})
-
-    def test_missing_jq_is_reported_for_local_stamp_and_clear(self):
-        binaries = self.root / "bin"; binaries.mkdir()
-        for name in ("sh", "dirname"):
-            (binaries / name).symlink_to(shutil.which(name))
-        self.env["PATH"] = str(binaries)
-        for operation in ("stamp", "clear"):
-            self.assertEqual(self.call(operation, "fictional:context"),
-                             {"ok": False, "error": "dependencies_missing"})
-
     def test_errors_are_sanitized_and_config_is_never_executed(self):
         context = self.connect(); (self.root / "fail").touch()
         self.assertEqual(self.call("issue", context, "ABC-1")["error"], "request_failed")
@@ -1289,94 +1075,161 @@ print(f"{seconds}.{nanos:09d}")
         self.assertTrue(issue["truncated"])
         self.assertEqual(issue["comments"][0]["author"], "Sam Sample")
 
-    def test_native_rest_adapter_does_not_fall_back_to_twg(self):
-        netrc = self.root / "fixture.netrc"
-        netrc.write_text("machine jira.example.test login fictional password fictional\n"); netrc.chmod(0o600)
-        curl = self.root / "curl"
-        curl.write_text('''#!/usr/bin/env python3
-import json,pathlib,sys
-args=sys.argv[1:]; out=pathlib.Path(args[args.index("-o")+1]); url=args[-1]
-if "/comment?" in url: body={"startAt":0,"maxResults":100,"total":0,"comments":[]}
-else: body={"key":"ABC-1","fields":{"summary":"Fictional REST issue","status":{"name":"Open"},"description":"REST body"}}
-out.write_text(json.dumps(body)); print("200",end="")
-'''); curl.chmod(0o700)
-        self.env["CURL_BIN_PATH"] = str(curl)
-        self.write_config(f"JIRA_BACKEND='rest'\nJIRA_NETRC_FILE='{netrc}'\n")
-        issue = self.call("issue", self.connect(), "ABC-1")["issue"]
-        self.assertEqual(issue["summary"], "Fictional REST issue")
-        self.assertEqual(issue["fetchedAt"], (self.state / "cache/ABC-1.json").stat().st_mtime_ns // 1000000)
-        self.assertFalse((self.root / "calls").exists())
+    def test_discovery_reports_twg_capability_without_switching_transport(self):
+        ctx=self.connect()
+        self.assertEqual(self.call("discover",ctx,"mine","","")["error"],"discovery_unsupported")
+        self.assertFalse(self.fixture.calls)
 
-    def test_token_rotation_retires_an_inflight_comment_request(self):
-        old = self.root / "old-fictional.netrc"
-        new = self.root / "new-fictional.netrc"
-        for path, value in ((old, "fictional-old"), (new, "fictional-new")):
-            path.write_text(f"machine jira.example.test login fictional password {value}\n")
-            path.chmod(0o600)
-        curl = self.root / "curl"
-        curl.write_text('''#!/usr/bin/env python3
-import json,os,pathlib,sys,time
-root=pathlib.Path(os.environ["APP_TEST_ROOT"])
-args=sys.argv[1:]; out=pathlib.Path(args[args.index("-o")+1]); url=args[-1]
-if not pathlib.Path(args[args.index("--netrc-file")+1]).is_file(): sys.exit(26)
-if "/comment?" in url:
-    if "startAt=0&" in url:
-        (root/"comment-started").touch()
-        for _ in range(500):
-            if (root/"continue-comments").exists(): break
-            time.sleep(.01)
-        body={"startAt":0,"maxResults":100,"total":2,"comments":[{"body":"Fictional old comment"}]}
-    else: body={"startAt":1,"maxResults":100,"total":2,"comments":[{"body":"Fictional second comment"}]}
-else: body={"key":"ABC-1","fields":{"summary":"Fictional old account","description":"Discard this result"}}
-out.write_text(json.dumps(body)); print("200",end="")
-''')
-        curl.chmod(0o700); self.env["CURL_BIN_PATH"] = str(curl)
-        self.write_config(f"JIRA_BACKEND='rest'\nJIRA_NETRC_FILE='{old}'\n")
-        context = self.connect()
-        child = subprocess.Popen(self.command("comments", context, "ABC-1"), env=self.env,
-                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def test_rest_ignores_utility_paths_and_handles_http_errors(self):
+        self.use_rest()
+        self.env.update(CURL_BIN_PATH="/nonexistent/fictional",TWG_BIN_PATH="/nonexistent/fictional",PATH="/nonexistent/fictional")
+        # Run the binary directly: even sh/python/curl/jq/stat are unavailable.
+        def call(op,*args):
+            p=subprocess.run([str(BINARY),op,str(self.config),str(self.state_root),*args],env=self.env,capture_output=True,text=True,check=True)
+            self.assertEqual(p.stderr,""); return json.loads(p.stdout)
+        ctx=call("config")["context"]
+        self.assertTrue(call("issue",ctx,"ABC-1")["ok"])
+        self.assertTrue(call("metadata",ctx,"ABC-1")["ok"])
+        self.assertTrue(call("comments",ctx,"ABC-1")["ok"])
+        self.assertTrue(call("stamp")["ok"])
+        self.assertTrue(call("clear",ctx)["ok"])
+
+    def test_rest_older_denial_and_success_cannot_replace_newer_attempt(self):
+        self.use_rest(); ctx=self.connect()
+        for old_status,new_status in ((403,200),(200,503)):
+            with self.subTest(old_status=old_status,new_status=new_status):
+                started=threading.Event(); release=threading.Event(); calls=0
+                def hook(call):
+                    nonlocal calls
+                    if call["kind"]!="issue": return None
+                    calls+=1
+                    if calls==1:
+                        started.set(); release.wait(10)
+                        return old_status,{"key":"ABC-2","fields":{"summary":"Fictional old response"}}
+                    return new_status,{"key":"ABC-2","fields":{"summary":"Fictional newer response"}}
+                self.fixture.hook=hook
+                child=subprocess.Popen(self.command("issue",ctx,"ABC-2","refresh"),env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+                try:
+                    self.assertTrue(started.wait(10))
+                    newer=self.call("issue",ctx,"ABC-2","refresh")
+                    self.assertEqual(newer["ok"],new_status==200)
+                    release.set(); stdout,stderr=child.communicate(timeout=10)
+                    self.assertEqual(stderr,"")
+                    self.assertEqual(json.loads(stdout),{"ok":False,"error":"request_failed"})
+                    if new_status==200:
+                        self.assertEqual(self.call("issue",ctx,"ABC-2")["issue"]["summary"],"Fictional newer response")
+                    else: self.assertFalse((self.state/"cache/ABC-2.json").exists())
+                finally:
+                    release.set()
+                    if child.poll() is None: child.kill(); child.communicate()
+                    self.fixture.hook=None
+
+    def test_rest_token_rotation_retires_inflight_comments(self):
+        self.use_rest(); ctx=self.connect(); started=threading.Event(); release=threading.Event()
+        def hook(call):
+            if call["kind"]=="comments": started.set(); release.wait(10)
+        self.fixture.hook=hook
+        child=subprocess.Popen(self.command("comments",ctx,"ABC-1"),env=self.env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
         try:
-            for _ in range(300):
-                if (self.root / "comment-started").exists(): break
-                time.sleep(.01)
-            self.assertTrue((self.root / "comment-started").exists())
-            # Match setup's commit order: switch config before retiring old credentials.
-            self.write_config(f"JIRA_BACKEND='rest'\nJIRA_NETRC_FILE='{new}'\n")
-            old.unlink()
-            self.assertNotEqual(self.connect(), context)
-            (self.root / "continue-comments").touch()
-            stdout, stderr = child.communicate(timeout=10)
-            self.assertEqual(stderr, "")
-            self.assertEqual(json.loads(stdout), {"ok": False, "error": "connection_changed"})
-            self.assertFalse((self.state / "cache/ABC-1.json").exists())
+            self.assertTrue(started.wait(10))
+            path=self.root/"fixture.netrc"; path.write_text(path.read_text().replace("password fictional","password fictional-rotated"))
+            self.assertNotEqual(self.connect(),ctx)
+            release.set(); stdout,stderr=child.communicate(timeout=10)
+            self.assertEqual(stderr,"")
+            self.assertEqual(json.loads(stdout),{"ok":False,"error":"connection_changed"})
         finally:
+            release.set()
             if child.poll() is None: child.kill(); child.communicate()
 
-    def test_installed_runtime_runs_outside_the_checkout(self):
-        app_home = (self.root / "native-app").resolve()
-        # Reproduce an extracted checkout with no parent app/ or TUI tree.
-        checkout = self.root / "extracted"
-        checkout.mkdir()
-        for name in ("scripts", "mods", "rust-backend", ".release-runtime"):
-            shutil.copytree(ROOT / name, checkout / name, ignore=shutil.ignore_patterns("target", "__pycache__"))
-        for name in ("LICENSE", "config.example.sh", "package.json"):
-            shutil.copyfile(ROOT / name, checkout / name)
-        (checkout / "docs").mkdir()
-        shutil.copyfile(ROOT / "docs/AGENT-GUIDE.md", checkout / "docs/AGENT-GUIDE.md")
-        shutil.copyfile(ROOT / "docs/PANEL-INTEGRATION.md", checkout / "docs/PANEL-INTEGRATION.md")
-        subprocess.run(["python3", str(checkout / "scripts/install-app.py"), "--app-home", str(app_home)],
-                       cwd=self.root, env=self.env, check=True, capture_output=True)
-        # An installation must still work after its source checkout is gone.
-        shutil.rmtree(checkout)
-        script = app_home / "mods/jira-peek/runtime/app-bridge.sh"
-        def installed(op, *args):
-            result = subprocess.run(["sh", str(script), op, str(self.config), str(self.state_root), *args],
-                                    cwd=self.root, env=self.env, text=True, capture_output=True, check=True)
-            return json.loads(result.stdout)
-        context = installed("config")["context"]
-        issue = installed("issue", context, "ABC-1")["issue"]
-        self.assertEqual(issue["summary"], "Fictional catalog filters")
+    def test_netrc_syntax_matches_actual_curl(self):
+        self.use_rest();self.fixture.close();self.fixture=Fixture(self.root,tls=True)
+        self.addCleanup(self.fixture.close)
+        self.env.update(JIRA_PEEK_FIXTURE_HTTP=self.fixture.url,JIRA_PEEK_FIXTURE_CA=str(self.fixture.certificate))
+        curl=self.root/"curl";self.fixture.curl_wrapper(curl)
+        variants=[
+            'machine jira.example.test login "fictional user" password "fictional pass"\n',
+            'machine jira.example.test login fictional password ""\n',
+            'macdef inert\nprint FICTIONAL_NEVER_EXECUTED\n\nmachine jira.example.test login fictional password fictional\n',
+            'machine other.example.test login unused password unused\ndefault login fictional password fictional\n',
+            'default login fallback password fallback\nmachine jira.example.test login fictional password fictional\n',
+            'machine jira.example.test account ignored login fictional password fictional\n',
+            'machine missing.example.test login fictional password fictional\n',
+            'machine jira.example.test login "unclosed\n',
+        ]
+        for contents in variants:
+            with self.subTest(netrc_syntax=variants.index(contents)):
+                (self.root/"fixture.netrc").write_text(contents)
+                context=self.connect(); before=len(self.fixture.calls)
+                actual=self.call("issue",context,"ABC-1","refresh")
+                rust_calls=self.fixture.calls[before:];before=len(self.fixture.calls)
+                baseline=subprocess.run([str(curl),"-q","-sS","--netrc-file",str(self.root/"fixture.netrc"),
+                    "https://jira.example.test/rest/api/3/issue/ABC-1"],env=self.env,text=True,capture_output=True)
+                curl_calls=self.fixture.calls[before:]
+                self.assertEqual(actual["ok"],baseline.returncode==0)
+                self.assertEqual([c["auth_digest"] for c in rust_calls],[c["auth_digest"] for c in curl_calls])
 
+    def test_netrc_host_case_matches_actual_curl_over_tls(self):
+        self.use_rest()
+        self.fixture.close()
+        self.fixture=Fixture(self.root,tls=True)
+        self.addCleanup(self.fixture.close)
+        self.env.update(JIRA_PEEK_FIXTURE_HTTP=self.fixture.url,JIRA_PEEK_FIXTURE_CA=str(self.fixture.certificate))
+        curl=self.root/"curl";self.fixture.curl_wrapper(curl)
+        netrc=self.root/"fixture.netrc"
+        netrc.write_text("machine JIRA.EXAMPLE.TEST login fictional password fictional\ndefault login wrong-fictional password wrong-fictional\n")
+        context=self.connect()
+        self.assertTrue(self.call("issue",context,"ABC-1")["ok"])
+        p=subprocess.run([str(curl),"-q","-sS","--netrc-file",str(netrc),"https://jira.example.test/rest/api/3/issue/ABC-1"],
+            env=self.env,text=True,capture_output=True,check=True)
+        self.assertEqual(json.loads(p.stdout)["key"],"ABC-1")
+        self.assertEqual(len(self.fixture.calls),2)
+        self.assertTrue(all(call["auth_is_fixture"] for call in self.fixture.calls))
+        self.fixture.close()
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_marker_symlink_and_invalid_generation_fail_closed(self):
+        ctx=self.connect(); marker=self.state/"connection-context"
+        marker.rename(self.root/"outside-marker"); marker.symlink_to(self.root/"outside-marker")
+        self.assertFalse(self.call("stamp")["ok"])
+        marker.unlink(); marker.write_bytes((self.root/"outside-marker").read_bytes())
+        (self.state/"cache-generations/ABC-1").write_text("1\nextra\n")
+        self.assertEqual(self.call("issue",ctx,"ABC-1")["error"],"request_failed")
+        self.assertFalse(self.requests())
+
+    def test_rest_rejects_redirect_and_netrc_permissions(self):
+        self.use_rest(); ctx=self.connect()
+        self.fixture.hook=lambda call:(302,{"fictional":"redirect rejected"})
+        self.assertEqual(self.call("issue",ctx,"ABC-1")["error"],"request_failed")
+        self.assertEqual(len(self.fixture.calls),1)
+        self.fixture.hook=None
+        (self.root/"fixture.netrc").chmod(0o644)
+        self.assertEqual(self.call("config")["error"],"connection_failed")
+        self.assertEqual(len(self.fixture.calls),1)
+
+    def test_attachment_names_and_sizes_are_bounded_and_drop_private_metadata(self):
+        self.maxDiff=None; fields="status,attachment"
+        self.write_config(f"READER_FIELDS='{fields}'\n")
+        context=self.connect()
+        private={"content":"https://untrusted.example.test/PRIVATE_METADATA_SENTINEL",
+                 "thumbnail":"https://untrusted.example.test/PRIVATE_METADATA_SENTINEL",
+                 "author":{"displayName":"PRIVATE_METADATA_SENTINEL","accountId":"PRIVATE_METADATA_SENTINEL"},
+                 "self":"PRIVATE_METADATA_SENTINEL","id":"PRIVATE_METADATA_SENTINEL"}
+        sizes=[0,1023,1024,1536,1048063,1048064,5400000,-1,"12",None,2.5,7,1e30]
+        names=["spec.pdf","Fictional\r\nname\u202e.png","",None,{"name":"object"},"x"*300,"log.txt","a.csv","b.zip","c.md","d.json","  \t ","  padded.txt "]
+        cases=[[dict(private,filename=n,size=z) for n,z in zip(names,sizes)]+["not-an-object",None],
+               [], None, "unavailable", [dict(private,filename=f"file-{i}.txt",size=i*1000) for i in range(101)]]
+        for i,attachments in enumerate(cases):
+            with self.subTest(case=i):
+                document={"key":"ABC-1","fields":{"summary":"Fictional","status":{"name":"Open"},"attachment":attachments}}
+                (self.root/"override.json").write_text(json.dumps(document))
+                actual=self.call("issue",context,"ABC-1","refresh")["issue"]; actual.pop("fetchedAt")
+                self.assertNotIn("PRIVATE_METADATA_SENTINEL",json.dumps(actual))
+                self.assertNotIn("untrusted.example.test",json.dumps(actual))
+        value=lambda issue: next(f for f in issue["metadata"] if f["id"]=="attachment")["value"]
+        (self.root/"override.json").write_text(json.dumps({"key":"ABC-1","fields":{"summary":"Fictional","attachment":cases[0]}}))
+        lines=value(self.call("issue",context,"ABC-1","refresh")["issue"]).split("\n")
+        self.assertEqual(lines[:8],["spec.pdf (0 B)","Fictional name.png (1023 B)","Unnamed file (1 KB)","Unnamed file (2 KB)",
+                                     "Unnamed file (1023 KB)","x"*256+" (1.0 MB)","log.txt (5.1 MB)","a.csv"])
+        self.assertEqual(lines[11:13],["Unnamed file (7 B)","padded.txt"])
+        (self.root/"override.json").write_text(json.dumps({"key":"ABC-1","fields":{"summary":"Fictional","attachment":cases[4]}}))
+        lines=value(self.call("issue",context,"ABC-1","refresh")["issue"]).split("\n")
+        self.assertEqual(len(lines),101); self.assertEqual(lines[-1],"Showing 100 of 101 attachments. Open in Jira for the rest.")

@@ -43,7 +43,7 @@ MUTANTS = [
         "old": "/^customfield_[0-9]{1,12}$/",
         "new": "/^customfield_[0-9]{1,13}$/",
         "test": "tests/field-layout.test.js",
-        "expect": "shell, native model and schema agree",
+        "expect": "native model and schema agree",
     },
     {
         "id": "M-04",

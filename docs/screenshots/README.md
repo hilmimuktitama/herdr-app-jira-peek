@@ -184,10 +184,12 @@ Install into a disposable app home and never restart the person's everyday
 window. Mods load only at startup.
 
 ```sh
+python3 scripts/package-runtime.py
+BRIDGE=/absolute/source/.release-runtime/jira-peek-bridge-macos-aarch64
 BASE=/absolute/temporary/pointer-smoke
 HERDR_APP_HOME=$BASE/app HC_SOCKET=$BASE/hc.sock HC_SESSION=jp \
   HERDR_TELEMETRY=0 HERDR_RELEASES_URL=http://127.0.0.1:9 \
-  python3 scripts/install-app.py --app-home $BASE/app
+  "$BRIDGE" manage install --source-root "$PWD" --app-home "$BASE/app"
 HERDR_APP_HOME=$BASE/app HC_SOCKET=$BASE/hc.sock HC_SESSION=jp \
   HERDR_TELEMETRY=0 HERDR_RELEASES_URL=http://127.0.0.1:9 \
   herdr-app

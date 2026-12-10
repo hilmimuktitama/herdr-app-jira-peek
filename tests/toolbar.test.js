@@ -1,23 +1,43 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const generated = execFileSync("python3", ["-B", "-c", `
-import importlib.util
-from pathlib import Path
-spec = importlib.util.spec_from_file_location("installer", "scripts/install-app.py")
-installer = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(installer)
-source = Path("tests/fixtures/tabs.js").read_text()
-source = source.replace('      .when(enabled.includes("changes"),',
-    '      .child(div().id("custom-before").on_click(() => run("custom.before", {})).child("Before"))\\n      .when(enabled.includes("changes"),')
-source = source.replace('      .when(w?.buttons,',
-    '      .child(div().id("custom-after").on_click(() => run("custom.after", {})).child("After"))\\n      .when(w?.buttons,')
-print(installer.integrate_toolbar(source, "peek-sidebar", "tabs-jira-peek"))
-`], { cwd: root, encoding: "utf8" });
+const target = process.platform === "darwin" ? "macos" : process.platform;
+const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
+const bridgeBin = join(root, ".release-runtime", `jira-peek-bridge-${target}-${arch}`);
+assert.ok(existsSync(bridgeBin), "Run scripts/package-runtime.py before the toolbar tests");
+
+const generated = (() => {
+  const home = mkdtempSync(join(realpathSync(tmpdir()), "jira-peek-toolbar-"));
+  try {
+    mkdirSync(join(home, "mods/tabs"), { recursive: true });
+    mkdirSync(join(home, "layouts"), { recursive: true });
+    let source = readFileSync(join(root, "tests/fixtures/tabs.js"), "utf8");
+    source = source.replace('      .when(enabled.includes("changes"),',
+      '      .child(div().id("custom-before").on_click(() => run("custom.before", {})).child("Before"))\n      .when(enabled.includes("changes"),');
+    source = source.replace('      .when(w?.buttons,',
+      '      .child(div().id("custom-after").on_click(() => run("custom.after", {})).child("After"))\n      .when(w?.buttons,');
+    writeFileSync(join(home, "mods/tabs/main.js"), source);
+    writeFileSync(join(home, "layouts/main.json"), JSON.stringify({
+      id: "root", type: "column", children: [
+        { id: "tabs", type: "block", content: { mod: "tabs" } },
+        { id: "work-body", type: "row", children: [
+          { id: "terminal", type: "block", content: { tab: "active" } },
+          { id: "peek-sidebar", type: "block", size: { px: 420 }, hidden: true, content: { mod: "jira-peek" } },
+        ] },
+      ],
+    }));
+    execFileSync(bridgeBin, ["manage", "install", "--source-root", root, "--app-home", home, "--attach", "main"], { cwd: root });
+    return readFileSync(join(home, "mods/tabs-jira-peek/main.js"), "utf8");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+})();
 
 function harness(panel) {
   const nodes = new Map(), calls = [];

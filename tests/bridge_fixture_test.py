@@ -6,8 +6,8 @@ import stat
 import tempfile
 import unittest
 
-HERE = Path(__file__).resolve().parents[1] / "rust-backend" / "tests"
-SPEC = importlib.util.spec_from_file_location("parity_test", HERE / "parity_test.py")
+HERE = Path(__file__).resolve().parents[1] / "tests"
+SPEC = importlib.util.spec_from_file_location("bridge_test", HERE / "bridge_test.py")
 parity = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(parity)
 

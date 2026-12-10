@@ -11,11 +11,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 
-from capture import ROOT, host_identity, select_app_binary, verify_host_identity
+from capture import ROOT, host_identity, production_bridge, select_app_binary, verify_host_identity
 
 
 def cpu_seconds(pid):
@@ -63,7 +62,7 @@ def main():
         for p in (home / "layouts", base / "run", base / "config/herdr-core"):
             p.mkdir(parents=True, mode=0o700)
         (base / "config/herdr-core/config.toml").write_text("notes = false\n")
-        subprocess.run([sys.executable, str(ROOT / "scripts/install-app.py"), "--app-home", str(home)],
+        subprocess.run([production_bridge(), "manage", "install", "--source-root", ROOT, "--app-home", home],
                        env=env, check=True, stdout=subprocess.DEVNULL)
         (home / "settings.json").write_text(json.dumps({"core": core, "telemetry": False, "sounds": {"enabled": False}}))
         (home / "shared.json").write_text('{"frame.welcomed":"skipped"}')

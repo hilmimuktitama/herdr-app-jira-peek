@@ -11,18 +11,13 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 WEIGHTS = {
-    "bridge_test.py": 88.3,
-    "management_test.py": 78.5,
-    "update_test.py": 39.0,
-    "install_test.py": 24.9,
-    "setup_test.py": 9.8,
-    "runtime_bundle_test.py": 1.6,
+    "bridge_test.py": 25.0,
+    "rust_management_test.py": 30.0,
     "screenshot_test.py": 1.6,
     "release_test.py": 0.8,
     "release_assets_test.py": 0.2,
     "verification_test.py": 0.1,
     "ci_plan_test.py": 0.1,
-    "ci_parity_test.py": 0.1,
     "ci_parallel_test.py": 0.1,
     "ci_run_shard_test.py": 0.1,
     "ci_shard_test.py": 0.1,

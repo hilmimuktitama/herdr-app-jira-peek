@@ -213,16 +213,13 @@ true; live operation must never silently fall back to the demo. Installed
 `model.js` owns issue-state transitions, projection ordering and retention;
 `main.js` owns native interaction and asynchronous scheduling. The panel invokes
 the Rust executable for configuration, connection epochs, cached Jira reads and
-private setup transactions. Field editing uses host file APIs. The source shell
-bridge and Python setup helper remain compatibility oracles. Cache misses
+private setup transactions. Field editing uses host file APIs. Cache misses
 reserve ordered attempts before transport, preventing older completions from
 publishing over newer attempts. Publication locks recover old empty directories
 after a grace period. Installation replacement journals the exact backup so a
 later mutating invocation can recover a missing active bundle after interruption.
-Rust batch and detail projections preserve the shell oracle's privacy rules and
-picker bounds. The oracle shares `fields.jq`; keep those helpers in one module
-because nested calls between projection modules abort in jq 1.8.2. Reader rich
-text has separate bounds.
+Rust batch and detail projections share privacy rules and picker bounds. Reader
+rich text has separate bounds.
 
 Do not rebuild the host during ordinary installation. Jira Peek targets stock
 hosts and ships no patched host; the historical input and highlighting
@@ -248,8 +245,7 @@ uses one executable per operation. It covers config/stamp/clear, issues,
 metadata and comments, with REST in process and TWG through its existing CLI.
 The installer stages a checked production binary and notices with the mod;
 the legacy `runtime/app-bridge.sh` entry point forwards to it. Configuration,
-connection namespaces and cache formats stay compatible. `scripts/app-bridge.sh`
-remains the regression/benchmark oracle. Build local assets before development
+connection namespaces and cache formats stay compatible. Build local assets before development
 installation with `python3 scripts/package-runtime.py`; fixture-enabled builds
 are never installable production assets. Preserve JP-022–039 during migration.
 The [bridge harness](benchmarks/README.md) uses actual curl and in-process libcurl

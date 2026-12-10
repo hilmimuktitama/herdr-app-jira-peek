@@ -39,7 +39,7 @@ Policy lives here. Mechanics live in code: read `.github/workflows/ci.yml` and
 | Triggers, jobs, timeouts, cache keys, toolchain pin | `.github/workflows/ci.yml` |
 | Changed-path classification and force-full rules | `scripts/ci_plan.py`, `tests/ci_plan_test.py` |
 | Test sharding and balance | `scripts/ci_shards.py`, `tests/ci_shard_test.py` |
-| Parity split and skipped cases | `scripts/ci_parity.py`, `rust-backend/tests/parity_test.py` |
+| Bridge protocol fixtures | `tests/bridge_test.py`, `scripts/ci_parallel_tests.py` |
 | Production and fixture asset builds | `scripts/ci_build_assets.sh` |
 | Pre-push hook | `scripts/install-hooks.sh`, `scripts/doc-lint.py --pre-push-refs` |
 | Local equivalents of CI stages | `python3 scripts/verify.py --release --list` |

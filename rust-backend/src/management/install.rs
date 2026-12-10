@@ -277,6 +277,7 @@ pub fn install_locked(request: Request<'_>, expected: Option<&Value>) -> Result<
                 "runtime/jira-peek-bridge",
                 "runtime/runtime.json",
                 "runtime/THIRD-PARTY-NOTICES.txt",
+                "runtime/app-bridge.sh",
             ]
             .contains(&name.as_str())
         {

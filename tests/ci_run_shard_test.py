@@ -21,9 +21,9 @@ class RunShardTests(unittest.TestCase):
         self.assertIn("scripts/ci_parallel_tests.py", runner.command("bridge_test.py"))
 
     def test_plain_file_uses_unittest(self):
-        command = runner.command("management_test.py")
+        command = runner.command("rust_management_test.py")
         self.assertIn("unittest", command)
-        self.assertIn("management_test.py", command)
+        self.assertIn("rust_management_test.py", command)
 
 
 if __name__ == "__main__":
