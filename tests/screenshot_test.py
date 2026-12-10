@@ -180,6 +180,26 @@ class RowMenuPixelTests(unittest.TestCase):
         self.assertEqual((measured["left"], measured["right"], measured["top"], measured["bottom"]),
                          (126, 310, 256, 494))
 
+    def test_source_track_does_not_end_the_header(self):
+        width, height, pixel = row_menu_frame()
+
+        def with_source_track(x, y):
+            return BACKGROUND if 165 <= x < 265 and 1 <= y < 39 else pixel(x, y)
+
+        self.assertEqual(self.problems((width, height, with_source_track)), [])
+
+    def test_interior_hairline_is_not_the_bottom_border(self):
+        width, height, pixel = row_menu_frame()
+        border = pixel(126, 256)
+
+        def with_hairline(x, y):
+            return border if y == 328 and 126 <= x <= 310 else pixel(x, y)
+
+        problems, measured = capture.row_menu_card_problems(
+            (width, height, with_hairline), row_menu_evidence(), ROW_ITEM)
+        self.assertFalse(problems)
+        self.assertEqual(measured["bottom"], 494)
+
     def test_card_clipped_at_its_own_width_from_the_panel_edge_fails(self):
         # The 0.18.0 bug: the scroll box cut the card at x = its own width (184).
         problems = self.problems(row_menu_frame(clip_x=184))

@@ -879,7 +879,9 @@ def row_menu_card_problems(pixels, evidence, item):
     if panel_top is None:
         return ["the painted panel header was not found"], {}
     edge = panel_top + 2
-    panel_right = next((x for x in range(width) if not close_color(pixel(x, edge), chrome)), width)
+    # The source track interrupts the header fill, which resumes before the panel edge.
+    panel_right = next((x + 1 for x in range(width - 1, -1, -1)
+                        if close_color(pixel(x, edge), chrome)), 0)
     scale = round(panel_right / item["width"] * 4) / 4
     if not 1 <= scale <= 3 or abs(panel_right - scale * item["width"]) > 2:
         return [f"unexpected panel width {panel_right}px for {item['width']}pt"], {}
@@ -915,15 +917,15 @@ def row_menu_card_problems(pixels, evidence, item):
     if not top_hits:
         return ["top border missing at the expected position"], measured
     top = min(top_hits)
-    # A bottom border is a thin line; the focused row's highlight can match the
-    # border colour for a whole row but is far thicker.
+    # A bottom border is a thin line where both sides of the card have ended.
+    # The focused row and dividers can also match the border colour inside the card.
     bottom, y = None, top + segment
     while y < panel_bottom:
         if row(y, *span) >= .9:
             run = y
             while run < panel_bottom and row(run, *span) >= .9:
                 run += 1
-            if run - y <= int(round(3 * scale)):
+            if run - y <= int(round(3 * scale)) and not (is_border(left, run) or is_border(right, run)):
                 bottom = run - 1
                 break
             y = run
