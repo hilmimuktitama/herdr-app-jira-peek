@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.1 experimental — 2026-12-11
+
 - Unicode and validation fixes:
   - Field labels stay one line: U+061C and other bidi and zero-width marks are
     removed, U+2028/U+2029 become a space, unpaired surrogates become U+FFFD,
