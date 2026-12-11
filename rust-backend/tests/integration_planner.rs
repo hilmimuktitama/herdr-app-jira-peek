@@ -702,6 +702,44 @@ fn sheet_fixture(clone: bool) -> tempfile::TempDir {
     home
 }
 #[test]
+fn sheet_tabs_stock_overflow_popup_keeps_its_target_and_other_identity_dependencies_fail() {
+    let home = sheet_fixture(false);
+    let h = home.path();
+    let main = "mods/sheet-tabs/main.js";
+    let popup = r#"    const more = (side, hidden) => h_flex()
+        .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "sheet-tabs", kind: "popup", width: 220,
+          height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }));"#;
+    let source = SHEET_TOOLBAR.replace(
+        "    return h_flex()",
+        &format!("{popup}\n    return h_flex()"),
+    );
+    assert!(source.contains(popup));
+    write(h, main, &source);
+    let plan = assert_plan(h, "main");
+    let generated = &plan.files()[&h.join("mods/main-tabs-jira-peek/main.js")];
+    assert!(std::str::from_utf8(generated).unwrap().contains(popup));
+
+    write(
+        h,
+        main,
+        source.replace("kind: \"popup\"", "kind: \"window\""),
+    );
+    assert!(matches!(
+        plan_attachment(h, "main", true),
+        Err(IntegrationError::ToolbarIdentity)
+    ));
+    write(
+        h,
+        main,
+        source + "\nconst action = () => run(\"sheet-tabs.custom\", {});\n",
+    );
+    assert!(matches!(
+        plan_attachment(h, "main", true),
+        Err(IntegrationError::ToolbarIdentity)
+    ));
+}
+
+#[test]
 fn sheet_tabs_default_and_clone_sit_inside_the_right_margin() {
     for clone in [false, true] {
         let home = sheet_fixture(clone);
@@ -738,6 +776,15 @@ fn sheet_tabs_default_and_clone_sit_inside_the_right_margin() {
                 "sheet-right-margin"
             ]
         );
+        let peek = &layout["children"][1]["children"][1]["children"][2];
+        assert_eq!(
+            peek["focus"],
+            serde_json::json!({"border": {"width": 1, "color": "accent"}})
+        );
+        assert_eq!(
+            peek["content"],
+            serde_json::json!({"mod": "jira-peek", "props": {"bare": true}})
+        );
         let toolbar = String::from_utf8(
             plan.files()
                 .iter()
@@ -763,6 +810,29 @@ fn sheet_tabs_default_and_clone_sit_inside_the_right_margin() {
             plan.files()
         );
     }
+}
+
+#[test]
+fn sheet_tabs_attachment_keeps_custom_content_after_the_right_margin() {
+    let home = sheet_fixture(false);
+    let h = home.path();
+    let mut source: Value = serde_json::from_str(SHEET_LAYOUT).unwrap();
+    let trailing =
+        json!({"id":"fictional-extra","type":"block","content":{"mod":"fictional-extra"}});
+    source["children"][1]["children"][1]["children"]
+        .as_array_mut()
+        .unwrap()
+        .push(trailing.clone());
+    write(h, "layouts/main.json", source.to_string());
+    let plan = assert_plan(h, "main");
+    let layout: Value =
+        serde_json::from_slice(&plan.files()[&h.join("layouts/main-jira-peek.json")]).unwrap();
+    let children = layout["children"][1]["children"][1]["children"]
+        .as_array()
+        .unwrap();
+    assert_eq!(children[2]["content"]["props"]["bare"], true);
+    assert_eq!(children[3]["id"], "sheet-right-margin");
+    assert_eq!(children[4], trailing);
 }
 #[test]
 fn sheet_toolbar_transform_fails_closed() {
@@ -992,4 +1062,63 @@ fn a_hand_modified_legacy_toolbar_is_still_a_preserved_conflict() {
     assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
     assert_eq!(tree(h), before);
     assert_eq!(fs::read(&main).unwrap(), legacy);
+}
+
+#[test]
+fn repair_upgrades_legacy_layout_block_to_focus_border_and_bare_surface() {
+    let home = sheet_fixture(false);
+    let h = home.path();
+    // Seed an unmodified pre-focus-border layout written by an earlier installer.
+    let plan = plan_attachment(h, "main", true).unwrap();
+    let layout_path = h.join("layouts/main-jira-peek.json");
+    let current = String::from_utf8(plan.files()[&layout_path].clone()).unwrap();
+    let new_block = concat!(
+        "              \"max\": 640,\n",
+        "              \"focus\": {\n",
+        "                \"border\": {\n",
+        "                  \"width\": 1,\n",
+        "                  \"color\": \"accent\"\n",
+        "                }\n",
+        "              },\n",
+        "              \"content\": {\n",
+        "                \"mod\": \"jira-peek\",\n",
+        "                \"props\": {\n",
+        "                  \"bare\": true\n",
+        "                }\n",
+        "              }"
+    );
+    let old_block = concat!(
+        "              \"max\": 640,\n",
+        "              \"content\": {\n",
+        "                \"mod\": \"jira-peek\"\n",
+        "              }"
+    );
+    assert!(
+        current.contains(new_block),
+        "expected new block format in:\n{current}"
+    );
+    let legacy_text = current.replace(new_block, old_block);
+    std::fs::write(&layout_path, legacy_text.as_bytes()).unwrap();
+    let repaired = repair(h).unwrap();
+    assert_eq!(repaired.cleanup.updated, vec![layout_path.clone()]);
+    let upgraded: Value = serde_json::from_slice(&std::fs::read(&layout_path).unwrap()).unwrap();
+    assert_eq!(
+        upgraded["children"][1]["children"][1]["children"][2]["focus"],
+        serde_json::json!({"border": {"width": 1, "color": "accent"}})
+    );
+    assert_eq!(
+        upgraded["children"][1]["children"][1]["children"][2]["content"]["props"]["bare"],
+        Value::Bool(true)
+    );
+    assert_eq!(
+        repaired.plan.files()[&layout_path],
+        std::fs::read(&layout_path).unwrap()
+    );
+    assert!(repair(h).unwrap().cleanup.updated.is_empty());
+    let edited = legacy_text.replace("\"max\": 640", "\"max\": 620");
+    assert_ne!(edited, legacy_text);
+    write(h, "layouts/main-jira-peek.json", &edited);
+    let before = tree(h);
+    assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
+    assert_eq!(tree(h), before);
 }

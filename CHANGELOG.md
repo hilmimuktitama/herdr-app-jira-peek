@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.23.2 experimental — 2026-12-11
+
+- The list and reader show their focus rings during keyboard navigation.
+  Pointer clicks keep the footer hints visible without flashing a section ring.
+- Attached Jira Peek blocks use the host focus border and inherit the sheet
+  surface on herdr-app 0.1.19–0.1.21. Repair upgrades matching older layouts
+  and preserves the stock hidden-tab popup on 0.1.21.
+
 ## 0.23.1 experimental — 2026-12-11
 
 - Unicode and validation fixes:

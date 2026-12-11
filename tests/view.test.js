@@ -106,7 +106,8 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
     on(name, fn) { this.events[name] = fn; }, value() { return this.text; },
     set_value(value) { assert.ok(!host.rendering, "InputState.set_value() cannot run during render/layout"); this.text = value; this.events.change?.({}, cx); },
     edit(value) { this.text = value; this.events.change?.({}, cx); },
-    focus() { assert.ok(!host.rendering, "InputState.focus() cannot run during render/layout"); activate(this); }, onFocus() { this.events.focus?.({}, cx); }, blur() { this.events.blur?.({}, cx); },
+    focus() { assert.ok(!host.rendering, "InputState.focus() cannot run during render/layout"); activate(this); }, onFocus() { this.events.focus?.({}, cx); },
+    blur() { if (active === this) active = null; this.events.blur?.({}, cx); },
     is_focused() { return active === this; }, set_selected_range(range) { this.selection = range; }, set_masked() {}, release() {} }; } };
   const api = { herdr: { setTerminalHighlight(...args) { host.rendererHighlights.push(args); return true; } }, ...model, View: class {}, seedDemo, div: () => element(), h_flex: () => element(), v_flex: () => element(),
     svg: path => { const node = element(); node.properties.asset = path; node.properties.imageKind = "tinted"; return node; },
@@ -4169,13 +4170,15 @@ test("a retained reader handle never paints after the block focus pulse expires"
   assert.equal(h.view.readerFocusVisible(), false, "the painted ring hides after the pulse");
 });
 
-test("a layout focus border disables the block's own region chrome", () => {
+test("a layout focus border leaves keyboard section rings and pointer hints available", () => {
   const h = harness(true); terminalFixture(h); panelFocus(h);
   h.host.layout = { id: "root", children: [{ id: "fixture-peek", content: { mod: "jira-peek" }, size: { px: 360 }, focus: { border: { width: 1, color: "accent" } } }] };
   h.view.focusPulseUntil = h.view.now() + 1500;
   h.host.focus = { space: "space-a", tab: "tab-a", pane: null, terminal: "t1", shown: null, agent: null, cwd: null };
-  assert.equal(h.view.hasHostFocusBorder(), true);
-  assert.equal(h.view.regionChromeVisible(), false, "the host border is the only block focus ring");
+  assert.equal(h.view.regionRingVisible(), true);
+  h.view.pointerPress(h.cx);
+  assert.equal(h.view.regionChromeVisible(), true);
+  assert.equal(h.view.regionRingVisible(), false);
 });
 
 test("the leave command clears soft focus and focuses a terminal in the tab", () => {
@@ -8864,7 +8867,7 @@ test("mod.json palette entries match Herdr command palette schema and handled ji
 // literal names from the source so a new palette or binding entry without a
 // handler fails here.
 function handledCommands() {
-  const start = code.indexOf("  handleCommand(command, cx) {");
+  const start = code.search(/^  handleCommand\(/m);
   const end = code.indexOf("\n  }\n", start);
   assert.ok(start > 0 && end > start, "handleCommand is locatable");
   const body = code.slice(start, end);
@@ -9629,4 +9632,87 @@ test("JP-011: reader disclosures and header fields stay flush to the reader gutt
   const badge = descendants(nodes.get("comment-1")).find(node => node.properties.size?.[0] === 20);
   assert.ok(badge, "comment renders a 20px author badge");
   assert.deepEqual(childText(badge), ["C"]);
+});
+
+test("JP-010: pointer clicks never flash section focus rings while keyboard navigation keeps them", () => {
+  const h = harness(true); terminalFixture(h);
+  panelFocus(h);
+  const readerId = `reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`;
+  let frame = h.render();
+  // Pointer click on the reader focuses it without painting a temporary accent ring or starting the 1.5s pulse.
+  frame.get(readerId).events.on_click({}, h.cx);
+  assert.equal(h.view.readerIsFocused(), true);
+  assert.equal(h.view.focusPulseUntil, 0, "pointer click must not start the 1.5s pulse");
+  assert.equal(h.view.readerRingVisible(), false, "pointer click does not flash the reader accent border");
+  assert.equal(h.view.readerFocusVisible(), true, "the reader still shows keyboard hints");
+  frame = h.render();
+  assert.deepEqual(frame.get(readerId).properties.border_color, ["#00000000"]);
+  // Keyboard navigation restores the section ring (:focus-visible).
+  h.view.keyDown({ key: "Tab", keystroke: "tab" }, h.cx);
+  assert.equal(h.view.pointerFocus, false);
+  h.view.issuesExpanded = true;
+  h.view.handle.focus();
+  frame = h.render();
+  assert.ok(frame.get("jira-list-focus-ring"), "keyboard focus paints the list accent ring");
+  // Clicking a list row switches back to pointer modality and suppresses the blue ring.
+  h.view.model.merge(["ABC-99"]);
+  clickResult(h, "ABC-99");
+  frame = h.render();
+  assert.equal(frame.get("jira-list-focus-ring"), undefined, "pointer row selection suppresses the list focus ring");
+  h.view.handleCommand("toggle-issues", h.cx);
+  assert.equal(h.view.pointerFocus, false, "a host-bound command restores keyboard modality");
+  frame = h.render();
+  frame.get("jira-peek").mouseDown.left({}, h.cx);
+  frame.get("more").events.on_click({}, h.cx);
+  assert.equal(h.view.pointerFocus, true, "a native button keeps the press modality");
+  assert.equal(h.view.focusPulseUntil, 0);
+});
+
+test("JP-045: bare layout uses a 32px borderless header, aligned menu and quiet footer", () => {
+  const h = harness(true);
+  h.host.props = { demo: true, bare: true };
+  let blurred = 0;
+  h.view.input.blur = () => { blurred += 1; };
+  h.view.discoveryInput.blur = () => { blurred += 1; };
+  h.view.formInputFocus = { blur: () => { blurred += 1; } };
+  const frame = h.render();
+  const root = frame.get("jira-peek");
+  const header = frame.get("jira-peek-title");
+  const footer = frame.get("jira-control-hint");
+  assert.equal(root.properties.bg, undefined, "bare surface lets the host layout surface show through");
+  assert.deepEqual(header.properties.h, [32], "bare header uses the 32px 0.1.19+ convention");
+  assert.equal(header.properties.bg, undefined, "bare header omits chrome fill");
+  assert.equal(header.properties.border_b, undefined, "bare header omits the bottom hairline");
+  assert.equal(footer.properties.bg, undefined, "bare footer omits chrome fill");
+  assert.equal(footer.properties.border_t, undefined, "bare footer omits the top hairline");
+  h.view.openHeaderMenu(h.cx);
+  assert.deepEqual(h.render().get("jira-header-menu-backdrop").properties.top, header.properties.h);
+  root.events.on_mouse_down_out({}, h.cx);
+  assert.equal(blurred, 3, "outside press blurs the filter, discovery and active form inputs");
+  assert.equal(h.view.focusPulseUntil, 0);
+});
+
+test("JP-010: hiding or leaving the panel releases the active Setup input", () => {
+  for (const exit of ["hide", "leave", "external"]) {
+    const h = harness(true); terminalFixture(h);
+    h.view.rememberOrigin();
+    panelFocus(h);
+    h.host.layout = { id: "root", type: "row", children: [
+      { id: "terminal", content: { tab: "active" } },
+      { id: "peek", content: { mod: "jira-peek" } },
+    ] };
+    const input = h.view.newSetupInput("fictional");
+    input.focus();
+    h.view.pointerPress(h.cx);
+    assert.equal(h.view.formInputFocus, input);
+    if (exit === "external") {
+      terminalFixture(h);
+      assert.equal(h.view.regionChromeVisible(), false);
+      h.view.rowWakeTimer.fire();
+    } else h.view.handleCommand(exit, h.cx);
+    assert.equal(input.is_focused(), false, exit);
+    assert.equal(h.view.formInputFocus, null, exit);
+    assert.equal(h.view.pointerFocus, false, exit);
+    assert.equal(h.view.focusPulseUntil, 0, exit);
+  }
 });

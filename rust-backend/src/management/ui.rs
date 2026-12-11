@@ -37,7 +37,7 @@ fn prepared(home: &Path, result: &panel::AttachmentPlan, cleanup: &panel::Cleanu
     for path in &cleanup.updated {
         let relative = path.strip_prefix(home).unwrap_or(path);
         println!(
-            "Updated {}: it matched an older generated Jira Peek toolbar and was replaced atomically.",
+            "Updated {} to the current Jira Peek integration. The previous generated file was replaced atomically.",
             relative.display()
         );
     }
@@ -258,7 +258,7 @@ pub fn diagnose(home: &Path, source: Option<&str>) -> Result<()> {
     let state = match report.prepared {
         panel::PreparedIntegration::None => "none",
         panel::PreparedIntegration::Matching => "matching files",
-        panel::PreparedIntegration::Outdated => "older generated toolbar; repair updates it",
+        panel::PreparedIntegration::Outdated => "older generated integration files",
         panel::PreparedIntegration::PartialOrConflicting => {
             "partial or conflicting files; preserved"
         }
@@ -306,7 +306,7 @@ pub fn diagnose(home: &Path, source: Option<&str>) -> Result<()> {
             repair_guidance(home, source, false)
         }
         panel::NextAction::UpdateGenerated => {
-            println!("Next action: the generated toolbar copy is from an older Jira Peek; repair replaces it with the current one.");
+            println!("Next action: run integration repair to update older generated files.");
             repair_guidance(home, source, false)
         }
         panel::NextAction::SelectLayout => {

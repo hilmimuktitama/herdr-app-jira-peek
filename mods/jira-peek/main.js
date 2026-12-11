@@ -222,7 +222,8 @@ export default class JiraPeek extends View {
     this.hostPane = null;
     // A layout mod block has no host focus signal; its region ring is a short
     // pulse after entry/interaction instead of a persistent focus ring.
-    this.focusPulseUntil = 0; this.focusPulseActive = false;
+    this.focusPulseUntil = 0; this.focusPulseActive = false; this.pointerFocus = false;
+    this.hostOwnedFocus = false;
     this.width = 400; this.height = 800; this.watchers = []; this.folderWatches = new Set(); this.note = "";
     // Pin confirmation is transient: it clears itself so the note band never
     // becomes a permanent third footer row. A revision stops a stale timer
@@ -343,11 +344,15 @@ export default class JiraPeek extends View {
         if (!this.isPeekFocused()) this.rememberOrigin();
         // External pane.go or a terminal click never calls our leave paths.
         // Drop the soft text flag and the region ring on the next wake.
-        if (!this.hostFocusVisible()) {
-          let changed = false;
-          if (this.readerTextFocus) { this.releaseReaderTextFocus(); changed = true; }
-          if (this.hostPane) { this.hostPane = null; changed = true; }
-          if (changed) cx.notify();
+        if (this.pointerFocus || this.typing || this.formInputFocus || this.readerTextFocus || this.hostPane) {
+          if (this.hostFocusVisible()) this.hostOwnedFocus = true;
+          else if (this.hostOwnedFocus || this.hostPane) {
+            this.clearSurfaceFocus();
+            cx.notify();
+          } else if (this.readerTextFocus) {
+            this.releaseReaderTextFocus();
+            cx.notify();
+          }
         }
         const pulse = this.now() < this.focusPulseUntil;
         if (pulse !== this.focusPulseActive) { this.focusPulseActive = pulse; cx.notify(); }
@@ -420,7 +425,9 @@ export default class JiraPeek extends View {
     this.releaseReaderTextFocus();
     this.typing = false; this.formInputFocus = null; this.previewFocus = null;
     this.clearFocus = null; this.selectQueryOnFocus = null;
+    this.pointerFocus = false;
     this.hostPane = this.focusedPaneId();
+    this.hostOwnedFocus = this.hostFocusVisible();
     if (!this.regionRingPersistent()) this.focusPulseUntil = this.now() + 1500;
     this.focusEntryTarget();
     cx?.notify();
@@ -454,16 +461,6 @@ export default class JiraPeek extends View {
     } catch { return true; }
   }
 
-  // A personal layout can give the block a host-painted focus border. That
-  // border follows real focus (including Cmd+Alt+Left and clicks) and needs no
-  // blur signal; when present, it is the one focus ring for the block.
-  hasHostFocusBorder() {
-    try {
-      const panel = this.attachedPanel();
-      return !!(panel?.focus?.border || (panel?.focus?.width && panel?.focus?.color));
-    } catch { return false; }
-  }
-
   // Pane copies have a reliable focused pane id; overlays own the keyboard.
   // A layout mod block does not: focused() keeps reporting the terminal, no
   // blur command arrives, and its handles stay focused, so a persistent ring
@@ -477,18 +474,46 @@ export default class JiraPeek extends View {
     } catch { return false; }
   }
 
+  isBareSurface() {
+    try {
+      const options = props();
+      return !!options?.bare && !options.overlay && this.presentation !== "card" && this.presentation !== "guard";
+    } catch { return false; }
+  }
+
+  blurInputs() {
+    const formInput = this.formInputFocus;
+    this.input?.blur?.();
+    this.discoveryInput?.blur?.();
+    if (formInput !== this.input && formInput !== this.discoveryInput) formInput?.blur?.();
+  }
+
+  clearSurfaceFocus() {
+    this.pointerFocus = false; this.focusPulseUntil = 0; this.focusPulseActive = false;
+    this.hostPane = null; this.hostOwnedFocus = false;
+    this.blurInputs();
+    this.releaseReaderTextFocus();
+    this.typing = false; this.formInputFocus = null; this.previewFocus = null;
+    this.clearFocus = null; this.selectQueryOnFocus = null;
+  }
+
+  // Paint internal section accent rings for keyboard navigation (:focus-visible),
+  // never as a temporary flash on pointer clicks.
+  regionRingVisible() {
+    return !this.pointerFocus && this.regionChromeVisible();
+  }
+
   regionChromeVisible() {
     if (this.regionRingPersistent()) return this.hostFocusVisible();
-    // The host border is the truthful block focus ring; do not paint a second.
-    if (this.hasHostFocusBorder()) return false;
-    // A block with no host focus context can keep the chrome; a reported
-    // terminal is exactly the ambiguous case where the block may have lost
-    // focus, so only the pulse is safe there.
+    // The host border marks the block. Local input modality marks its section.
+    // Some hosts report the terminal during block entry. A loss is reliable
+    // after the host has reported that Peek held focus.
+    if (this.pointerFocus) return !this.hostOwnedFocus || this.hostFocusVisible();
+    if (this.now() < this.focusPulseUntil) return true;
     try {
       const context = focused();
-      if (!context || (!context.terminal && !context.pane)) return true;
+      return !context || (!context.terminal && !context.pane);
     } catch { return true; }
-    return this.now() < this.focusPulseUntil;
   }
 
   // Focus the topmost visible control. Never focus a collapsed list.
@@ -533,10 +558,11 @@ export default class JiraPeek extends View {
   mouseBack(cx) {
     if (this.linkPreview || !this.backWouldAct()) return;
     cx.stop_propagation();
-    this.handleCommand("back", cx);
+    this.pointerPress(cx);
+    this.handleCommand("back", cx, "pointer");
   }
 
-  handleCommand(command, cx) {
+  handleCommand(command, cx, modality = "keyboard") {
     if (this.linkPreview) return;
     if (command === "leave") { this.leave(cx); return; }
     if (command === "focus") { this.focus(cx); return; }
@@ -549,6 +575,7 @@ export default class JiraPeek extends View {
       "source-terminal", "source-mine", "source-search", "follow", "unseen"].includes(command)) {
       cx.notify(); return;
     }
+    if (modality === "keyboard") this.keyboardFocus(cx);
     if (command === "browse") { this.browse(cx); return; }
     if (command === "back") {
       if (this.helpTopic) this.closeHelp(cx);
@@ -655,10 +682,14 @@ export default class JiraPeek extends View {
     return this.regionChromeVisible() && this.readerIsFocused();
   }
 
+  readerRingVisible() {
+    return this.regionRingVisible() && this.readerIsFocused();
+  }
+
   beginReaderTextFocus(cx, scope = "body", block = null) {
     this.readerTextFocus = true; this.readerTextFocusContext = this.readerContextToken(); this.readerTextScope = scope; this.readerTextBlock = block;
     if (this.readerSelection && this.readerSelection.blockId !== block) this.clearReaderSelection();
-    this.interact();
+    this.interact("pointer");
     // Reader interaction pauses Follow so a new issue cannot replace the text
     // under an in-progress selection. The reader's own click handler does the
     // same for non-text chrome.
@@ -758,15 +789,13 @@ export default class JiraPeek extends View {
 
   hide(cx) {
     const overlay = props()?.overlay;
-    if (this.linkPreview && overlay) { herdr.closeOverlay(overlay); return; }
+    if (this.linkPreview && overlay) { this.clearSurfaceFocus(); herdr.closeOverlay(overlay); return; }
     const target = this.panelTarget();
     if (target === "none") return;
     this.headerMenuOpen = false;
     this.rowContextMenu = null;
     this.rememberOrigin();
-    this.returnToTerminal(cx);
-    this.releaseReaderTextFocus();
-    this.hostPane = null;
+    if (!this.returnToTerminal(cx)) { this.clearSurfaceFocus(); cx?.notify(); }
     // Keep local focus state honest even when the host would leave the
     // surface open; the × is disabled then, and a command still must not
     // strand Peek's soft focus.
@@ -838,8 +867,10 @@ export default class JiraPeek extends View {
   focusTerminalInTab(cx) {
     const pane = this.terminalPaneInTab(this.origin);
     if (!pane) return false;
+    this.clearSurfaceFocus();
+    this.lastInteraction = this.now();
     run("pane.focus", { pane: pane.pane });
-    this.typing = false; this.interact(); cx?.notify();
+    cx?.notify();
     // Host commands finish after this event; redraw once their focus has landed.
     cx?.timer.after(0, cx => cx.notify());
     return true;
@@ -849,21 +880,16 @@ export default class JiraPeek extends View {
   // it or another terminal in this tab. Never guess a direction the layout may
   // not have; a Peek-only tab has nowhere safe to go.
   leave(cx) {
-    const wasFocused = this.isPeekFocused();
     this.rememberOrigin();
-    this.hostPane = null; this.focusPulseUntil = 0; this.focusPulseActive = false;
-    this.releaseReaderTextFocus();
-    this.typing = false; this.formInputFocus = null; this.previewFocus = null;
     this.headerMenuOpen = false;
     this.rowContextMenu = null;
-    if (wasFocused && !this.returnToTerminal(cx)) this.focusTerminalInTab(cx);
+    if (!this.returnToTerminal(cx, true)) this.clearSurfaceFocus();
     cx?.notify();
   }
 
   returnToTerminal(cx, fallback = false) {
     if (!this.isPeekFocused()) return false;
     this.releaseReaderTextFocus();
-    this.hostPane = null;
     const origin = this.origin;
     const context = focused();
     const liveTerminal = origin && terminals().some(t => t.address === origin.terminal);
@@ -876,9 +902,11 @@ export default class JiraPeek extends View {
       if (!fallback) return false;
       return this.focusTerminalInTab(cx);
     }
+    this.clearSurfaceFocus();
+    this.lastInteraction = this.now();
     if (origin.pane) run("pane.focus", { pane: origin.pane });
     else run("pane.focus", { terminal: origin.terminal });
-    this.typing = false; this.interact(); cx?.notify();
+    cx?.notify();
     // Host commands finish after this event; redraw once their focus has landed.
     cx?.timer.after(0, cx => cx.notify());
     return true;
@@ -1121,6 +1149,7 @@ export default class JiraPeek extends View {
   }
 
   keyDown(e, cx, context = null) {
+    this.keyboardFocus(cx);
     const guardSurface = this.presentation === "guard" &&
       !(this.helpTopic || this.setup || this.connectionSettings || this.fieldEditor || this.moreOpen);
     if (guardSurface) {
@@ -1746,9 +1775,25 @@ export default class JiraPeek extends View {
     this.ageTimer?.cancel(); this.ageTimer = null;
   }
 
-  interact() {
-    this.clearFocus = null; this.previewFocus = null; this.lastInteraction = this.now();
+  pointerPress(cx) {
+    if (this.pointerFocus) return;
+    this.pointerFocus = true;
+    this.hostOwnedFocus = this.hostFocusVisible();
+    this.focusPulseUntil = 0; this.focusPulseActive = false;
+    cx?.notify();
+  }
+
+  keyboardFocus(cx) {
+    if (!this.pointerFocus) return;
+    this.pointerFocus = false;
     if (!this.regionRingPersistent()) this.focusPulseUntil = this.now() + 1500;
+    cx.notify();
+  }
+
+  interact(modality) {
+    this.clearFocus = null; this.previewFocus = null; this.lastInteraction = this.now();
+    if (modality === "pointer") this.pointerPress();
+    if (!this.pointerFocus && !this.regionRingPersistent()) this.focusPulseUntil = this.now() + 1500;
   }
   // Unfocused (active) or not presented (visible: minimized, hidden, covered,
   // other Space). `visible` is absent before the host reports it; a null
@@ -3814,6 +3859,7 @@ export default class JiraPeek extends View {
   get compactFreshness() { return this.compactFreshnessFor(this.width); }
   get monoFont() { return settings().font_family || "Geist Mono"; }
   get controlRowHeight() { return Math.max(32, Math.ceil((settings().ui_font_size * 1.5 + 8) / 4) * 4); }
+  get headerHeight() { return this.presentation === "guard" || this.isBareSurface() ? 32 : this.chromeHeight; }
   get chromeHeight() { return Math.max(40, Math.ceil((settings().ui_font_size * 1.5 + 14) / 4) * 4); }
   get filterHeight() { return Math.max(36, this.controlRowHeight); }
   get resultHeaderHeight() { return Math.max(32, Math.ceil((this.secondaryTextSize * 1.4 + 6) / 4) * 4); }
@@ -4173,8 +4219,10 @@ export default class JiraPeek extends View {
     // resize threshold, leaving the board's title + × header. Card is one
     // issue; its board header keeps title, More and ×, not source navigation.
     const sources = !!this.model.config && !this.linkPreview && !guard && !card && !nested && !secondary;
-    const header = h_flex().id("jira-peek-title").w_full().min_w(0).h(guard ? 32 : this.chromeHeight).flex_none().px(this.surfaceInset).gap(8)
-      .items_center().bg(t.chrome).border_b(1).border_color(t.border);
+    const bare = this.isBareSurface();
+    const header = h_flex().id("jira-peek-title").w_full().min_w(0).h(this.headerHeight).flex_none().px(this.surfaceInset).gap(8)
+      .items_center()
+      .when(!bare, el => el.bg(t.chrome).border_b(1).border_color(t.border));
     if (secondary) {
       const back = "←";
       header.child(this.button(this.helpTopic ? "help-back" : "options-back", back,
@@ -4193,10 +4241,10 @@ export default class JiraPeek extends View {
         { iconOnly: true, label: backLabel, help: `${backLabel} (Esc)`, disabled: form.busy }))
         .child(div().min_w(0).flex_1().truncate().font_semibold().child("Set up Jira"))
         .child(this.button("setup-save", form.busy ? "Testing…" : "Test & save", cx => this.saveSetup(cx), t,
-          { primary: true, disabled: form.busy || form.loading || !form.revision,
+          { primary: true, dense: bare, disabled: form.busy || form.loading || !form.revision,
             label: "Test and save the Jira connection" }));
       if (!form.loading && !form.revision) header.child(this.button("setup-retry", "Retry", cx => this.openSetup(cx), t,
-        { disabled: form.busy, label: "Retry loading connection settings" }));
+        { dense: bare, disabled: form.busy, label: "Retry loading connection settings" }));
       return header.child(this.button("help", "Help", cx => this.openHelp(cx), t,
         { icon: "help", iconOnly: true, help: "Help (?)", disabled: form.busy }).mr(-TRAILING_ICON_INSET));
     }
@@ -4209,7 +4257,7 @@ export default class JiraPeek extends View {
         { iconOnly: true, label: backLabel, help: `${backLabel} (Esc)`, disabled: !!fields?.busy }))
         .child(div().min_w(0).flex_1().font_semibold().child(fields ? "Fields" : "Connection"));
       if (fields) header.child(this.button("fields-apply", fields.busy ? "Saving…" : "Apply", cx => this.applyFields(cx), t, {
-        primary: true, disabled: fields.busy || !!this.fieldFileError || fields.fileText !== this.fieldFileText || fields.context !== this.model.config?.context,
+        primary: true, dense: bare, disabled: fields.busy || !!this.fieldFileError || fields.fileText !== this.fieldFileText || fields.context !== this.model.config?.context,
         label: "Apply field layout" }));
       return header.child(this.button("help", "Help", cx => this.openHelp(cx), t,
         { icon: "help", iconOnly: true, help: "Help (?)", disabled: !!fields?.busy }).mr(-TRAILING_ICON_INSET));
@@ -4339,9 +4387,9 @@ export default class JiraPeek extends View {
     this.headerMenuOpen = false;
     const zoom = Number(settings().zoom), scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
     const rawX = typeof event?.position?.x === "number" ? event.position.x / scale : this.surfaceInset;
-    const rawY = typeof event?.position?.y === "number" ? event.position.y / scale : this.chromeHeight + 8;
+    const rawY = typeof event?.position?.y === "number" ? event.position.y / scale : this.headerHeight + 8;
     const x = Math.max(8, Math.min(Math.max(8, this.width - this.rowMenuWidth() - 8), Math.round(rawX)));
-    const y = Math.max(this.chromeHeight + 4, Math.min(Math.max(this.chromeHeight + 4, this.height - this.footerHeight - 220), Math.round(rawY)));
+    const y = Math.max(this.headerHeight + 4, Math.min(Math.max(this.headerHeight + 4, this.height - this.footerHeight - 220), Math.round(rawY)));
     this.rowContextMenu = { key, context, x, y };
     for (const item of this.rowContextMenuItems(key)) this.actionFocus[item.id] ||= cx.focus_handle();
     this.focusRowContextMenuStart();
@@ -4511,8 +4559,9 @@ export default class JiraPeek extends View {
     // Prefer the host's elevated panel role. Some themes name only surface or
     // chrome; skip any role that would paint the terminal fill unchanged.
     const surfaceFill = [t.raised, t.surface, t.chrome].find(color => color && color !== t.background) || t.background;
+    const bare = this.isBareSurface();
     const root = this.bindMouseBack(v_flex().id("jira-peek").relative().size_full().min_h(0).min_w(0).overflow_hidden()
-      .bg(compactSurface ? surfaceFill : t.background).text_color(t.foreground).text_size(settings().ui_font_size)
+      .when(!bare, el => el.bg(compactSurface ? surfaceFill : t.background)).text_color(t.foreground).text_size(settings().ui_font_size)
       .when(compactSurface, el => el.border_1().border_color(t.border).rounded(12).shadow_sm())
       .track_focus(this.rootFocus)
       .on_mouse_move((e, cx) => {
@@ -4564,7 +4613,11 @@ export default class JiraPeek extends View {
       .on_key_down((e, cx) => {
         this.keyDown(e, cx, context);
       })
-      .on_mouse_down_out((_e, cx) => cx.notify()))
+      .on_mouse_down("left", (_e, cx) => this.pointerPress(cx))
+      .on_mouse_down_out((_e, cx) => {
+        this.clearSurfaceFocus();
+        cx.notify();
+      }))
       .child(this.renderHeader(t));
 
     const auxiliary = !!(this.helpTopic || this.setup || this.connectionSettings || this.fieldEditor || (this.moreOpen && config));
@@ -4680,7 +4733,7 @@ export default class JiraPeek extends View {
         .size(0).flex_none().overflow_hidden().tab_stop(false)
         .track_focus(this.actionFocus[this.linkedFocusRecovery.control])))
       .when(!compactSurface, el => el
-        .child(h_flex().id("jira-control-hint").flex_none().h(this.footerHeight).min_w(0).px(this.contentInset).gap(8).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(this.secondaryTextSize).text_color(t.muted)
+        .child(h_flex().id("jira-control-hint").flex_none().h(this.footerHeight).min_w(0).px(this.contentInset).gap(8).items_center().when(!bare, el => el.bg(t.chrome).border_t(1).border_color(t.border)).text_size(this.secondaryTextSize).text_color(t.muted)
         .when(!!this.helpTopic && !this.focusCaption, el => el.invisible())
         .child(footerContent)
         .when(!auxiliary, el => el.child(this.button("shortcuts", config ? "? Keys" : "? Help", cx => this.openHelp(cx, true), t, {
@@ -4696,7 +4749,7 @@ export default class JiraPeek extends View {
         // the menu visible but unclickable. The card stops mouse-down so only
         // presses outside it reach the backdrop.
         .child(div().id("jira-header-menu-backdrop").absolute().w_full()
-          .top(this.chromeHeight).left(0).right(0).bottom(0)
+          .top(this.headerHeight).left(0).right(0).bottom(0)
           .on_mouse_down("left", (_e, cx) => { this.closeHeaderMenu(cx, true, true); })
           // A normal right-aligned row is more reliable than an absolute card
           // with a trailing inset: the host collapsed `right` to the leading
@@ -4710,7 +4763,7 @@ export default class JiraPeek extends View {
               .bg(t.popover || t.surface).p(4).gap(2).shadow_md()
             // Short Split cannot fit the compact four-action menu above the
             // shared footer; cap it and keep every row reachable by scrolling.
-            .max_h(Math.max(120, this.height - this.chromeHeight - 12)).overflow_y_scrollbar()
+            .max_h(Math.max(120, this.height - this.headerHeight - 12)).overflow_y_scrollbar()
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
             // Short Split chrome cannot rely on the reader title for its
             // actions, so More carries the issue actions first.
@@ -5126,7 +5179,7 @@ export default class JiraPeek extends View {
       .size(32).min_w(32).min_h(32).p(0).flex_none().justify_center().items_center().rounded(6).tab_stop(false)
       .accessibility_label(label).tooltip(label).cursor_pointer().text_color(copied || active ? t.accent : t.muted)
       .on_mouse_down("left", (_event, cx) => {
-        this.pointerRowAction = true; this.rowPress = key; cx.stop_propagation();
+        this.pointerPress(cx); this.pointerRowAction = true; this.rowPress = key; cx.stop_propagation();
       })
       .on_click((_event, cx) => {
         cx.stop_propagation();
@@ -5293,7 +5346,7 @@ export default class JiraPeek extends View {
     const listVisible = this.issuesExpanded || !this.model.current?.selected;
     // Only Stack and Split reach this budget; both scroll header fields with
     // the reader, so the reader grid never reserves a fixed height here.
-    return this.chromeHeight + this.footerHeight + this.controlRowHeight + 16
+    return this.headerHeight + this.footerHeight + this.controlRowHeight + 16
       + (listVisible ? this.filterHeight + 16 : 0)
       + (this.model.pinned ? Math.ceil(settings().ui_font_size * 1.5) : 0)
       + (this.model.current?.selected ? (listVisible && this.model.rows().includes(this.model.current.selected) ? 12 : this.resultHeaderHeight + 12)
@@ -5315,7 +5368,7 @@ export default class JiraPeek extends View {
       + Math.max(0, children - 1) * 8 + this.railFooterHeight;
   }
   splitRailSpaceAfterChrome() {
-    return this.height - this.chromeHeight - this.footerHeight - this.splitRailChromeHeight();
+    return this.height - this.headerHeight - this.footerHeight - this.splitRailChromeHeight();
   }
   splitListHeightLimit() {
     return Math.max(0, this.splitRailSpaceAfterChrome());
@@ -5708,7 +5761,7 @@ export default class JiraPeek extends View {
           .when(fixed, el => el.on_click((_event, cx) => {
             if (!this.issueContextCurrent(context) || !this.model.rows().includes(key)) return;
             if (this.rowPress === key) { this.rowPress = null; return; }
-            this.handle.focus(); this.select(key, cx, false, false); this.updateSelectedRows(cx);
+            this.handle.focus(); this.select(key, cx, false, false); this.interact("pointer"); this.updateSelectedRows(cx);
           }).on_mouse_down("left", () => { this.pointerRowAction = true; this.rowPress = null; }))
           .when(available && fixed, el => this.attachRowContextMenu(el, key, context))
           .child(h_flex().id(`issue-title-${key || slot.id}`).w_full().h(this.issueIdentityHeight).min_w(0).items_center().line_height(1.4)
@@ -5724,7 +5777,7 @@ export default class JiraPeek extends View {
           .when(available && pinned, el => el.child(Button.new(`row-pin-indicator-${key}`).absolute().right(this.contentInsetFor(this.rowRegionWidth) - 1)
             .top(this.compactChrome ? 2 : 0).size(32)
             .p(0).tab_stop(false).cursor_pointer().accessibility_label(`Unpin issue ${key}`).tooltip(`Unpin issue ${key}`)
-            .on_mouse_down("left", (_event, cx) => { this.pointerRowAction = true; this.rowPress = key; cx.stop_propagation(); })
+            .on_mouse_down("left", (_event, cx) => { this.pointerPress(cx); this.pointerRowAction = true; this.rowPress = key; cx.stop_propagation(); })
             .on_click((_event, cx) => {
               cx.stop_propagation(); this.rowActions.push({ action: "unpin", context, rowKey: key }); this.rowWake?.();
             })
@@ -5749,7 +5802,7 @@ export default class JiraPeek extends View {
           // The native list also reports clicks on controls inside the selected
           // row. Reselecting that row rebuilds it before its action completes.
           if (key === this.model.current?.selected) return;
-          this.handle.focus(); this.select(key, cx, false, false); this.updateSelectedRows(cx);
+          this.handle.focus(); this.select(key, cx, false, false); this.interact("pointer"); this.updateSelectedRows(cx);
         });
       results.child(v_flex().id("jira-compact-results").relative().w_full().min_w(0).flex_none().h(listHeight).min_h(0).overflow_x_hidden()
         // The resting list has no frame at all, so the selected row's accent
@@ -5762,6 +5815,7 @@ export default class JiraPeek extends View {
         .child(v_flex().id("jira-issue-scroll-viewport").relative().w_full().flex_1().min_h(0).overflow_x_hidden()
         .on_mouse_down("left", (e, cx) => {
           this.pointerRowAction = true; this.rowPress = null;
+          this.pointerPress(cx);
           if (e.bounds && e.position.x >= e.bounds.x + e.bounds.width - 10 && this.rowActionOwnsFocus()) {
             this.handle.focus(); cx.notify();
           }
@@ -5769,7 +5823,7 @@ export default class JiraPeek extends View {
         .map(el => this.attachRowViewportContextMenu(el, scrollable, activeKeys, context))
           .child(list)
           .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0()))
-        .when(this.regionChromeVisible() && this.handle.is_focused(), el => el.child(div().id("jira-list-focus-ring")
+        .when(this.regionRingVisible() && this.handle.is_focused(), el => el.child(div().id("jira-list-focus-ring")
           .absolute().inset_0().border_1().border_color(t.accent))));
       // Built here with the list, mounted last on the results surface below.
       if (!split) listGrip = div().id("jira-list-resize").absolute().top(listHeight).left(0).w_full().h(6).cursor_row_resize()
@@ -5785,7 +5839,7 @@ export default class JiraPeek extends View {
             .when(!!this.listResize, item => item.bg(t.accent))
             .when(!this.listResize && !!this.listEdgeHover, item => item.bg(t.accent)))
           .on_mouse_down("left", (e, cx) => {
-            this.interact(); this.model.browse();
+            this.interact("pointer"); this.model.browse();
             this.listResize = { y: e.position.y, start: listHeight, height: listHeight,
               minimum: minimumListRows, moved: false };
             cx.stop_propagation(); cx.notify();
@@ -5873,7 +5927,7 @@ export default class JiraPeek extends View {
         // panel header. An inset hairline separates it without a full-width
         // rule; the accent ring takes over while the reader owns focus. A
         // selected list row already paints its own edge, so it skips the rule.
-        .when(!this.readerFocusVisible() && !rowOwnsActions, el => el.child(div().id("jira-reader-title-divider")
+        .when(!this.readerRingVisible() && !rowOwnsActions, el => el.child(div().id("jira-reader-title-divider")
           .absolute().left(regionInset).right(regionInset).bottom(0).h(1).bg(t.border))));
       if (issueStatus) preview.child(issueStatus);
       const reader = v_flex().id(`reader-${this.epoch}-${this.model.source}-${selected}`).flex_1().min_h(0)
@@ -5885,9 +5939,9 @@ export default class JiraPeek extends View {
         .gap(this.denseSplit ? 6 : READER_GAP)
         .role("pane").accessibility_label(`Issue reader for ${selected}`)
         .track_focus(this.readerHandle).tab_index(0)
-        .border_1().border_color(this.readerFocusVisible() ? t.accent : "#00000000")
+        .border_1().border_color(this.readerRingVisible() ? t.accent : "#00000000")
         .on_click((_e, cx) => {
-          this.interact(); this.model.browse();
+          this.interact("pointer"); this.model.browse();
           if (!this.readerIsFocused()) { this.releaseReaderTextFocus(); this.readerHandle.focus(); }
           cx.notify();
         })

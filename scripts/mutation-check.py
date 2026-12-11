@@ -202,7 +202,7 @@ MUTANTS = [
     {
         "id": "M-23",
         "file": "mods/jira-peek/main.js",
-        "old": ".top(this.chromeHeight).left(0).right(0).bottom(0)",
+        "old": ".top(this.headerHeight).left(0).right(0).bottom(0)",
         "new": ".top(0).left(0).right(0).bottom(0)",
         "test": "tests/view.test.js",
         "expect": "the header menu exposes Clear list without taking filter width",

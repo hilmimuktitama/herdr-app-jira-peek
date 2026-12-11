@@ -42,9 +42,14 @@ boundary pairs are in
 A right block looks like this:
 
 ```json
-{ "id": "jira-peek", "type": "block", "content": { "mod": "jira-peek" },
-  "size": { "px": 360 }, "min": 300, "max": 640 }
+{ "id": "jira-peek", "type": "block",
+  "content": { "mod": "jira-peek" },
+  "size": { "px": 360 }, "min": 300, "max": 640,
+  "focus": { "border": { "width": 1, "color": "accent" } } }
 ```
+
+Set `"props": { "bare": true }` inside `content` for a block beside the stock
+sheet on herdr-app 0.1.19–0.1.21.
 
 Hiding follows the surface: an overlay closes as an overlay, a pane as a pane,
 and a block hides only when a visible sibling survives outside a stack. Escape
@@ -106,12 +111,18 @@ needs the single `import { ..., findNode, ... } from "./sidebar.js"` line,
 `panelIcons && ...` Changes control inside the trailing `.child(h_flex()...)`
 group. The profile is chosen by which anchors match exactly once; if neither
 does, repair refuses and changes nothing.
+On herdr-app 0.1.21, the hidden-tab count opens the stock `sheet-tabs` popup
+from the generated toolbar.
 
 Extra controls, handlers and imports, relative modules and assets, settings,
 credentials and shortcuts are preserved. An existing Peek block is reused with
 its exact ID, props, width and visibility; repair never attaches a second copy.
 If none exists, adding one needs the stock `work-body` row. The block goes
-before `sheet-right-margin` when the row ends with it, otherwise it is appended.
+before `sheet-right-margin` when the row contains it, otherwise it is appended.
+New blocks get a host-painted accent focus border. On the `sheet-tabs` layout
+shipped with herdr-app 0.1.19–0.1.21, the block sits beside `sheet` before the
+right margin and inherits its surface through `props.bare`. This placement
+preserves the sheet's corners.
 The toggle is inserted after Changes. Its pressed state follows the block's
 `hidden` flag and its action is `layout.toggle` with the block's actual ID.
 The toolbar copy must pass Herdr's native checker before repair publishes it.
@@ -130,12 +141,13 @@ A personal clone stays yours and is not updated with stock `tabs` or
 "version": "..."}`. Diagnose prints that origin beside the current `herdr-app`
 version. If the host has moved on, diff the stock `mods/tabs/main.js` against
 your copy and carry over changes deliberately. Repair preserves the personal
-copy and reports the conflict instead of refreshing it. The one exception is a
-generated `tabs-jira-peek` (or `-tabs-jira-peek`) toolbar that is byte-identical
-to what an earlier Jira Peek would have generated from the current stock toolbar:
-repair and attach replace it atomically with the current output and print
-`Updated`. Any other difference, including a stock toolbar that changed since the
-copy was generated, stays a preserved conflict.
+copy and reports the conflict instead of refreshing it. A generated
+`tabs-jira-peek` (or `-tabs-jira-peek`) toolbar is eligible if its bytes match
+what an earlier Jira Peek generated from the current stock toolbar. Repair
+and attach replace it atomically and print `Updated`. An exact match for
+the earlier generated layout is also eligible
+for an atomic update to the new block styling. Any other difference, including
+a stock toolbar that changed since the copy was generated, stays a preserved conflict.
 
 ### Manual integration
 
@@ -195,10 +207,11 @@ Files/Changes in a personal copy.
    {
      "id": "jira-peek",
      "type": "block",
-     "content": { "mod": "jira-peek" },
+     "content": { "mod": "jira-peek", "props": { "bare": true } },
      "size": { "px": 360 },
      "min": 300,
-     "max": 640
+     "max": 640,
+     "focus": { "border": { "width": 1, "color": "accent" } }
    }
    ```
 

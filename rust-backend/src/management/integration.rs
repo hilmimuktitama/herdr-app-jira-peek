@@ -789,6 +789,13 @@ const SHEET_RENDER: &str = "  render(cx) {\n";
 const SHEET_ROOT: &str =
     "    const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();";
 const SHEET_CHANGES: &str = "        .when(panelIcons && enabled.includes(\"changes\"), el => el.child(panelButton(\"changes\", \"Changes\", \"mods/changes/changes.svg\")))\n";
+// The stock 0.1.21 overflow control intentionally opens the bundled sheet-tabs
+// popup. Keep that one call pointing to the stock mod when copying the toolbar.
+const SHEET_OVERFLOW_POPUP: &str = concat!(
+    r#".on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "sheet-tabs", kind: "popup", width: 220,"#,
+    "\n",
+    "          height: Math.min(310, hidden.length * 31 + 10), props: { hidden } }))",
+);
 fn string_literal(raw: &str, quote: u8) -> Result<String> {
     if !raw.contains('\\') {
         return Ok(raw.into());
@@ -1490,6 +1497,7 @@ pub fn plan_attachment(
     if panels.len() > 1 || (panels.is_empty() && bodies.len() != 1) {
         return Err(IntegrationError::InvalidLayout);
     }
+    let mut inserted_panel = false;
     let panel_path = if let Some(path) = panels.first() {
         path.clone()
     } else {
@@ -1510,14 +1518,21 @@ pub fn plan_attachment(
             unreachable!()
         };
         let mut path = bodies[0].clone();
-        let panel = parse_json(br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"content":{"mod":"jira-peek"}}"#)?;
         // Keep the block inside the sheet margins of the 0.1.19+ default layout.
-        let before_margin = children
-            .last()
-            .is_some_and(|c| c.get("id").and_then(Json::string) == Some("sheet-right-margin"));
-        let index = children.len() - usize::from(before_margin);
+        // Give the attached block a host focus border so Herdr owns the block ring,
+        // and opt into the 0.1.19+ bare surface when sitting beside the sheet.
+        let margin = children
+            .iter()
+            .position(|c| c.get("id").and_then(Json::string) == Some("sheet-right-margin"));
+        let panel = parse_json(if margin.is_some() {
+            br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"focus":{"border":{"width":1,"color":"accent"}},"content":{"mod":"jira-peek","props":{"bare":true}}}"#
+        } else {
+            br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"focus":{"border":{"width":1,"color":"accent"}},"content":{"mod":"jira-peek"}}"#
+        })?;
+        let index = margin.unwrap_or(children.len());
         children.insert(index, panel);
         path.push(index);
+        inserted_panel = true;
         path
     };
     let panel = node_at(&source.layout, &panel_path);
@@ -1576,6 +1591,7 @@ pub fn plan_attachment(
         return Err(IntegrationError::ToolbarIdentity);
     }
     source.inputs.insert(keys.clone(), key_snapshot);
+    let source_main = directory.join("main.js");
     let next_command = regex::Regex::new(r"\bnextCommand\b").unwrap();
     for (path, snapshot) in &source.inputs {
         if path == &keys
@@ -1589,7 +1605,11 @@ pub fn plan_attachment(
         if let Some(snapshot) = snapshot {
             let code = std::str::from_utf8(&snapshot.bytes)
                 .map_err(|_| IntegrationError::UnsupportedToolbar)?;
-            let (masked, literals) = toolbar_code(code, true)?;
+            let allowed_popup = (toolbar_name == "sheet-tabs"
+                && path == &source_main
+                && code.matches(SHEET_OVERFLOW_POPUP).count() == 1)
+                .then(|| code.replacen(SHEET_OVERFLOW_POPUP, "", 1));
+            let (masked, literals) = toolbar_code(allowed_popup.as_deref().unwrap_or(code), true)?;
             if literals
                 .iter()
                 .any(|s| mentions_identity(s, &toolbar_name) || s == "nextCommand")
@@ -1601,7 +1621,7 @@ pub fn plan_attachment(
     }
     let main = source
         .inputs
-        .get(&directory.join("main.js"))
+        .get(&source_main)
         .and_then(Option::as_ref)
         .ok_or(IntegrationError::UnsupportedToolbar)?;
     let stock =
@@ -1647,17 +1667,35 @@ pub fn plan_attachment(
             source.inputs[path].as_ref().unwrap().bytes.clone(),
         );
     }
-    files.insert(
-        app_home.join("layouts").join(format!("{name}.json")),
-        json_bytes(&source.layout, true),
-    );
+    let layout_path = app_home.join("layouts").join(format!("{name}.json"));
+    let mut legacy = BTreeMap::from([(target.join("main.js"), older)]);
+    if inserted_panel {
+        let mut previous = source.layout.clone();
+        let (&index, parent) = panel_path.split_last().unwrap();
+        let body = node_mut(&mut previous, parent);
+        let Some(Json::Array(mut children)) = body.get("children").cloned() else {
+            unreachable!()
+        };
+        children.remove(index);
+        let panel = parse_json(
+            br#"{"id":"jira-peek","type":"block","size":{"px":360},"min":300,"max":640,"content":{"mod":"jira-peek"}}"#,
+        )?;
+        // Earlier output inserted before the margin only if it was the last child.
+        let before_margin = children
+            .last()
+            .is_some_and(|c| c.get("id").and_then(Json::string) == Some("sheet-right-margin"));
+        children.insert(children.len() - usize::from(before_margin), panel);
+        body.set("children", Json::Array(children))?;
+        legacy.insert(layout_path.clone(), vec![json_bytes(&previous, true)]);
+    }
+    files.insert(layout_path, json_bytes(&source.layout, true));
     AttachmentPlan::from_parts_with_legacy(
         name,
         app_home.into(),
         files,
         source.inputs,
         BTreeMap::from([(directory.clone(), inventory)]),
-        BTreeMap::from([(target.join("main.js"), older)]),
+        legacy,
         check_conflicts,
     )
 }

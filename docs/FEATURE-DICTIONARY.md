@@ -197,6 +197,7 @@ thresholds. Row budgets, footers, insets and the type ramp live in the code and 
 - Split rail is `clamp(240, 32% of width, 360)`; the reading column caps at 40u.
 - Card keeps a 16px inset and fits 234 x 195 at u=13; its title measure caps at 18u.
 - Guard keeps a 32px title header and a resize hint 12px from the bottom; it fits 220 x 180.
+- Attached Stack and Split blocks with `props.bare` inherit the host sheet surface and use a 32px borderless header and a quiet footer. Internal list and reader rings mark keyboard focus. Pointer interaction keeps the footer hints available. Hiding or leaving the panel clears its focus cues and blurs its native inputs.
 
 - **Guard**: collection count, selected identity, resize hint, and one Set up Jira target when no connection exists.
 - **Card**: one issue with key, status, title, freshness, at most three configured header values, and Open / Copy key / Pin.
@@ -360,7 +361,8 @@ broken. Offline repair changes personal integration files and prints a layout to
 A generated personal toolbar copy that is byte-identical to an earlier generator's output
 (`LEGACY_TOGGLES` in `integration.rs`, built from the current stock toolbar; the first entry is the
 0.21.0 `ui_font_size` toggle, the second the 0.22.0 toggle whose icon path was `mods/jira-peek/icons/peek.svg`) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
-"older generated toolbar; repair updates it". The generated copy also holds `peek.svg`: a missing one is created, an identical one is kept and a differing one is a preserved conflict like any other generated file; a stock toolbar that already has its own `peek.svg` is unsupported (manual integration). If the stock toolbar changed since the copy was made, or the copy has any other edit,
+"older generated integration files". The same exact-match upgrade applies to earlier generated layouts before the host focus border and bare sheet surface were added.
+The generated copy also holds `peek.svg`: a missing one is created, an identical one is kept and a differing one is a preserved conflict like any other generated file; a stock toolbar that already has its own `peek.svg` is unsupported (manual integration). If the stock toolbar changed since the copy was made, or the copy has any other edit,
 nothing matches and it stays a conflict. Rust `manage integration repair` preserves every such conflicting file, changes nothing and returns
 `personal_integration_detected`. The manual guide ships at `mods/jira-peek/docs/PANEL-INTEGRATION.md` with an online fallback.
 
@@ -609,7 +611,8 @@ Pinned by `tests/markdown.test.js`: "issueAsMarkdown follows the configured sect
 The promoted title, Body values, open Details values and comment bodies render as native selectable text. Labels, header-strip
 values, freshness, issue rows, Help/Options/forms and collapsed or Hidden content stay plain. A pointer selection is independent of
 the logical issue selection; starting it pauses Follow and never changes source or issue. Reader shortcuts, Escape/back, the footer
-hint and the single reader focus ring stay active during selection, and Tab adds no text-block stops. Cmd/Ctrl+C copies the visible
+hint stay active during selection, and Tab adds no text-block stops. The reader ring appears on keyboard navigation.
+Cmd/Ctrl+C copies the visible
 selection through the host. With `TextView.on_selection_change`, tracked text on the current issue (not Card or Guard) also shows
 **Copy quote (KEY)** in the reader toast (JP-012). Selection copy is silent and separate from Y, Shift+Y and Copy as Markdown.
 
