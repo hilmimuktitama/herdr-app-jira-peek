@@ -128,7 +128,8 @@
       "updater": "rust",
       "guaranteed": true,
       "tags": [
-        "v0.23.0"
+        "v0.23.0",
+        "v0.23.1"
       ],
       "files": {
         "LICENSE": "manifest.rs inventory(): staged into the bundle",
