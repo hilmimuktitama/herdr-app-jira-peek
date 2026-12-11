@@ -122,6 +122,14 @@ test("statusIsDone shares the done group with statusColor and keeps its preceden
   assert.equal(statusColor("Blocked - in progress", theme), theme.blocked);
 });
 
+test("statusIsDone rejects negated and undisclosed done words", () => {
+  for (const status of ["Undone", "Unresolved", "Disclosed", "Not done", "Not closed", "Unclosed", "Not resolved"])
+    assert.equal(statusIsDone(status), false, status);
+  for (const status of ["Done", "Closed", "Resolved", "Won't do - closed", "Done - on hold"])
+    assert.equal(statusIsDone(status), true, status);
+  assert.equal(statusIsDone("In progress"), false);
+});
+
 test("invalid geometry degrades without throwing", () => {
   assert.equal(presentationMode(NaN, 600), "stack");
   assert.equal(presentationMode(600, Infinity), "stack");

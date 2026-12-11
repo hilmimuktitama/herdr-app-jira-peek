@@ -30,23 +30,45 @@ export function focusedSource(focus, live) {
     ? address : null;
 }
 
+export const MAX_KEY_LENGTH = 512;
+
+// Every path that admits a key from display text shares the parser's bounds, so
+// a synthetic overlong key can never enter a source list and make the native
+// backend reject the whole metadata batch as invalid_request.
+const usableKey = (key, allowed) => key.length <= MAX_KEY_LENGTH &&
+  allowed.has(key.slice(0, key.lastIndexOf("-")));
+
 export function extractKeys(text, projects) {
   const allowed = new Set(projects);
   const matches = String(text).match(/\b[A-Z][A-Z0-9_]*-[0-9]+\b/g) || [];
   const seen = new Set(), keys = [];
   for (let i = matches.length - 1; i >= 0 && keys.length < MAX_KEYS; i--) {
     const key = matches[i];
-    if (allowed.has(key.slice(0, key.lastIndexOf("-"))) && !seen.has(key)) {
+    if (usableKey(key, allowed) && !seen.has(key)) {
       seen.add(key); keys.push(key);
     }
   }
   return keys;
 }
 
+// A configured base is a bare origin: the character guard keeps the stored
+// form simple, and the URL parse proves the host and port are real so a typo
+// such as https://[ or https://a:99999 fails closed before any request. An
+// empty port (https://host:) parses in the URL API but is refused here, as the
+// Rust config and the installed schema refuse it.
+function validBase(base) {
+  if (typeof base !== "string" || !/^https:\/\/[A-Za-z0-9.[\]:-]+$/.test(base) || base.endsWith(":")) return false;
+  try {
+    const url = new URL(base);
+    return url.protocol === "https:" && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname === "/";
+  } catch { return false; }
+}
+
 export function parseIssueKey(base, input, projects) {
-  if (!/^https:\/\/[A-Za-z0-9.[\]:-]+$/.test(base)) return null;
+  if (!validBase(base)) return null;
   const allowed = new Set(projects);
-  const validKey = value => /^[A-Z][A-Z0-9_]*-[0-9]+$/.test(value) &&
+  const validKey = value => value.length <= MAX_KEY_LENGTH && /^[A-Z][A-Z0-9_]*-[0-9]+$/.test(value) &&
     allowed.has(value.slice(0, value.lastIndexOf("-")));
   if (typeof input !== "string") return null;
   const key = input.trim();
@@ -81,7 +103,8 @@ function validBranchName(name) {
 // The caller must pass a key that parseIssueKey already accepted; a malformed
 // key returns null. A summary with no [a-z0-9] returns the key alone.
 export function issueBranchName(key, summary) {
-  if (typeof key !== "string" || !/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) return null;
+  if (typeof key !== "string" || key.length > BRANCH_NAME_MAX ||
+      !/^[A-Z][A-Z0-9_]*-[0-9]+$/.test(key)) return null;
   const words = (typeof summary === "string" ? summary : "").normalize("NFKD").replace(/\p{M}+/gu, "")
     .toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   let name = key;
@@ -96,8 +119,15 @@ export function issueBranchName(key, summary) {
   return validBranchName(name) ? name : validBranchName(key) ? key : null;
 }
 
+const DONE_WORDS = new Set(["done", "closed", "resolved"]);
+const DONE_NEGATIONS = new Set(["not", "never", "no"]);
+
 export function statusIsDone(status) {
-  return /done|closed|resolved/i.test(String(status ?? ""));
+  // Whole alphanumeric/apostrophe tokens only, so Undone, Unclosed and
+  // Disclosed are not the done group. An immediate not/never/no cancels the
+  // next word (Not done), while Won't do - closed and Done - on hold stay done.
+  const words = String(status ?? "").toLowerCase().match(/[a-z0-9']+/g) || [];
+  return words.some((word, index) => DONE_WORDS.has(word) && !DONE_NEGATIONS.has(words[index - 1]));
 }
 
 // Status hues follow the host palette, never a fixed brand colour. Progress is
@@ -178,8 +208,40 @@ export function defaultFieldLayout(config) {
     })) };
 }
 
+// A label is one line of at most 80 UTF-16 units: replace unpaired surrogates
+// with U+FFFD, drop control and bidi marks (including U+061C), fold
+// U+2028/U+2029 to a space, cut on a character boundary, then trim. Cleaning is
+// total and an already clean label changes nothing.
+const wellFormed = value => /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\uD800-\uDFFF])*$/.test(value);
+// The pair alternative runs first, so valid astral characters are preserved.
+const sanitizeSurrogates = value => value.replace(
+  /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g,
+  match => match.length === 2 ? match : "\uFFFD");
+
 export function cleanFieldLabel(label) {
-  return typeof label === "string" ? label.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "").trim().slice(0, 80) : "";
+  if (typeof label !== "string") return "";
+  const cut = sanitizeSurrogates(label)
+    .replace(/[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, "")
+    .replace(/[\u2028\u2029]/g, " ").slice(0, 80);
+  const cleaned = (/[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut).trim();
+  // Trimming cannot expose a high surrogate, but keep the total-function
+  // guarantee if that invariant ever changes.
+  return /[\uD800-\uDBFF]$/.test(cleaned) ? cleaned.slice(0, -1).trim() : cleaned;
+}
+
+const strictFieldLabel = label => wellFormed(label) && cleanFieldLabel(label) === label;
+
+// Older builds stored the output of the previous cleaner: it removed the same
+// controls and bidi/zero-width marks except U+061C, folded no line separators,
+// sanitized no surrogates, and trimmed before an exact 80-unit cut. Migration
+// accepts only what that cleaner could have written. Any leading whitespace
+// (including U+2028/U+2029) and any trailing whitespace outside the 80-unit cut
+// stay rejected, so a hand-edited typo still fails closed.
+const LEGACY_LABEL_STRIP = /[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/;
+function legacyFieldLabel(label) {
+  if (LEGACY_LABEL_STRIP.test(label) || /^\s/.test(label)) return false;
+  // Only the old cut at 80 can leave trailing whitespace, including U+2028/U+2029.
+  return !(/\s$/.test(label) && label.length !== 80);
 }
 
 export function readFieldLayout(serialized, config) {
@@ -198,8 +260,13 @@ export function readFieldLayout(serialized, config) {
 }
 
 // The shared file is deliberately stricter than legacy UI preferences: a typo
-// must not silently replace a working layout with defaults.
-export function parseFieldFile(text) {
+// must not silently replace a working layout with defaults. The on-disk load
+// path may pass migrateLabels so a label written by an older build (U+061C,
+// internal U+2028/U+2029, a trailing cut space or a lone surrogate) is cleaned
+// in memory instead of rejecting the whole file; leading whitespace, ordinary
+// controls and other malformed labels still fail closed, as does every
+// structural rule.
+export function parseFieldFile(text, { migrateLabels = false } = {}) {
   if (text === null) return { version: 1, connections: [] };
   const file = JSON.parse(text);
   const keysOnly = (object, keys) => object && typeof object === "object" && !Array.isArray(object) && Object.keys(object).every(key => keys.includes(key));
@@ -213,7 +280,7 @@ export function parseFieldFile(text) {
   for (const connection of file.connections) {
     if (!keysOnly(connection, ["configDir", "base", "showEmpty", "fields"]) ||
         typeof connection.configDir !== "string" || !connection.configDir.startsWith("/") || /[\x00-\x1f]/.test(connection.configDir) ||
-        typeof connection.base !== "string" || !/^https:\/\/[A-Za-z0-9.[\]:-]+$/.test(connection.base) ||
+        !validBase(connection.base) ||
         (connection.showEmpty !== undefined && typeof connection.showEmpty !== "boolean") ||
         !Array.isArray(connection.fields) || connection.fields.length > MAX_LAYOUT_FIELDS) throw new Error("Invalid connection layout");
     const identity = JSON.stringify([connection.configDir, connection.base]), ids = new Set();
@@ -224,7 +291,9 @@ export function parseFieldFile(text) {
         throw new Error("Comments and Linked Issues cannot be placed in Header. Choose Body, Details or Hidden.");
       if (!keysOnly(field, ["id", "label", "section"]) || !validFieldId(field.id) || ids.has(field.id) ||
           !FIELD_SECTIONS.includes(field.section) || (["comments", "issuelinks"].includes(field.id) && field.section === "header") ||
-          (field.label !== undefined && (typeof field.label !== "string" || field.label.length > 80 || cleanFieldLabel(field.label) !== field.label))) throw new Error("Invalid field entry");
+          (field.label !== undefined && (typeof field.label !== "string" || field.label.length > 80 ||
+            (!strictFieldLabel(field.label) && !(migrateLabels && legacyFieldLabel(field.label)))))) throw new Error("Invalid field entry");
+      if (migrateLabels && field.label !== undefined) field.label = cleanFieldLabel(field.label);
       ids.add(field.id);
     }
   }
@@ -534,7 +603,7 @@ export class PeekModel {
     // last-200 admission window. Never mistake window eviction for absence.
     const allowed = new Set(this.config.projects), baseline = new Set(), present = new Set();
     for (const [key] of text.matchAll(/\b[A-Z][A-Z0-9_]*-[0-9]+\b/g)) {
-      if (!allowed.has(key.slice(0, key.lastIndexOf("-")))) continue;
+      if (!usableKey(key, allowed)) continue;
       if (baseline.size <= MAX_KEYS) baseline.add(key);
       if (s.suppressed.has(key)) present.add(key);
     }
@@ -561,6 +630,14 @@ export class PeekModel {
   merge(keys) {
     const s = this.current;
     if (!s) return false;
+    // Production callers already bound and allowlist their keys, but a raw
+    // merge must still be self-bounded: one overlong synthetic key must never
+    // enter a source and make a later native metadata batch fail as a whole.
+    const bounded = keys.filter(key => typeof key === "string" && key.length <= MAX_KEY_LENGTH);
+    // A non-empty raw list with no admitted key is a complete no-op. It must not
+    // reset the snapshot, move latestObserved or selection, or replay work.
+    if (keys.length && !bounded.length) return false;
+    keys = bounded;
     const snapshot = keys.join("\n");
     if (s.snapshot === snapshot) return false;
     s.snapshot = snapshot;

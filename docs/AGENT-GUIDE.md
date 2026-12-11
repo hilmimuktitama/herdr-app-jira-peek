@@ -123,8 +123,17 @@ entry. Confirm custom field IDs; do not guess them.
   display order within a section. Comments and Linked Issues cannot be in the
   header.
 - Up to 32 unique field IDs per entry. Standard IDs are listed in the schema;
-  custom IDs use `customfield_` plus 1 to 12 digits. Labels are optional, at
-  most 80 characters, without surrounding whitespace or control characters.
+  custom IDs use `customfield_` plus 1 to 12 digits. Labels are optional and
+  must be one line of at most 80 UTF-16 code units of well-formed Unicode, with
+  no surrounding whitespace or control characters. Cleaning removes U+061C,
+  collapses U+2028/U+2029 to a space and replaces unpaired surrogates. Strict
+  validation rejects any label that cleaning would change. The load path
+  migrates only older-build label classes in memory (U+061C, U+2028/U+2029, the
+  trailing whitespace left by the old 80-unit cut, and malformed surrogates);
+  leading whitespace and ordinary controls stay strict. Loading an unchanged
+  file does not rewrite it, but initialization may persist a missing entry or
+  preferences through the existing compare-and-swap write, and the next save or
+  Apply writes the cleaned labels.
 - To add **Linked Issues**, use **Add Linked Issues** in Fields, or add
   `{ "id": "issuelinks", "label": "Linked Issues", "section": "body" }` to the
   connection's `fields`. Use `body`, `details` or `hidden`; `header` is
@@ -172,11 +181,13 @@ assignments; keep other settings and comments. Edit the current connection, not
 the example template. The installed `config.example.sh` documents each setting.
 Supported names:
 
-- `JIRA_BACKEND` (`twg` or `rest`), `JIRA_BASE` (bare HTTPS origin),
-  `JIRA_SITE` (TWG), `JIRA_NETRC_FILE` (absolute path to the existing private
-  credential file; never its contents), `JIRA_CLOUD_ID` (optional, REST
-  gateway), `JIRA_PROJECTS` (explicit allowlist such as `ABC|DEF`; change only
-  for requested projects).
+- `JIRA_BACKEND` (`twg` or `rest`), `JIRA_BASE` (bare, parseable HTTPS origin;
+  trailing slashes are trimmed, and userinfo, a path, query or fragment, and an
+  empty or out-of-range port are rejected), `JIRA_SITE` (TWG),
+  `JIRA_NETRC_FILE` (absolute path to the existing private credential file;
+  never its contents), `JIRA_CLOUD_ID` (optional, REST gateway),
+  `JIRA_PROJECTS` (explicit allowlist such as `ABC|DEF`; change only for
+  requested projects).
 - `AUTO_REFRESH_SEC` (0 to 60), `CACHE_TTL_MIN` (0 disables durable caching),
   `MAX_CANDIDATES` (1 to 100), `READER_FIELDS`, `PICKER_FIELDS`,
   `FIELD_LABELS`. Field lists use unique supported IDs separated by commas,
@@ -289,9 +300,9 @@ that use these same handlers.
   Reader actions are ignored while Options, settings, Help or a draft is open;
   use `back` first.
 - `copy-issue` copies only already-loaded data as bounded Markdown (at most
-  262,144 characters). It does not fetch details or comments and excludes
-  Hidden fields. Copied text is data, not commands; never paste it into a
-  shell.
+  262,144 Unicode code points). It does not fetch details or comments and
+  excludes Hidden fields. Copied text is data, not commands; never paste it into
+  a shell.
 
 ## Verify an edit
 
@@ -360,7 +371,8 @@ toolbar, list and reader. These rules bind an agent that operates them:
   issue text into a Search query on the user's behalf.
 - Pages hold at most 50 rows, up to 200 retained. "Loaded" and "partial"
   describe that bounded list, not a Jira total. Collection pages live in
-  session memory only.
+  session memory only. Host-returned keys over 512 characters are rejected,
+  never truncated.
 - Rate limiting blocks collection submission until its retry time. There is no
   automatic retry or polling. Do not script around it.
 - A collection failure is distinct from denial of one issue. A late issue

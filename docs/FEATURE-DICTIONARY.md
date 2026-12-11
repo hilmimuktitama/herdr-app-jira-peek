@@ -58,8 +58,9 @@ Tests: `tests/model.test.js`, `tests/controller.test.js`, `tests/view.test.js`.
 
 ### JP-001 — Passive screen discovery
 
-Read the focused live terminal through `hc read --lines 0`. Collect uppercase Jira keys from allowlisted projects only; the
-latest visible key is the Follow target. Keep exact machine-qualified identity. Never send terminal input, scroll or move
+Read the focused live terminal through `hc read --lines 0`. Collect uppercase Jira keys from allowlisted projects only, at most 512
+characters each; an overlong token is ignored before settling, retention or a metadata batch, so it cannot invalidate the batch.
+The latest visible key is the Follow target. Keep exact machine-qualified identity. Never send terminal input, scroll or move
 focus because of discovery. Unchanged scans never authenticate or refetch Jira, and the panel is notified only when a scan
 changes its presentation.
 
@@ -72,14 +73,16 @@ Options or disable Scan".
 ### JP-002 — Screen-key settling
 
 A new key needs two observations at least 250ms apart; one scan can schedule one extra confirmation, never a polling loop. History and
-direct lookup bypass settling. Polling can miss short-lived keys, and a stable fragment can still be collected.
+direct lookup bypass settling. Only a key within the 512-character bound becomes a candidate, so an overlong token never settles.
+Polling can miss short-lived keys, and a stable fragment can still be collected.
 
 Pinned by `tests/model.test.js`: "JP-002: a new key settles only on a second observation at least 250ms after the first".
 
 ### JP-003 — Scan screen and Read history
 
 Options offers deliberate screen scanning and up to 200 history lines. History never scrolls or sends input and may be absent on
-alternate screens. Manual scans work when automatic scanning is off; an explicit scan queues behind an in-flight read. Toasts stay
+alternate screens. Both use the 512-character key bound (JP-001); an overlong token is ignored. Manual scans work when automatic
+scanning is off; an explicit scan queues behind an in-flight read. Toasts stay
 short: `Reading history…` (also while queued), `History read.` and `No history available.`
 
 Pinned by `tests/controller.test.js`: "queued History and screen reads serialize without losing the fresh screen".
@@ -159,7 +162,10 @@ path".
 ### JP-009 — Direct issue lookup
 
 This key/URL path belongs to Terminal; remote key discovery uses Search (JP-043). Look up an allowlisted key or HTTPS `/browse/KEY` URL
-on the configured origin, also without a terminal. Reject foreign origins, URL credentials and disallowed projects before any request.
+on the configured origin, also without a terminal. Reject foreign origins, URL credentials, keys longer than 512 characters and
+disallowed projects before any request. The configured base must parse as a bare HTTPS origin: Rust and the JS link parser reject
+userinfo, a path, query or fragment, an unclosed IPv6 literal, and an empty or out-of-range port. Rust `JIRA_BASE` trims trailing
+slashes and accepts the normalized origin, while the stored `fields.json` base is strict and rejects a trailing slash.
 Invalid input keeps the selection. Enter commits an explicitly previewed result; an unknown key needs explicit lookup with Enter.
 
 Pinned by `tests/controller.test.js`: "invalid explicit lookups preserve selection and never request the rejected key".
@@ -204,7 +210,9 @@ Reader. Show the selected issue's identity, title, complete bounded description 
 but never borrows another issue's description. The identity/status/actions row stays fixed; the reader scrolls title, freshness,
 body, configured header fields, then Details, and restores its offset across Options/Help/Fields when the host has
 `ScrollHandle`. Status is a soft chip: a 16% tint of the host theme role behind a dot and a foreground sentence-case label, never a
-hardcoded brand colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue. A muted
+hardcoded brand colour; done-group dots are hollow rings so Done stays distinct from In progress where both are blue. Done matches
+whole `done`, `closed` or `resolved` words with immediate negations: Undone, Unresolved, Disclosed and Not done are not done, while
+Won't do - closed and Done - on hold stay done. A muted
 note above the body says `Shortened.` or `Partly shown.` (unsupported content wins; one note, never both). A selection outside the
 filter paints only `Outside filter` (or `No matches`) and **Clear filter**. With a list but no selection, a Paused reader says
 `Paused` and `Select an issue or press F.`; collections and Following say `Select an issue`.
@@ -233,7 +241,8 @@ Reader disclosures use flush rows: label and expanded content share the reader g
 Comments, Linked Issues or the header-field grid). A shortcut hint is a subtly raised boxed keycap (`C`, `D`; `L` for Linked
 Issues). Details is the reader's last section, after the body and header-field grid; it shows configured secondary fields only
 (the fetch time lives once, under the title, and Details adds no second row or gap), and Comments shows discussion with a
-20px author-initial badge and a bottom hairline between entries.
+20px author-initial badge and a bottom hairline between entries. Comment author display names use the single-line projection,
+so U+2028/U+2029 collapse to a space.
 A partial Comments list adds one muted line: `More in Jira.`, or `M comments in Jira.` when none loaded. Both pause Follow, survive a same-issue
 refresh, and reset for another issue or source. C/D/L respect visibility and placement and reveal and focus the disclosure on
 capable hosts. The description stays readable while comments load, are empty or fail. Linked Issues (JP-024) starts open and
@@ -244,7 +253,8 @@ focus wrapper".
 
 ### JP-012 — Copy, Open in Jira and feedback
 
-Click the issue key to open it; Y copies it and Shift+Y copies its link. B (also Copy branch name in the row menu, the compact header More menu and the palette command `copy-branch`) copies `KEY-summary-slug` from the row summary alone, so it works before details load. `issueBranchName` in the model builds it: the allowlisted key as Jira returns it, then the summary folded with Unicode NFKD, combining marks dropped, lowercased and cut to `[a-z0-9]` words joined by hyphens, with the whole name at most 60 characters, cut at a word (a single longer first word is hard cut). A summary with no usable text yields the key alone, and the result always passes `git check-ref-format`. The row-menu and More entries show the host's stock `mods/workspace-chrome/git-branch.svg` when `readTextFile`/`appHome` can read it (probed once at init, never during render) and the copy icon otherwise; the bundle ships no branch icon, because an installed updater accepts only the `mods/jira-peek` file set compiled into it. It adds no hover glyph, never sends terminal input and follows the same lease, allowlist, filtered-out, stale-row and Card/Guard rules as Y. Open in Jira and Cmd/Ctrl+Enter open the
+Click the issue key to open it; Y copies it and Shift+Y copies its link. B (also Copy branch name in the row menu, the compact header More menu and the palette command `copy-branch`) copies `KEY-summary-slug` from the row summary alone, so it works before details load. `issueBranchName` in the model builds it: the allowlisted key as Jira returns it, then the summary folded with Unicode NFKD, combining marks dropped, lowercased and cut to `[a-z0-9]` words joined by hyphens, with the whole name at most 60 characters, cut at a word (a single longer first word is hard cut). A summary with no usable text yields the key alone, and the result always passes `git check-ref-format`.
+The 60-character cap is a hard limit: a key that already exceeds it yields no branch name, never a truncated key. The row-menu and More entries show the host's stock `mods/workspace-chrome/git-branch.svg` when `readTextFile`/`appHome` can read it (probed once at init, never during render) and the copy icon otherwise; the bundle ships no branch icon, because an installed updater accepts only the `mods/jira-peek` file set compiled into it. It adds no hover glyph, never sends terminal input and follows the same lease, allowlist, filtered-out, stale-row and Card/Guard rules as Y. Open in Jira and Cmd/Ctrl+Enter open the
 actionable viewed issue through a link validated against the configured origin. Actions target the viewed issue during a
 pin detour. Held browser chords never open repeated tabs.
 
@@ -416,12 +426,14 @@ Pinned by `tests/bridge_test.py`: `test_preview_fields_no_longer_add_requests_or
 One connection-wide layout controls Header, Body, Details and Hidden placement, order, labels and Show empty fields (standard and
 known custom IDs, up to 32 unique fields; comments cannot occupy Header; no site field catalog discovery). Apply saves; Back/Escape
 discards; Reset restores configured defaults in the draft. Zero/false values, custom labels and explicit placement are preserved,
-and layout changes never edit Jira screens. `issuelinks` (Linked Issues) is
+and layout changes never edit Jira screens. A label is one line of at most 80 UTF-16 code units: cleaning removes control and bidi
+characters (including U+061C), collapses U+2028/U+2029 to a space, trims surrounding whitespace and keeps well-formed Unicode, so
+cleaning an already clean label changes nothing. `issuelinks` (Linked Issues) is
 optional: Add/Find near the top of Fields adds one draft entry at the end of Body or focuses the existing entry. Header is rejected
 for it, with an explanation, and the last valid layout stays. Fields has no intro sentence; the first control is Add/Find Linked Issues. Each draft field renders in a surface card with a
 monospace field ID and bordered placement controls.
 
-Linked Issues groups relationships by type identity and direction, in Jira's label and first-seen order. Each row has an eligible key button, a status (the shared 7px role dot, hollow for Done, beside a muted label; no chip, because link rows are dense) and a selectable summary; out-of-project keys stay text with an explanation. Keys open Jira from the configured origin, never follow embedded URLs, and never change the parent's selection, filter, pin or unread state; parent, source, connection and relationship are revalidated first. Stock herdr-app 0.1.15 does not forward the script Accordion trigger label/focus handle, so use named keyboard-operable Buttons and do not claim a native expanded-state attribute. Expanding never fetches, and Escape closes the disclosure before Details.
+Linked Issues groups relationships by type identity and direction, in Jira's label and first-seen order. Each row has an eligible key button, a status (the shared 7px role dot, hollow for Done under the JP-010 rule, beside a muted label; no chip, because link rows are dense) and a selectable summary; out-of-project keys stay text with an explanation. Keys open Jira from the configured origin, never follow embedded URLs, and never change the parent's selection, filter, pin or unread state; parent, source, connection and relationship are revalidated first. Stock herdr-app 0.1.15 does not forward the script Accordion trigger label/focus handle, so use named keyboard-operable Buttons and do not claim a native expanded-state attribute. Expanding never fetches, and Escape closes the disclosure before Details.
 
 Missing or null data is unavailable; an explicit empty array is empty. Counts are retained relationships, not Jira totals. Copy is terse: the header reads `Linked Issues (N)`, or `(N+)` when
 shortened with a "More links in Jira." note; more than 5 rows show one `Show all N` button; empty data reads "No linked issues"; unavailable data shows a plain `Linked Issues` header (no count) and `Unavailable` (the bridge and Markdown copy use the same word); dropped records add `Some links hidden.`. Never
@@ -442,8 +454,14 @@ Pinned by `tests/field-layout.test.js`: "Linked Issues has shared placement vali
 ### JP-025 — Shared agent configuration and safe reload
 
 UI and agents share the versioned `data/jira-peek/fields.json`. Field entries use exact connection identity; root preferences are
-shared across panels. Validate complete edits, keep the last valid state, preserve other connections, and reject stale concurrent
-UI writes. Failed saves keep drafts. Migrate legacy preferences without losing layouts. A retired `highlightSource` boolean stays
+shared across panels. A stored connection `base` follows the parseable HTTPS origin rule in JP-009 and rejects a trailing slash;
+`JIRA_BASE` normalization is separate. Strict validation of a new file rejects a label that is not already clean: at most 80 UTF-16
+code units, well-formed Unicode, no surrounding whitespace or control characters, U+061C removed, and U+2028/U+2029 folded to a
+space. The on-disk load path migrates only older-build label classes in memory: U+061C, U+2028/U+2029, trailing whitespace left by
+the old 80-unit cut, and malformed surrogates. Leading whitespace and ordinary C0/C1 controls stay strict, and every other invalid
+entry is still rejected. Loading an unchanged existing file does not rewrite it; normal initialization can persist a missing
+connection entry or preferences through the existing compare-and-swap write, and the next save or Apply persists cleaned labels.
+Validate complete edits, keep the last valid state, preserve other connections, and reject stale concurrent UI writes. Failed saves keep drafts. Migrate legacy preferences without losing layouts. A retired `highlightSource` boolean stays
 accepted and inert; new saves omit it. Label and order edits reuse loaded data; requested-field changes invalidate affected
 requests and reload. Updates preserve the file ([agent contract](AGENT-GUIDE.md)).
 
@@ -552,8 +570,9 @@ Pinned by `tests/controller.test.js`: "issue permission denial retires only that
 
 Render bounded plain text from supported Jira rich text, keeping paragraph, list and container structure and table column labels.
 Omit fetched images and active embedded links; mark unsupported or shortened content. Character caps live in
-[SECURITY.md](../SECURITY.md) and `rust-backend/src/projection.rs`. Batch metadata and issue details share one picker projection
-(privacy filtering and bounds). Use Open in Jira for full content. Never replace the complete bounded description with a short
+[SECURITY.md](../SECURITY.md) and `rust-backend/src/projection.rs`. The Rust projection strips U+061C and collapses
+U+2028/U+2029 only in single-line values, so multi-line bodies keep their line structure. Batch metadata and issue details share one
+picker projection (privacy filtering and bounds). Use Open in Jira for full content. Never replace the complete bounded description with a short
 preview helper. The reader shows this text as proportional prose (JP-042).
 
 Pinned by `tests/bridge_test.py`: `test_batch_and_detail_picker_projections_share_bounds_and_private_object_rules`.
@@ -579,8 +598,9 @@ Options → **Copy as Markdown** and the `copy-issue` command copy the viewed is
 and URL, fetch time when known, Header fields, Body sections, a Details block when configured and non-empty (even if closed), and
 configured comments. Hidden fields and empty non-comment values are excluded. Loaded comments are included without opening the disclosure; other comment states get an honest note. Copy
 never starts a Jira request or comment load. The output is an unescaped Markdown wrapper around the plain-text projection, so a
-downstream renderer or agent can interpret Markdown, HTML or instructions; Peek never renders it. The payload has a hard cap with
-one truncation marker. **M** and the More menu share the action. Paste rendering and screen-reader behavior remain manual release checks.
+downstream renderer or agent can interpret Markdown, HTML or instructions; Peek never renders it. The payload has a hard cap counted
+in Unicode code points, with one truncation marker, and truncation never splits a character. **M** and the More menu share the
+action. Paste rendering and screen-reader behavior remain manual release checks.
 
 Pinned by `tests/markdown.test.js`: "issueAsMarkdown follows the configured sections and produces stable Markdown".
 
@@ -724,7 +744,8 @@ My work and Search own separate collection models, with no terminal address and 
 unresolved assigned issues on first deliberate entry. Search keeps its draft apart from the submitted phrase or key. REST enhanced search uses generated JQL intersected with configured projects and validates every returned key (JP-022, JP-035).
 TWG reports unsupported discovery and keeps direct reading. No raw JQL, boards or related navigation.
 
-Collections keep at most 200 unique keys in stable arrival order (page size: `rust-backend/src/discovery.rs`). Load more uses bounded opaque tokens; the UI reports a partial limit at a ceiling and never a fabricated total. Empty, loading, canceled, failed/stale, permission-denied, rate-limited and unsupported states stay distinct, and a collection permission failure never revokes all issues. Older cached detail responses never overwrite newer collection metadata. Search has no disk cache and no automatic refresh/retry. A late rate limit survives source/query cancellation and blocks queued collections; it never revives canceled results, expiry needs an explicit retry, and old epochs cannot impose a cooldown (`rust-backend/src/transport.rs` clamps Retry-After).
+Collections keep at most 200 unique keys in stable arrival order (page size: `rust-backend/src/discovery.rs`). Host-returned keys
+share the 512-character bound (JP-001) and are rejected, never truncated, before they enter a page. Load more uses bounded opaque tokens; the UI reports a partial limit at a ceiling and never a fabricated total. Empty, loading, canceled, failed/stale, permission-denied, rate-limited and unsupported states stay distinct, and a collection permission failure never revokes all issues. Older cached detail responses never overwrite newer collection metadata. Search has no disk cache and no automatic refresh/retry. A late rate limit survives source/query cancellation and blocks queued collections; it never revives canceled results, expiry needs an explicit retry, and old epochs cannot impose a cooldown (`rust-backend/src/transport.rs` clamps Retry-After).
 
 Pinned by `tests/discovery.test.js`: "pagination deduplicates stable order and caps retention at 200". `tests/controller.test.js`: "late collection rate limits throttle queued work across sources and cancellation".
 

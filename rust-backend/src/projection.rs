@@ -14,7 +14,7 @@ fn text(v: &Value) -> String {
     }
 }
 pub fn clean(s: &str) -> String {
-    s.replace("\r\n","\n").replace('\r',"\n").chars().filter(|c|!matches!(*c,'\u{0}'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{7f}'..='\u{9f}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')).collect()
+    s.replace("\r\n","\n").replace('\r',"\n").chars().filter(|c|!matches!(*c,'\u{0}'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{61c}'|'\u{7f}'..='\u{9f}'|'\u{200b}'..='\u{200f}'|'\u{202a}'..='\u{202e}'|'\u{2060}'..='\u{206f}'|'\u{feff}')).collect()
 }
 fn string(v: &Value) -> String {
     clean(v.as_str().unwrap_or(""))
@@ -23,7 +23,7 @@ fn line(s: &str) -> String {
     let mut result = String::new();
     let mut space = false;
     for c in s.replace("\r\n", "\n").replace('\r', "\n").chars() {
-        if matches!(c, '\n' | '\t') {
+        if matches!(c, '\n' | '\t' | '\u{2028}' | '\u{2029}') {
             if !space {
                 result.push(' ')
             }
@@ -513,7 +513,7 @@ pub fn issue(v: &Value, c: &Config) -> Value {
         len(&description) > 100000 || comments.len() > 100 || reported > comments.len() as f64;
     let mut unsupported_content = has("description") && unsupported(raw(v, "description"));
     let mut remaining = 1000000;
-    let projected:Vec<_>=comments.iter().take(100).map(|x|{let s=body(&x["body"]);let size=len(&s).min(20000).min(remaining);remaining-=size;truncated|=len(&s)>size;unsupported_content|=unsupported(&x["body"]);let author=if x["author"].is_object(){&x["author"]["displayName"]}else{&x["author"]};json!({"author":cut(&if author.is_null()||*author==false{"Unknown author".into()}else{string(author)},256),"created":cut(&string(&x["created"]),128),"body":cut(&s,size)})}).collect();
+    let projected:Vec<_>=comments.iter().take(100).map(|x|{let s=body(&x["body"]);let size=len(&s).min(20000).min(remaining);remaining-=size;truncated|=len(&s)>size;unsupported_content|=unsupported(&x["body"]);let author=if x["author"].is_object(){&x["author"]["displayName"]}else{&x["author"]};json!({"author":cut(&if author.is_null()||*author==false{"Unknown author".into()}else{line(author.as_str().unwrap_or(""))},256),"created":cut(&string(&x["created"]),128),"body":cut(&s,size)})}).collect();
     let metadata:Vec<_>=selected.iter().filter(|id|!matches!(id.as_str(),"key"|"summary"|"description"|"comments"|"link")).map(|id|{let value=reader(v,id);let linked=if id=="issuelinks"{links(raw(v,id))}else{Value::Null};let short=len(&value)>20000||linked["truncated"]==true;truncated|=short;let mut m=json!({"id":id,"label":cut(&clean(&label(id,c.get("FIELD_LABELS"))),256),"value":cut(&value,20000),"truncated":short,"unsupportedContent":raw(v,id)["type"]=="doc"&&unsupported(raw(v,id))});if id=="issuelinks"{m["links"]=linked}m}).collect();
     for id in csv(&format!("summary,status,{}", c.get("PICKER_FIELDS"))) {
         truncated |= len(&app(v, &id)) > 4096;

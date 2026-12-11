@@ -7,7 +7,7 @@
     "version",
     "connections"
   ],
-  "$comment": "Native validation also rejects duplicate connection identities, repeated field IDs, and labels containing control characters or surrounding whitespace.",
+  "$comment": "Native validation also rejects duplicate connection identities, repeated field IDs, and, under strict validation, labels that are not already clean (control characters, bidi and zero-width marks, line separators, or surrounding whitespace). The on-disk load path may migrate an old label in memory.",
   "properties": {
     "$schema": {
       "type": "string"
@@ -56,8 +56,10 @@
         },
         "base": {
           "type": "string",
-          "pattern": "^https:\\/\\/[A-Za-z0-9.[\\]:-]+$",
-          "description": "Exact Jira origin used by this connection."
+          "format": "uri",
+          "pattern": "^https://(?:\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(?::0*(?:[0-9]{1,4}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
+          "description": "Exact Jira origin used by this connection.",
+          "$comment": "Native validation is authoritative: the base must parse as a bare https origin with no userinfo, query, hash or path. Host spelling follows native validation: letters, digits, dots and hyphens in any position, or a bracketed IPv6 literal. A port may carry leading zeros when its numeric value is 0 to 65535. This pattern rejects an unclosed or empty bracket, a non-numeric or empty port, and a port above 65535. It is a schema-level approximation: it accepts dotted numeric hosts that native URL parsing rejects as invalid IPv4, and it does not validate the contents of a bracketed literal. The format keyword is an annotation unless the validator asserts it."
         },
         "showEmpty": {
           "type": "boolean",
@@ -114,7 +116,8 @@
         },
         "label": {
           "type": "string",
-          "maxLength": 80
+          "maxLength": 80,
+          "$comment": "Native parsing is authoritative. A saved label is at most 80 UTF-16 units (this keyword counts code points, so an astral label can pass here and still be rejected natively) and well-formed Unicode with no unpaired surrogate. Strict validation also requires the label to equal its cleaned form: no control characters, U+061C or other bidi and zero-width marks, no BOM, no U+2028/U+2029 line separators (the cleaner folds them to a space), and no surrounding whitespace. The on-disk load path may migrate an old label in memory instead of rejecting the file. No pattern here can express this without rejecting legitimate Unicode."
         },
         "section": {
           "enum": [

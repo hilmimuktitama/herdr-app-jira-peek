@@ -210,10 +210,10 @@ class BridgeTests(unittest.TestCase):
                 path = self.config / "config.sh"
                 with path.open("a") as stream:
                     stream.write("PICKER_FIELDS='customfield_10016,customfield_10017,customfield_10018'\n")
-                fields = {"summary": "Fictional " + "x" * 5000, "status": {"name": "Open"},
+                fields = {"summary": "Fictional\u061c " + "x" * 5000, "status": {"name": "Open"},
                           "customfield_10016": "x" * 25000,
                           "customfield_10017": {"id": "PRIVATE_METADATA_SENTINEL"},
-                          "customfield_10018": "Visible\u202e text"}
+                          "customfield_10018": "Visible\u202e\u061c text"}
                 (self.root / "override.json").write_text(json.dumps({"key": "ABC-1", "fields": fields}))
                 context = self.connect()
                 row = self.call("metadata", context, "ABC-1")["rows"][0]
@@ -222,6 +222,7 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(row["status"], issue["status"])
                 self.assertEqual(row["values"], issue["values"])
                 self.assertEqual(row["values"], ["x" * 4096, "", "Visible text"])
+                self.assertNotIn("\u061c", json.dumps([row, issue], ensure_ascii=False))
 
     def test_native_reads_leave_obsolete_viewer_state_untouched(self):
         self.connect()
@@ -481,6 +482,28 @@ class BridgeTests(unittest.TestCase):
         self.call("issue", context, "ABC-1", "refresh")
         self.assertEqual(len(self.requests()), 2)
 
+    def test_line_separators_collapse_in_single_line_picker_output(self):
+        self.env["APP_TEST_SUMMARY"] = "Fictional\u2028catalog\u2029filters"
+        context = self.connect()
+        issue = self.call("issue", context, "ABC-1")["issue"]
+        row = self.call("metadata", context, "ABC-1")["rows"][0]
+        self.assertEqual(issue["summary"], "Fictional catalog filters")
+        self.assertEqual(issue["values"][1], "Fictional catalog filters")
+        self.assertEqual(row["summary"], "Fictional catalog filters")
+        self.assertEqual(row["values"][1], "Fictional catalog filters")
+        text = json.dumps([issue, row], ensure_ascii=False)
+        self.assertNotIn("\u2028", text)
+        self.assertNotIn("\u2029", text)
+
+    def test_comment_author_is_single_line_while_body_keeps_line_separators(self):
+        body = {"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"First\u2028second"}]}]}
+        (self.root / "override.json").write_text(json.dumps({"key": "ABC-1", "comments": [
+            {"author": {"displayName": "Sam\u2028\u2029Sample"},
+             "created": "2026-10-31T10:00:00Z", "body": body}]}))
+        comment = self.call("issue", self.connect(), "ABC-1")["issue"]["comments"][0]
+        self.assertEqual(comment["author"], "Sam Sample")
+        self.assertIn("First\u2028second", comment["body"])
+
     def test_metadata_is_capped_and_only_requested_keys_return(self):
         context = self.connect()
         result = self.call("metadata", context, "ABC-1", "ABC-2")
@@ -488,6 +511,20 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(result["rows"][0]["summary"], "Fictional catalog filters")
         self.assertFalse(self.call("metadata", context, *[f"ABC-{i}" for i in range(21)])["ok"])
         self.assertEqual(len(self.requests()), 1)
+
+    def test_config_base_requires_a_parseable_bare_https_origin(self):
+        context = self.connect()
+        before = len(self.requests())
+        for base in ("https://jira.example.test:65536", "https://jira.example.test:99999",
+                     "https://user@jira.example.test", "https://jira.example.test/path",
+                     "https://[2001:db8::1"):
+            self.write_config(f"JIRA_BASE='{base}'\n")
+            self.assertEqual(self.call("config")["error"], "connection_failed")
+        self.assertEqual(len(self.requests()), before)
+        self.write_config("JIRA_BASE='https://[2001:db8::1]:65535'\n")
+        result = self.call("config")
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["base"], "https://[2001:db8::1]:65535")
 
     def test_config_exposes_field_ids_and_configured_labels(self):
         fields = self.call("config")["fields"]
@@ -704,6 +741,17 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(self.call("issue", context, key)["error"], "invalid_request")
         self.assertEqual(self.requests(), [])
 
+    def test_overlong_matching_issue_keys_are_rejected_not_truncated(self):
+        self.use_rest()
+        context = self.connect()
+        overlong = "ABC-" + "1" * 509
+        self.assertEqual(len(overlong), 513)
+        before = len(self.rest_requests())
+        self.assertEqual(self.call("issue", context, overlong)["error"], "invalid_request")
+        self.assertEqual(len(self.rest_requests()), before)
+        self.fixture.hook = lambda call: (200, {"issues": [{"key": overlong, "fields": {}}], "isLast": True})
+        self.assertEqual(self.call("discover", context, "mine", "", "")["error"], "invalid_request")
+
     def test_stamp_is_local_only_and_config_drift_invalidates_requests(self):
         context = self.connect()
         before = (self.root / "calls").read_text()
@@ -893,7 +941,7 @@ class BridgeTests(unittest.TestCase):
                         node("table", node("tableRow", node("tableHeader", node("paragraph", text("Name"))),
                                            node("tableCell", node("paragraph", text("Value"))))),
                         node("unknownExtension", text("PRIVATE_METADATA_SENTINEL")),
-                        node("paragraph", text("Visible\u001b\u202e\u2066\u200b")),
+                        node("paragraph", text("Visible\u001b\u061c\u202e\u2066\u200b")),
                         {"type":"mention", "attrs":{"id":"PRIVATE_METADATA_SENTINEL", "text":"@Sample"}})
         (self.root / "override.json").write_text(json.dumps({"key":"ABC-1", "description":document,
             "customfield_10016":{"id":"PRIVATE_METADATA_SENTINEL"},
@@ -901,7 +949,7 @@ class BridgeTests(unittest.TestCase):
         issue = self.call("issue", self.connect(), "ABC-1")["issue"]
         for fragment in ("Plan\n────────", "1. First\n2. Second", "    one\n    two", "│ Quote", "Name  │  Value", "@Sample"):
             self.assertIn(fragment, issue["description"])
-        for control in ("\u001b", "\u202e", "\u2066", "\u200b"):
+        for control in ("\u001b", "\u061c", "\u202e", "\u2066", "\u200b"):
             self.assertNotIn(control, json.dumps(issue, ensure_ascii=False))
         self.assertNotIn("untrusted.example", json.dumps(issue))
         self.assertEqual(issue["commentsTotal"], 7)

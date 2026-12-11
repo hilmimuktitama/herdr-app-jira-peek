@@ -91,12 +91,14 @@ hits, rather than proof of current Jira state. See
 
 Click **Issues**, type to filter loaded metadata, then press Enter to read. The
 field leads with a search glyph and shows a boxed `/` keycap while empty and idle.
-You can also enter an allowlisted key or same-site Jira browse URL. When
-Terminal has no detected keys yet, an inline **Scan screen** button appears in
-the empty list when terminal scanning is available.
+You can also enter an allowlisted issue key of at most 512 characters, or a
+same-site Jira browse URL. When Terminal has no detected keys yet, an inline
+**Scan screen** button appears in the empty list when terminal scanning is
+available.
 
 Rows and the reader show status as a small colour dot plus a muted label such as
-**In progress**. A Done-group status (done, closed, resolved) is a hollow ring.
+**In progress**. A Done-group status — done, closed or resolved as whole words,
+so Undone and Not done are not done — is a hollow ring.
 Each full row adds a quiet assignee · updated line under the summary.
 In Stack, the selected row keeps its Copy/Pin buttons visible while unselected
 rows show them on hover; **right-click** any visible row in Stack or Split for a
@@ -149,7 +151,8 @@ Palette) copies a git branch name such as `ABC-123-fix-login-redirect`: the key,
 then the summary in lowercase letters and digits joined by hyphens, at most 60
 characters, cut at a word. It needs only the row summary, so it works before
 details load, and falls back to the key alone when the summary has no letters or
-digits. Drag over reader text and use **Cmd+C /
+digits. A key longer than 60 characters yields no branch name rather than a
+shortened key. Drag over reader text and use **Cmd+C /
 Ctrl+C** to copy a selection; on capable hosts, selecting reader text also offers
 a **Copy quote (KEY)** button in the reader toast to copy a Markdown blockquote
 (`> ...` + `(KEY)`). **M**, the header `...` **More** menu, and **Options →
@@ -185,7 +188,13 @@ Peek does not install or endorse these tools. Check each one before you use it.
 
 **Options → Fields** lets you order, label, show, or hide fields in Header, Body,
 or Details. **Apply** saves a layout per connection; Back/Escape discards the
-draft. It changes Peek's presentation, not Jira.
+draft. Labels are optional, one line, at most 80 UTF-16 code units, without
+surrounding whitespace or control characters. When the file loads, only older
+labels with U+061C, U+2028/U+2029, trailing whitespace left by the old 80-unit
+cut, or malformed surrogates are cleaned in memory; leading whitespace and
+ordinary control characters still fail. Loading an unchanged file does not
+rewrite it, though initialization may save a missing entry or preferences;
+**Apply** saves cleaned labels. It changes Peek's presentation, not Jira.
 
 Choose **Add Linked Issues** for grouped relationships, clickable Jira keys and
 embedded summary/status. Its disclosure uses the same chevrons as

@@ -59,6 +59,23 @@ pub fn csv(s: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+// The stored base must stay a bare HTTPS origin. The character guard keeps the
+// accepted spelling narrow; the URL parse proves the host and port are real, so
+// a typo such as https://a:99999 fails closed before any request.
+fn valid_base(base: &str) -> bool {
+    matches(
+        r"^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]+)?$",
+        base,
+    ) && url::Url::parse(base).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.path() == "/"
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
 #[derive(Clone)]
 pub struct Config {
     pub v: HashMap<String, String>,
@@ -140,13 +157,12 @@ impl Config {
             *b = b.trim_end_matches('/').into();
         }
         let c = Self { v };
-        let valid = matches(
-            r"^https://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]+)?$",
-            c.get("JIRA_BASE"),
-        ) && matches(
-            r"^[A-Z][A-Z0-9_]*(\|[A-Z][A-Z0-9_]*)*$",
-            c.get("JIRA_PROJECTS"),
-        ) && matches!(c.get("JIRA_BACKEND"), "twg" | "rest")
+        let valid = valid_base(c.get("JIRA_BASE"))
+            && matches(
+                r"^[A-Z][A-Z0-9_]*(\|[A-Z][A-Z0-9_]*)*$",
+                c.get("JIRA_PROJECTS"),
+            )
+            && matches!(c.get("JIRA_BACKEND"), "twg" | "rest")
             && !c.get("CACHE_TTL_MIN").is_empty()
             && c.get("CACHE_TTL_MIN").bytes().all(|b| b.is_ascii_digit())
             && c.get("CACHE_TTL_MIN").parse::<u64>().is_ok()
@@ -190,11 +206,12 @@ impl Config {
         Ok(c)
     }
     pub fn key(&self, key: &str) -> bool {
-        key.rsplit_once('-').is_some_and(|(p, n)| {
-            self.get("JIRA_PROJECTS").split('|').any(|x| x == p)
-                && !n.is_empty()
-                && n.bytes().all(|b| b.is_ascii_digit())
-        })
+        key.len() <= 512
+            && key.rsplit_once('-').is_some_and(|(p, n)| {
+                self.get("JIRA_PROJECTS").split('|').any(|x| x == p)
+                    && !n.is_empty()
+                    && n.bytes().all(|b| b.is_ascii_digit())
+            })
     }
     pub fn detail(&self) -> String {
         csv(&format!(
@@ -266,5 +283,52 @@ mod tests {
             b"JIRA_BASE='https://jira.example.test'\nJIRA_SITE='demo'\nJIRA_PROJECTS='ABC'\nCOLOR_THEME='neon'\n",
         );
         assert!(bad_theme.is_err());
+    }
+    #[test]
+    fn base_requires_a_parseable_bare_https_origin() {
+        let load = |base: &str| {
+            Config::load(
+                format!("JIRA_BASE='{base}'\nJIRA_SITE='demo'\nJIRA_PROJECTS='ABC'\n").as_bytes(),
+            )
+        };
+        assert!(load("https://jira.example.test").is_ok());
+        assert!(load("https://jira.example.test:443").is_ok());
+        assert!(load("https://jira.example.test:65535").is_ok());
+        assert!(load("https://[2001:db8::1]").is_ok());
+        assert!(load("https://[2001:db8::1]:8443").is_ok());
+        assert_eq!(
+            load("https://Jira.Example.Test:65535")
+                .unwrap()
+                .get("JIRA_BASE"),
+            "https://Jira.Example.Test:65535"
+        );
+        for base in [
+            "https://jira.example.test:65536",
+            "https://jira.example.test:99999",
+            "https://[2001:db8::1",
+            "https://[2001:db8:::1]",
+            "https://user@jira.example.test",
+            "https://user:secret@jira.example.test",
+            "https://jira.example.test/path",
+            "https://jira.example.test?query=1",
+            "https://jira.example.test#fragment",
+            "http://jira.example.test",
+        ] {
+            assert!(load(base).is_err(), "{base} must be rejected");
+        }
+    }
+    #[test]
+    fn key_accepts_512_chars_and_rejects_longer_identities_without_truncating() {
+        let c = Config::load(
+            b"JIRA_BASE='https://jira.example.test'\nJIRA_SITE='demo'\nJIRA_PROJECTS='ABC'\n",
+        )
+        .unwrap();
+        let boundary = format!("ABC-{}", "1".repeat(508));
+        assert_eq!(boundary.len(), 512);
+        assert!(c.key(&boundary));
+        let overlong = format!("ABC-{}", "1".repeat(509));
+        assert_eq!(overlong.len(), 513);
+        assert!(!c.key(&overlong));
+        assert!(!c.key(&format!("{}ABC-1", "x".repeat(512))));
     }
 }

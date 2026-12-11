@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- Unicode and validation fixes:
+  - Field labels stay one line: U+061C and other bidi and zero-width marks are
+    removed, U+2028/U+2029 become a space, unpaired surrogates become U+FFFD,
+    and a label is capped at 80 UTF-16 code units. Strict `fields.json`
+    validation still rejects a stored label that cleaning would change. On
+    load, only the older-build label classes (U+061C, U+2028/U+2029,
+    trailing whitespace left by the old 80-unit cut, and malformed surrogates)
+    are migrated in memory; leading whitespace and ordinary controls stay
+    strict, and every other invalid entry still fails closed. An unchanged file
+    is not rewritten by loading, though normal initialization can persist a
+    missing connection entry or preferences through the existing
+    compare-and-swap write; the next save or **Apply** writes the cleaned
+    labels.
+  - A configured Jira base must parse as a bare HTTPS origin. Both parsers now
+    reject an unclosed IPv6 literal, userinfo, a path, query or fragment, and an
+    empty or out-of-range port. Rust trims trailing slashes on `JIRA_BASE`; the
+    stored `fields.json` base stays strict and rejects one.
+  - Issue keys are capped at 512 characters. Scanned terminal and history keys
+    over the cap are ignored, so one synthetic token cannot invalidate a
+    metadata batch; direct lookups and host discovery keys share the cap.
+  - The Done status check matches whole words with immediate negations, so
+    Undone, Unresolved, Disclosed and Not done are not done, while
+    "Won't do - closed" and "Done - on hold" remain done.
+  - Copy branch name refuses a key longer than 60 characters instead of
+    truncating it.
+  - Comment author names use the single-line projection, folding U+2028/U+2029
+    to a space.
+
 ## 0.23.0 experimental — 2026-12-10
 
 - Stage a Rust-primary bundle with an executable bridge shim. Preserve the

@@ -1573,7 +1573,7 @@ export default class JiraPeek extends View {
     try {
       let text = await readTextFile(this.fieldFilePath());
       if (!current()) return;
-      let file = parseFieldFile(text);
+      let file = parseFieldFile(text, { migrateLabels: true });
       const stored = connectionFieldLayout(file, directory, config.base);
       let next = stored || (initialize ? readFieldLayout(localStorage.getItem(this.fieldLayoutKey), config) : defaultFieldLayout(config));
       const migratePreferences = initialize && !file.preferences;
@@ -1588,7 +1588,7 @@ export default class JiraPeek extends View {
         try { await writeTextFile(this.fieldFilePath(), serialized, text); text = serialized; file = updated; }
         catch {
           // Another panel may have initialized the same connection first.
-          text = await readTextFile(this.fieldFilePath()); file = parseFieldFile(text);
+          text = await readTextFile(this.fieldFilePath()); file = parseFieldFile(text, { migrateLabels: true });
           const concurrent = connectionFieldLayout(file, directory, config.base);
           if (!concurrent) throw new Error("Could not initialize field configuration");
           next = concurrent;

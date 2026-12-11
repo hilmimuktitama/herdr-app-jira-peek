@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { FIELD_NAMES, validFieldId } from "../mods/jira-peek/model.js";
+import { FIELD_NAMES, validFieldId, cleanFieldLabel } from "../mods/jira-peek/model.js";
 import { defaultFieldLayout, readFieldLayout, requestedReaderFields, placedFields, parseFieldFile, connectionFieldLayout, updateFieldFile, readerPreferences } from "../mods/jira-peek/model.js";
 
 const field = (id, section, label = id) => ({ id, section, label });
@@ -67,12 +67,27 @@ test("invalid shared files reject the entire edit instead of silently changing w
 test("the installed schema accepts documented origins and custom IDs", () => {
   const schema = JSON.parse(readFileSync(new URL("../mods/jira-peek/fields.schema.json", import.meta.url), "utf8"));
   const origin = new RegExp(schema.$defs.connection.properties.base.pattern);
-  for (const base of ["https://jira.example.test", "https://jira.example.test:8443", "https://[::1]:443"]) {
+  for (const base of ["https://jira.example.test", "https://jira.example.test:8443", "https://jira.example.test:65535",
+    "https://jira.example.test:00443", "https://jira.example.test:00065535", "https://jira.example.test:0",
+    "https://10.0.0.5:8443", "https://[::1]:443", "https://[2001:db8::1]",
+    "https://-jira.example.test", "https://jira.example.test-", "https://jira.example.test.", "https://a..b"]) {
     assert.equal(origin.test(base), true);
     assert.doesNotThrow(() => parseFieldFile(JSON.stringify({ version: 1, connections: [{ ...connection, base }] })));
   }
-  for (const base of ["http://jira.example.test", "https://jira.example.test/path", "https://user:secret@jira.example.test"]) assert.equal(origin.test(base), false);
+  for (const base of ["http://jira.example.test", "https://jira.example.test/path", "https://user:secret@jira.example.test",
+    "https://[", "https://[::1", "https://[]", "https://a:b", "https://a:99999", "https://a:65536",
+    "https://a:00065536", "https://a:000099999", "https://jira.example.test:", "https://[::1]:", "https://a:abc"]) assert.equal(origin.test(base), false);
   assert.equal(new RegExp(schema.$defs.field.properties.id.anyOf[1].pattern).test("customfield_10016"), true);
+});
+
+test("parseFieldFile rejects an origin that cannot be parsed but keeps valid IPv6 origins", () => {
+  const doc = base => JSON.stringify({ version: 1, connections: [{ ...connection, base }] });
+  for (const base of ["https://[", "https://a:99999", "https://jira.example.test:", "https://[::1]:"]) {
+    assert.throws(() => parseFieldFile(doc(base)), String(base));
+  }
+  for (const base of ["https://jira.example.test", "https://jira.example.test:8443", "https://[::1]:443", "https://[2001:db8::1]"]) {
+    assert.doesNotThrow(() => parseFieldFile(doc(base)), String(base));
+  }
 });
 
 test("default layout uses configured IDs and labels, with a fixed summary and grouped secondary fields", () => {
@@ -125,6 +140,137 @@ test("saved labels are bounded, cleaned, and default when blank", () => {
   const layout = readFieldLayout(saved([field("summary", "body", "\u202e\u0000Title"),
     field("status", "header", "  "), field("customfield_1", "details", "x".repeat(100))]));
   assert.deepEqual(layout.fields.map(f => f.label), ["Title", "Status", "x".repeat(80)]);
+});
+
+test("cleanFieldLabel keeps a cut astral pair well-formed and cleaning idempotent", () => {
+  const cleaned = cleanFieldLabel(`${"a".repeat(79)}🚀`);
+  assert.equal(cleaned, "a".repeat(79));
+  assert.ok(cleaned.length <= 80);
+  assert.ok(cleaned.isWellFormed());
+  assert.equal(cleanFieldLabel(cleaned), cleaned);
+});
+
+test("cleanFieldLabel replaces unpaired surrogates and stays total, trimmed and idempotent", () => {
+  assert.equal(cleanFieldLabel("\uD800 "), "\uFFFD");
+  assert.equal(cleanFieldLabel("\uDC00"), "\uFFFD");
+  for (const input of ["\uD800", "\uD800 ", "\uDC00", "A\uD800B", "\uDC00Tail", "\uD800\uDC00", "\uDC00\uD800", `${"a".repeat(79)}\uD800 \uDC00`]) {
+    const cleaned = cleanFieldLabel(input);
+    assert.ok(cleaned.isWellFormed(), JSON.stringify(input));
+    assert.ok(cleaned.length <= 80, JSON.stringify(input));
+    assert.equal(cleaned, cleaned.trim(), JSON.stringify(input));
+    assert.equal(cleanFieldLabel(cleaned), cleaned, JSON.stringify(input));
+  }
+  assert.equal(cleanFieldLabel("\uD800\uDC00"), "\uD800\uDC00");
+});
+
+test("cleanFieldLabel trims the space left by the 80-unit cut so the saved file reloads", () => {
+  const label = cleanFieldLabel(`${"a".repeat(79)} b`);
+  assert.equal(label, "a".repeat(79));
+  assert.equal(parseFieldFile(JSON.stringify({ version: 1,
+    connections: [{ ...connection, fields: [field("summary", "body", label)] }] })).connections[0].fields[0].label, label);
+});
+
+test("cleanFieldLabel removes U+061C and folds U+2028/U+2029 to one line", () => {
+  assert.equal(cleanFieldLabel("A\u061CB"), "AB");
+  assert.equal(cleanFieldLabel("One\u2028Two"), "One Two");
+  assert.equal(cleanFieldLabel("One\u2029Two"), "One Two");
+});
+
+test("parseFieldFile rejects a lone-surrogate label", () => {
+  const doc = label => JSON.stringify({ version: 1, connections: [{ ...connection, fields: [field("summary", "body", label)] }] });
+  for (const label of ["\uD800Title", "Title\uDC00"]) assert.throws(() => parseFieldFile(doc(label)), String(label));
+  assert.doesNotThrow(() => parseFieldFile(doc("Title 🚀")));
+});
+
+test("strict parsing rejects a label that cleaning would change", () => {
+  const doc = label => JSON.stringify({ version: 1, connections: [{ ...connection, fields: [field("summary", "body", label)] }] });
+  for (const label of ["A\u061CB", "One\u2028Two", "One\u2029Two", `${"a".repeat(79)} `, "\uD800Title", "Title\uDC00"]) {
+    assert.throws(() => parseFieldFile(doc(label)), String(label));
+    assert.doesNotThrow(() => parseFieldFile(doc(cleanFieldLabel(label))), String(label));
+  }
+});
+
+test("the load path migrates only legacy labels and preserves every layout entry", () => {
+  const legacy = [
+    field("summary", "body", "Summary\u061C"),
+    field("status", "header", "One\u2028Two"),
+    field("priority", "details", `${"a".repeat(79)} `),
+    field("description", "body", "Title\uD800"),
+    { id: "assignee", section: "details" },
+  ];
+  const other = { ...connection, base: "https://other.example.test", showEmpty: true,
+    fields: [field("updated", "details", "Updated\u2029note")] };
+  const doc = JSON.stringify({ version: 1, preferences: { autoRefresh: true },
+    connections: [{ ...connection, showEmpty: true, fields: legacy }, other] });
+  assert.throws(() => parseFieldFile(doc), "the strict default still rejects the raw legacy labels");
+
+  const migrated = parseFieldFile(doc, { migrateLabels: true });
+  assert.deepEqual(migrated.connections[0].fields.map(({ id, section }) => ({ id, section })),
+    legacy.map(({ id, section }) => ({ id, section })));
+  assert.deepEqual(migrated.connections[0].fields.map(field => field.label),
+    ["Summary", "One Two", "a".repeat(79), "Title\uFFFD", undefined]);
+  assert.equal(migrated.connections[0].showEmpty, true);
+  assert.deepEqual(migrated.connections[1], { ...other, fields: [field("updated", "details", "Updated note")] });
+  assert.deepEqual(migrated.preferences, { autoRefresh: true });
+  const layout = connectionFieldLayout(migrated, connection.configDir, connection.base);
+  assert.deepEqual(layout.fields.map(field => field.id), legacy.map(field => field.id));
+  assert.deepEqual(layout.fields.map(field => field.label), ["Summary", "One Two", "a".repeat(79), "Title\uFFFD", "Assignee"]);
+  // The migrated document is already clean, so a normal save round-trips strictly.
+  assert.deepEqual(parseFieldFile(JSON.stringify(migrated)), migrated);
+});
+
+test("legacy label migration still fails closed for every other invalid entry", () => {
+  const doc = entry => JSON.stringify({ version: 1, connections: [entry] });
+  const legacyField = field("summary", "body", "Old\u061C");
+  for (const invalid of [
+    "{",
+    JSON.stringify({ version: 2, connections: [] }),
+    doc({ ...connection, unknown: true, fields: [legacyField] }),
+    doc({ ...connection, base: "https://user:secret@jira.example.test", fields: [legacyField] }),
+    doc({ ...connection, base: "https://jira.example.test:", fields: [legacyField] }),
+    doc({ ...connection, configDir: "relative", fields: [legacyField] }),
+    doc({ ...connection, showEmpty: "false", fields: [legacyField] }),
+    doc({ ...connection, fields: [field("comments", "header", "Old\u061C")] }),
+    doc({ ...connection, fields: [field("summarry", "body", "Old\u061C")] }),
+    doc({ ...connection, fields: [field("summary", "aside", "Old\u061C")] }),
+    doc({ ...connection, fields: [field("summary", "body", 7)] }),
+    doc({ ...connection, fields: [field("summary", "body", "x".repeat(81))] }),
+    doc({ ...connection, fields: [legacyField, field("summary", "body")] }),
+    doc({ ...connection, fields: Array.from({ length: 33 }, () => legacyField) }),
+    JSON.stringify({ version: 1, connections: [connection, connection] }),
+  ]) assert.throws(() => parseFieldFile(invalid, { migrateLabels: true }));
+});
+
+test("legacy migration accepts only the label classes an older cleaner could write", () => {
+  const doc = label => JSON.stringify({ version: 1, connections: [{ ...connection, fields: [field("summary", "body", label)] }] });
+  // Any leading or trailing whitespace and C0/C1 controls were already removed
+  // by the older cleaner unless the exact 80-unit cut left the trailing unit.
+  for (const label of [" leading", "trailing ", "\u2028Title", "\u2029Title", "Updated\u2029",
+    `${"a".repeat(78)}\u2028`, "A\u0001B", "A\u007fB", " leading\u061C", "A\u0001\u061CB"]) {
+    assert.throws(() => parseFieldFile(doc(label), { migrateLabels: true }), JSON.stringify(label));
+    assert.throws(() => parseFieldFile(doc(label)), JSON.stringify(label));
+  }
+  // The exact 80-unit cut is the only legacy source of trailing whitespace,
+  // including a trailing U+2028/U+2029.
+  const cut = `${"a".repeat(79)} `;
+  assert.equal(cut.length, 80);
+  assert.throws(() => parseFieldFile(doc(cut)), "strict parsing still rejects the legacy cut");
+  assert.equal(parseFieldFile(doc(cut), { migrateLabels: true }).connections[0].fields[0].label, "a".repeat(79));
+  assert.doesNotThrow(() => parseFieldFile(doc(`${"a".repeat(78)}  `), { migrateLabels: true }));
+  for (const separator of ["\u2028", "\u2029"]) {
+    const separatorCut = `${"a".repeat(79)}${separator}`;
+    assert.equal(separatorCut.length, 80);
+    assert.throws(() => parseFieldFile(doc(separatorCut)), JSON.stringify(separator));
+    assert.equal(parseFieldFile(doc(separatorCut), { migrateLabels: true }).connections[0].fields[0].label,
+      "a".repeat(79), JSON.stringify(separator));
+  }
+  // Internal separators and the other legacy classes still migrate and reload.
+  for (const [label, cleaned] of [["A\u061CB", "AB"], ["One\u2028Two", "One Two"], ["One\u2029Two", "One Two"],
+    ["Title\uD800", "Title\uFFFD"], ["\uDC00Tail", "\uFFFDTail"]]) {
+    const migrated = parseFieldFile(doc(label), { migrateLabels: true });
+    assert.equal(migrated.connections[0].fields[0].label, cleaned, JSON.stringify(label));
+    assert.doesNotThrow(() => parseFieldFile(JSON.stringify(migrated)), JSON.stringify(label));
+  }
 });
 
 

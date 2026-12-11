@@ -247,6 +247,93 @@ test("passive extraction uses allowlists, complete tokens, and last occurrence",
   assert.deepEqual(extractKeys("界 ABC-12\nhttps://jira.example.test/browse/DEF-9?x=1", config.projects), ["DEF-9", "ABC-12"]);
 });
 
+test("passive extraction keeps the 512 boundary and ignores an overlong key beside a valid one", () => {
+  const boundary = `ABC-${"1".repeat(508)}`, overlong = `ABC-${"1".repeat(509)}`;
+  assert.equal(boundary.length, 512); assert.equal(overlong.length, 513);
+  assert.deepEqual(extractKeys(`start ${boundary} end`, config.projects), [boundary]);
+  assert.deepEqual(extractKeys(`${overlong} ABC-1`, config.projects), ["ABC-1"],
+    "an overlong key is dropped without hiding the valid key in the same text");
+  assert.deepEqual(extractKeys(`${overlong} ABC-1 ${boundary}`, config.projects), [boundary, "ABC-1"]);
+});
+
+test("an overlong screen key is never admitted or suppressed, and a valid key beside it still loads", () => {
+  const m = model();
+  const boundary = `ABC-${"1".repeat(508)}`, overlong = `ABC-${"1".repeat(509)}`;
+  const text = `${overlong} ABC-9 ${boundary}`;
+  assert.equal(m.observeScreen(text, 0).confirm, true);
+  m.observeScreen(text, 250);
+  assert.deepEqual(m.current.keys, [boundary, "ABC-9"]);
+  assert.equal(m.current.keys.includes(overlong), false);
+  // Admission is bounded at extract, observe and merge, so this source list is
+  // already fetchable; validate it downstream with parseIssueKey before a
+  // simulated batch.
+  const batch = m.current.keys.filter(key => parseIssueKey(config.base, key, config.projects) === key);
+  assert.deepEqual(batch, [boundary, "ABC-9"]);
+  const token = {}; m.beginMetadata(token, batch);
+  assert.deepEqual(m.settleMetadata(token, [{ key: "ABC-9", summary: "Nine" }, { key: boundary, summary: "Bound" }]),
+    [boundary, "ABC-9"]);
+  assert.equal(m.metadata.get("ABC-9").summary, "Nine");
+  assert.equal(m.metadata.get(boundary).summary, "Bound");
+
+  // A fresh baseline applies the same bound to presence evidence.
+  m.clearList();
+  m.observeScreen(`${overlong} ABC-5`, 500);
+  assert.equal(m.current.baselinePending, false);
+  assert.equal(m.current.screenLimited, false);
+  assert.equal(m.current.suppressed.has(overlong), false);
+  assert.equal(m.current.suppressed.has("ABC-5"), true);
+});
+
+test("a raw merge is self-bounded without changing duplicate or ordering behavior", () => {
+  const m = model();
+  const boundary = `ABC-${"1".repeat(508)}`;   // 512, the parser's limit
+  const overlong = `ABC-${"1".repeat(509)}`;   // 513
+  const longer = `ABC-${"1".repeat(596)}`;     // 600
+  assert.equal(boundary.length, 512); assert.equal(overlong.length, 513); assert.equal(longer.length, 600);
+
+  assert.equal(m.merge([boundary, "ABC-1", overlong, longer]), true);
+  assert.deepEqual(m.current.keys, [boundary, "ABC-1"]);
+  assert.equal(m.current.latestObserved, boundary);
+  assert.equal(m.current.selected, boundary);
+  assert.equal(m.current.keys.includes(overlong), false);
+  assert.equal(m.current.keys.includes(longer), false);
+
+  // The source list is bounded at admission, so only fetchable keys reach this
+  // downstream parser check.
+  const fetchable = m.current.keys.filter(key => parseIssueKey(config.base, key, config.projects) === key);
+  assert.deepEqual(fetchable, [boundary, "ABC-1"]);
+
+  // Duplicates keep the existing semantics: a repeated known key adds nothing
+  // and does not move or reorder the retained list.
+  assert.equal(m.merge([boundary, boundary, "ABC-1"]), true);
+  assert.deepEqual(m.current.keys, [boundary, "ABC-1"]);
+  assert.equal(m.current.selected, boundary);
+
+  // A later raw merge of only overlong keys is a complete no-op: the snapshot
+  // and every observation/selection state stay as they were.
+  const snapshot = m.current.snapshot, selectionRevision = m.current.selectionRevision, unseen = [...m.current.unseen];
+  assert.equal(m.merge([overlong, longer]), false);
+  assert.deepEqual(m.current.keys, [boundary, "ABC-1"]);
+  assert.equal(m.current.latestObserved, boundary);
+  assert.equal(m.current.selected, boundary);
+  assert.equal(m.current.snapshot, snapshot);
+  assert.equal(m.current.selectionRevision, selectionRevision);
+  assert.deepEqual([...m.current.unseen], unseen);
+  assert.equal(m.merge([longer]), false);
+  assert.equal(m.current.snapshot, snapshot);
+
+  // Because the invalid calls left the snapshot alone, merging the same valid
+  // list again is correctly not reprocessed as a change.
+  assert.equal(m.merge([boundary, boundary, "ABC-1"]), false);
+  assert.deepEqual(m.current.keys, [boundary, "ABC-1"]);
+
+  // merge([]) keeps its existing snapshot-reset behavior; only a non-empty raw
+  // list that admits nothing returns early.
+  assert.equal(m.merge([]), false);
+  assert.equal(m.current.snapshot, "");
+  assert.deepEqual(m.current.keys, [boundary, "ABC-1"]);
+});
+
 test("source identity includes the machine and shown terminal", () => {
   const live = [{ address: "t1" }, { address: "remote/t1" }];
   assert.equal(focusedSource({ terminal: "t1", shown: "remote/t1" }, live), "remote/t1");
@@ -440,6 +527,25 @@ test("browser links are built only from the configured HTTPS origin and a valid 
   assert.equal(parseIssueKey(config.base, "https://user@jira.example.test/browse/ABC-1", config.projects), null);
 });
 
+test("browser links reject an unparseable configured base but keep valid origins", () => {
+  for (const base of ["https://[", "https://a:99999", "https://jira.example.test:", "https://[::1]:"]) {
+    assert.equal(parseIssueKey(base, "ABC-1", config.projects), null, base);
+    assert.equal(issueLink(base, "ABC-1", config.projects), null, base);
+  }
+  assert.equal(issueLink("https://[::1]:443", "ABC-1", ["ABC"]), "https://[::1]:443/browse/ABC-1");
+  assert.equal(parseIssueKey("https://[::1]:443", "https://[::1]:443/browse/ABC-1", ["ABC"]), "ABC-1");
+  assert.equal(issueLink(config.base, "ABC-1", config.projects), `${config.base}/browse/ABC-1`);
+});
+
+test("parseIssueKey accepts a 512-character key and rejects 513", () => {
+  const boundary = `ABC-${"1".repeat(508)}`;
+  assert.equal(boundary.length, 512);
+  assert.equal(parseIssueKey(config.base, boundary, config.projects), boundary);
+  const overlong = `ABC-${"1".repeat(509)}`;
+  assert.equal(overlong.length, 513);
+  assert.equal(parseIssueKey(config.base, overlong, config.projects), null);
+});
+
 test("detail freshness keeps the fetched payload time and falls back only when absent", () => {
   const m = model(); m.merge(["ABC-1"]);
   m.accept({ key: "ABC-1", fetchedAt: 1234 }, 9000);
@@ -573,6 +679,19 @@ test("issueBranchName caps at 60 characters at a word boundary, hard cutting onl
   assert.equal(issueBranchName("ABC-1", `${"x".repeat(200)} tail`), hard);
   assert.ok(!issueBranchName(`ABC-${"1".repeat(56)}`, "word").endsWith("-"));
   assert.equal(issueBranchName(`ABC-${"1".repeat(56)}`, "word"), `ABC-${"1".repeat(56)}`);
+});
+
+test("issueBranchName refuses a key over the 60-character cap", () => {
+  const key = digits => `ABC-${"1".repeat(digits)}`;
+  const atCap = key(56);
+  assert.equal(atCap.length, BRANCH_NAME_MAX);
+  assert.equal(issueBranchName(atCap, "Fix"), atCap);
+  for (const length of [61, 255, 256]) {
+    const overlong = key(length - 4);
+    assert.equal(overlong.length, length);
+    assert.equal(issueBranchName(overlong, "Fix"), null, String(length));
+    assert.equal(issueBranchName(overlong, ""), null, String(length));
+  }
 });
 
 test("issueBranchName rejects a malformed key and always yields a valid git ref", () => {
