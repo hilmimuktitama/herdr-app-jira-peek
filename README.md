@@ -81,8 +81,11 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
 
 - **Follow.** Peek follows the focused terminal and selects the latest confirmed
   key; **F** resumes a Paused source. [Details](docs/USAGE.md#follow-and-browse).
-- **List and read.** Click **Issues** to filter metadata, then press Enter to read;
-  keys and browse URLs work too. [Details](docs/USAGE.md#find-and-read).
+- **Choose a source.** Hover or focus the header icons for **Terminal**,
+  **My work** and **Search Jira**. [Workspace guide](docs/USAGE.md#read-only-workspace).
+- **List and read.** Open **Issues** to filter loaded issues in Terminal or
+  My work. In Search, press Enter to submit a Jira query.
+  [Find and read](docs/USAGE.md#find-and-read).
 - **Preview a terminal link.** On herdr-app 0.1.17+, opt in to Cmd/Ctrl-click a
   Jira browse URL and read it in a separate Peek dialog.
   [Terminal link walkthrough](docs/USAGE.md#preview-a-jira-link-from-the-terminal).
@@ -92,9 +95,11 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
   [key bindings](keys.json) stay opt-in. [Details](docs/USAGE.md#keyboard).
 - **Pin and copy.** **P** pins the viewed issue, **K** returns to it, and
   **Y / Shift+Y** copies the key or link, and **B** copies a git branch name.
+  Right-click selected reader text for **Copy** or **Copy as quote**.
   [Details](docs/USAGE.md#copy-or-pin); [start work from an issue](docs/USAGE.md#start-work-from-an-issue).
-- **Arrange fields.** **Options → Fields** orders, labels, shows or hides fields
-  per connection. [Details](docs/USAGE.md#arrange-fields).
+- **Arrange fields.** Use **Options → Fields** to preview the layout for this
+  connection. The same control adds or removes Linked Issues. Choose **Apply**
+  to save. [Arrange fields](docs/USAGE.md#arrange-fields).
 
 ## Known limitations
 
@@ -109,16 +114,18 @@ or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
   from the row's right-click menu, pasted into a text editor, gave the correct
   fictional issue. Unverified: Linux GUI, screen readers, live Jira access, live
   terminal link previews, physical keyboard walkthroughs, the loading animation,
-  and live use of the Command Palette, reader auto-scroll, `Copy quote`, GPU
-  animations, agent status chip and age, the mouse back button and choosing row
-  menu items with a pointer or keyboard, except that only Copy as Markdown was chosen with the pointer.
+  and live use of the Command Palette, reader auto-scroll, the right-click
+  selection menu, GPU animations, agent status chip and age, the mouse back
+  button and choosing row menu items with a pointer or keyboard, except that only Copy as Markdown was chosen with the pointer.
 - Keyboard-only entry needs **herdr-app 0.1.12 or newer** and the host's pane
   navigation; unit tests do not prove native keyboard behavior.
 - Polling can miss transient keys, and missing metadata does not prove an issue is
   absent. Rich content is bounded plain text; open Jira for the rest.
-- Text selection is pointer-driven (**Cmd+A / Ctrl+A** selects one block), and
-  clipboard copies can expose private issue content and persist in history or OS
-  sync. Treat copied text as data, never shell commands.
+- Text selection is pointer-driven (**Cmd+A / Ctrl+A** selects one block). A
+  right-click in the same selected block offers **Copy** and **Copy as quote**;
+  herdr-app 0.1.21 cannot hit-test the highlight, so any press in that block
+  qualifies. Clipboard copies can expose private issue content and persist in
+  history or OS sync. Treat copied text as data, never shell commands.
 - Peek targets stock herdr-app and ships no patched host; hiding retains panel
   memory, while removing or quitting discards it.
 

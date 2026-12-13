@@ -48,7 +48,7 @@ A right block looks like this:
   "focus": { "border": { "width": 1, "color": "accent" } } }
 ```
 
-Set `"props": { "bare": true }` inside `content` for a block beside the stock
+Set `"props": { "bare": true }` inside `content` for a block inside the stock
 sheet on herdr-app 0.1.19–0.1.21.
 
 Hiding follows the surface: an overlay closes as an overlay, a pane as a pane,
@@ -117,14 +117,19 @@ from the generated toolbar.
 Extra controls, handlers and imports, relative modules and assets, settings,
 credentials and shortcuts are preserved. An existing Peek block is reused with
 its exact ID, props, width and visibility; repair never attaches a second copy.
-If none exists, adding one needs the stock `work-body` row. The block goes
-before `sheet-right-margin` when the row contains it, otherwise it is appended.
-New blocks get a host-painted accent focus border. On the `sheet-tabs` layout
-shipped with herdr-app 0.1.19–0.1.21, the block sits beside `sheet` before the
-right margin and inherits its surface through `props.bare`. This placement
-preserves the sheet's corners.
-The toggle is inserted after Changes. Its pressed state follows the block's
-`hidden` flag and its action is `layout.toggle` with the block's actual ID.
+On the stock herdr-app 0.1.19–0.1.21 layout, a new attachment adds a
+resizable column inside `sheet`, after the Files/Changes panel. The column
+owns the public ID `jira-peek`, width and visibility. Its only child,
+`jira-peek-view`, uses `props.bare` and the host's accent focus border.
+With gaps off, the three surfaces share the sheet. With gaps on, Peek uses
+the same background, corner and padding settings as Files and Changes.
+The terminal's program color stays local to the terminal.
+The stock stack keeps its active child when Peek closes.
+
+Other supported layouts keep the single block in `work-body`, before
+`sheet-right-margin` when present or at the end otherwise. Repair upgrades
+an earlier generated layout only when its bytes match the old generator.
+The toggle follows Changes and uses the target column or block's ID and hidden state.
 The toolbar copy must pass Herdr's native checker before repair publishes it.
 
 Rewritten helpers, ambiguous anchors, existing Peek toggles, arbitrary
@@ -218,11 +223,8 @@ Files/Changes in a personal copy.
    If that block has a different ID, update both `find` calls above to match.
 
 For the herdr-app **0.1.19 and newer** default layout, the toolbar is the
-`sheet-tabs` mod, not `tabs`. Use the same steps with these differences. The
-automated `--attach` (Python installer) was checked in an isolated, fictional
-herdr-app 0.1.20 home: the toggle follows Changes, the block sits before
-`sheet-right-margin`, and a repeat `--update --attach` leaves the layout
-unchanged. These manual steps have not been run on a 0.1.20 host.
+`sheet-tabs` mod, not `tabs`. Prefer `--attach main` for the rounded panel and pane-gap options.
+For a manual single-block variant, use these differences.
 
 - Clone with `herdr-app do mod.clone '{"name":"sheet-tabs","as":"tabs-jira-peek"}'`
   and set the `content.mod` of the block with ID `tabs` to `tabs-jira-peek`.
@@ -232,8 +234,7 @@ unchanged. These manual steps have not been run on a 0.1.20 host.
 - Insert the chain after the `Changes` line
   (`.when(panelIcons && enabled.includes("changes"), ...)`), inside the same
   `h_flex()` group and before the `.when(w?.buttons, ...)` window buttons.
-- Add the Peek block to the `work-body` row before `sheet-right-margin`, so the
-  block sits inside the margins.
+- Add a bare Peek block inside the `sheet` row after `panel`. Keep the Files/Changes stack intact. A single block cannot take rounded corners from the pane-gap options.
 
 Save the files. The toggle remains in the toolbar when Jira Peek is hidden,
 and its pressed state reflects the layout. Try hiding with × and reopening with
@@ -258,9 +259,10 @@ owned by other mods. The installer never edits keys. Option+digit source chords
 can type symbols in a focused text field on some hosts; Tab to the header icons
 is the always-safe path.
 
-For a visibility-only binding, stock `layout.show:<actual-block-id>` reveals the
-block in the current layout. It does not focus the filter or reveal hidden
-ancestors, and pane navigation skips a hidden panel. The historical native
+For a visibility-only binding, use `layout.show:<target-id>` with the
+generated sheet column ID or the standalone block ID. Showing that node
+leaves focus unchanged and hidden ancestors hidden. Pane navigation skips
+a hidden panel. The historical native
 input patch and the `layout.focus` command are retired; Peek needs no patched
 host.
 

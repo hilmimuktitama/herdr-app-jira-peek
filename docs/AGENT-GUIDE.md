@@ -134,10 +134,14 @@ entry. Confirm custom field IDs; do not guess them.
   file does not rewrite it, but initialization may persist a missing entry or
   preferences through the existing compare-and-swap write, and the next save or
   Apply writes the cleaned labels.
-- To add **Linked Issues**, use **Add Linked Issues** in Fields, or add
-  `{ "id": "issuelinks", "label": "Linked Issues", "section": "body" }` to the
-  connection's `fields`. Use `body`, `details` or `hidden`; `header` is
-  rejected.
+- In **Options → Fields**, the first control adds or removes Linked Issues.
+  Repeating the action before **Apply** restores a removed field's order, label
+  and placement. Back or Escape from the editor discards the draft.
+- In the connection's `fields`, look for `issuelinks` before adding it. Update
+  an existing entry in place. For a new entry, use
+  `{ "id": "issuelinks", "label": "Linked Issues", "section": "body" }`.
+  Use `details` for a collapsed section or `hidden` to keep the configured
+  entry out of the reader. Linked Issues cannot appear in `header`.
 - To list **Attachments**, add
   `{ "id": "attachment", "label": "Attachments", "section": "details" }`. Peek
   shows file names and sizes only and never downloads or previews files.
@@ -216,12 +220,16 @@ tokens in JSON preferences, command arguments, public files, or agent output.
 
 ## Host-owned presentation and keys
 
-Read `herdr-app status` to find the personal layout block that contains
-`content.mod: "jira-peek"`. Do not assume its ID equals the mod name. Use the
-installed host guide to clone a shipped layout before structural edits.
+Inspect the active tree in `herdr-app status` for `content.mod: "jira-peek"`.
+On the generated herdr-app 0.1.19–0.1.21 sheet, the `jira-peek` column owns
+visibility and width. Its child `jira-peek-view` renders the mod. Target the
+column for show, hide and resize. Leave the Files/Changes stack selection alone.
+For a standalone block, use that block's actual ID. Check hidden ancestors
+and the active stack branch before assuming the view is visible.
+Clone shipped layouts using the installed host guide before structural edits.
 
 ```sh
-# Replace the fictional ID with the block actually found.
+# Generated sheet example. Substitute the actual target ID for a custom layout.
 herdr-app do layout.show --id jira-peek
 herdr-app do layout.hide --id jira-peek
 herdr-app do layout.resize --id jira-peek --px 420

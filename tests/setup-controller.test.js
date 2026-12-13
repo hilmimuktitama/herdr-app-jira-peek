@@ -82,7 +82,7 @@ test("submit writes secret only through empty-file CAS, blocks duplicate and can
   assert.deepEqual(h.state.writes, [[requestPath, JSON.stringify({ base: inspect.settings.base, email: inspect.settings.email, token: "fictional-secret", projects: "ABC", cloudId: "" }), ""]]);
   assert.deepEqual(h.state.calls[2].args.slice(-2), ["/fictional/home/data/jira-peek/connection", ticket]);
   h.respond(2, { ok: true }); await tick();
-  assert.deepEqual(h.state.connections, ["/fictional/home/data/jira-peek/connection"]); assert.equal(h.view.note, "Account verified. Connection saved.");
+  assert.deepEqual(h.state.connections, ["/fictional/home/data/jira-peek/connection"]); assert.equal(h.view.cueText, "Account verified. Connection saved.");
   assert.equal(h.view.setup, null); assert.equal(h.state.calls[3].args.at(-2), "/fictional/home/data/jira-peek/connection");
   h.respond(3, { ok: true }); await tick();
   assert.equal(JSON.stringify(h.state.calls.map(c => [c.command, c.args])).includes("fictional-secret"), false);

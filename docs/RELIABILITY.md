@@ -126,8 +126,22 @@ or record why the guard is untested. It is not a CI gate.
 Deterministic fictional cases live in `tests/reliability/`. A passing mock
 row or request check still requires the separate native walkthrough.
 
-**Blank reader/panel — root cause unconfirmed (JP-008, JP-010, JP-028,
-JP-031–033).** Distinguish these cases during reproduction:
+**Populated list with no painted rows (JP-008, JP-010).** On herdr-app 0.1.21,
+the isolated fixture showed a nonzero count and a readable issue, but every
+visible row vanished. The host log reported `this Entity has been released and
+can no longer be mounted`. A single retired selected row or action control
+could abort the virtual list's entire visible range. The host status error
+list could still be empty.
+
+On that specific mount failure, keep the plain issue row visible and let the
+next native timer update rebuild the controls. Keep native entity allocation
+and notifications out of the layout callback. The regression in `tests/view.test.js` exercises
+a cached range before and after the wake. Separately, an empty list now takes
+its initial height from the first matching batch. Later arrivals keep the page
+stable. See the [native walkthrough](screenshots/README.md#collection-and-header-review).
+
+**Other blank states (JP-008, JP-010, JP-028, JP-031–033).** The cause of a
+blank reader or whole panel remains unconfirmed. Check each symptom separately.
 
 - A whole blank panel: inspect host render/deferred-row errors and released
   entity ownership in the isolated app.
@@ -147,6 +161,15 @@ confirmed whole-block copying after issue changes, but partial-drag attempts
 could retain the preceding clipboard value despite a painted selection. The
 cause is unconfirmed. Keep range selection, keyboard focus and actual paste
 results separate when reproducing; a whole-block copy does not validate a range.
+
+**Selection menu hit-testing — host limit (JP-042).** herdr-app 0.1.21 exposes
+no selection rectangles and does not clear a highlight on a right press
+elsewhere in the same text block. Peek therefore opens the reader selection
+menu for a press anywhere in the same selected text block, snapshots the text
+when the menu opens (the press clears the native selection), and dismisses on
+Escape or an outside press. Do not call the menu highlight-precise. Native
+checks must cover pointer placement, **Copy**, **Copy as quote** and both
+dismissals; a scratch run that only logged payloads is not clipboard evidence.
 
 **Transport cooldown — confirmed gap, follow-up (JP-028–029, JP-033).**
 `scripts/jira-rest.sh` maps HTTP 429 to a failure code without propagating

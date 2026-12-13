@@ -32,7 +32,7 @@ remains in its tooltip, accessible name and copied Markdown. Details does not re
 title down. Rows grow with Herdr's UI font.
 Reading surfaces keep a full accent outline while focused and a quiet boundary
 otherwise. Help uses its empty footer space while preserving the hidden reader's
-viewport and reading position; focused icon captions still have their own strip.
+viewport and reading position; focused source captions still have their own strip.
 
 Issues is one expandable disclosure with a focused filter and stable list.
 The header More actions menu, anchored to its ellipsis, holds Clear list (eraser
@@ -40,12 +40,12 @@ icon) and Options, so the filter and a large +N new badge keep their full width;
 the filter's own × clears only the query. Filtering previews the matching selection or the first match
 without another action. Enter collapses results for full reading; reopening
 keeps the query and browsing order. Every matching ticket keeps its row and a
-visible highlight marks the selection. Up/Down moves the highlight without
+native selected fill marks the selection. The count shows matches/loaded when filtering. Up/Down moves the highlight without
 reordering results;
 scrolling reveals the selected row only when it leaves the viewport.
 The selected result keeps its key, status and copy/pin actions on one row,
 with no selection checkmark or repeated identity below the list. Collapsed
-reading keeps one identity/action row above the body.
+reading keeps one identity/action row above the body. Right-click that row or press Shift+F10 for issue actions.
 Long statuses truncate with a tooltip; the fetched timestamp and Refresh stay underneath.
 Filtered results use individually sized keys, full-width titles and quiet
 row dividers. Status follows each key with a consistent gap; long keys do not
@@ -71,18 +71,23 @@ and keyboard-focused controls stay visible. Loading/queued progress and
 “Refreshing…” sit immediately left of Refresh. While busy, its tooltip retains the last fetch time; the visible timestamp
 returns afterward. Failure feedback and Retry remain separate.
 Enabled buttons, clickable keys and available result rows and titles use a pointing-hand cursor.
-Copy feedback and shortcuts remain available.
+Copy feedback stays on the copy control or in the footer cue, and shortcuts remain available.
 The Follow icon shows the next action: pause while Following, play while Paused.
 Its short tooltip names the action and shortcut; pausing keeps the selection
 while new issues collect, and resuming selects the latest issue and clears the
 filter. Control tooltips stay brief; Help holds detailed instructions. Tooltips
-for clipped values, source identity and fetch time retain their content. There is no visible
-match counter; the selected position remains in its accessible name.
+for clipped values, source identity and fetch time retain their content. The
+Issues badge shows matches out of loaded results while filtering, and the selected
+position remains in its accessible name.
 New unread activity sits beside navigation without moving the issue actions.
 Options and Help use a header Back arrow to
 return to Issues. Fields and Connection use the same header placement; form Help
-preserves drafts. Empty fields stay hidden by default.
-Long titles scroll with the body while key/actions stay above it.
+preserves drafts. Fields groups the draft by placement, names where each group
+appears and previews changes before Apply. The Linked Issues button switches between Add and
+Remove without moving focus. Re-adding a removed field in the same draft
+restores its position, label and placement. Empty fields stay hidden by default.
+Long titles scroll with the body while key/actions stay above it, and the
+reader's own scrollbar follows the host theme over long content.
 Short panels budget a smaller list beside a readable preview; extremely short
 panels scroll the content together rather than hiding the selected ticket.
 The footer shows the current reading/search keys and keeps **? Keys** within
@@ -101,7 +106,16 @@ Pinning a different issue moves the pin immediately. During a detour, the existi
 footer offers Return to KEY; K returns without clearing the filter. There is no
 management screen or added row. Copy key/link, Copy as Markdown, Open and
 Refresh target the viewed issue; the Markdown copy is built only from loaded
-fields and comments, with Hidden fields excluded.
+fields and comments, with Hidden fields excluded. A plain reader text selection
+and Cmd/Ctrl+C stay silent; right-click in the selected block for **Copy** or
+**Copy as quote**, and each adds one compact footer cue. Escape or a press
+elsewhere dismisses the menu. Copy key and Copy link answer with an inline
+checkmark, other copies take that footer cue, and a pin shows in the pin and
+Return label.
+Only errors, warnings and an actionable **Undo** take the bottom alert. It
+follows the host theme, leads with a severity icon for errors and warnings,
+keeps one short message and a lightweight **Undo**, and closes from a trailing ×
+whose tooltip and accessible name are **Dismiss message**.
 
 ## How it behaves
 
@@ -284,21 +298,22 @@ Stock-host input gaps, Linux GUI and accessibility limits remain documented.
 
 ## Read-only workspace
 
-The header source icons are **Terminal** (prompt), **My work** (person with check),
-and **Search Jira** (magnifier). Hover or keyboard focus reveals the name; the
-selected source stays highlighted and exposes its pressed state. Tab moves among
-controls and Enter/Space selects a source. Selecting the active icon again does
-not refresh, reset, or go Back. The icons stay beside the title at every panel
-width; the title truncates when space is tight.
+The source switcher uses three 32px icon buttons beside the title. Hover or
+focus each icon to see **Terminal**, **My work** or **Search Jira**. The title
+truncates first when space is tight. Guard omits the switcher.
+
+Tab moves between controls. Enter or Space selects a source. The active icon
+stays highlighted and exposes its pressed state. Selecting it again keeps the
+current view and draft without refreshing. The offline demo disables switching.
 
 All sources share Terminal's toolbar, input, list and reader positions. **Issues**
 is the visible list/reader disclosure for every source. Its right-hand action is
 Follow for Terminal, **Refresh My work** for My work, and **Search Jira** for Search.
 In a Search reader, that action opens the query field without submitting it.
-Terminal and My work use **Filter issues** locally. Search replaces that field
-with **Search Jira…**: Enter or the toolbar magnifier submits words or an issue
-key to Jira. Search has no second local filter or input mode switch. Typing and
-clearing its draft leave submitted results intact until another explicit search.
+Terminal and My work show **Filter loaded issues**. Typing narrows the local list.
+Search shows **Search Jira by words or key**. Press Enter or click the magnifier
+to submit. Editing or clearing the draft keeps the previous results visible.
+When the draft differs, the footer identifies the query behind those results.
 
 Collection status, **Cancel**, **Retry** and **Load more** occupy the existing
 bottom strip, so loading and pagination do not move the toolbar or reader. Hover the status for
@@ -311,8 +326,8 @@ issue remains in the refreshed page. Failure or cancellation retains that reader
 if the issue is absent from the refreshed page, the list returns without selecting
 another issue. Focus returns to the list only if the removed reader still owns it;
 a deliberate focus move is preserved. Issue details keep their own fetch time.
-A recoverable My work refresh failure shows **May be stale** and **Retry** in the
-footer when results are retained. Retry requests a fresh collection page while
+A recoverable My work refresh failure shows **List may be stale** and **Retry** in the
+list strip when results are retained. Retry requests a fresh collection page while
 preserving the reader and local filter; it returns focus to the reader or list.
 Failed pagination keeps **Load more**. The footer does not repeat the Issues count;
 it shows only partial results or feedback the body lacks.
@@ -320,9 +335,9 @@ it shows only partial results or feedback the body lacks.
 Empty states distinguish a new search, searching, no matches for the submitted
 query, and an empty page with more pages available. Errors use short footer text;
 the full reason, retry guidance and scope remain in its tooltip and accessible
-name. Retained results are marked as potentially stale after a failed refresh.
+name. The list strip says **List may be stale** after a failed refresh and never rewrites the issue fetch stamp.
 
-Source switching keeps focus on the activated icon and restores the source's
+Source switching keeps focus on the activated tab or icon and restores the source's
 reader/list view, selection, loaded pages, local filter (Terminal/My work) and
 unsubmitted Search draft. **Issues**, Cmd+F, `/` outside inputs and the `search`
 command focus the visible field. Opening Issues selects its retained text;

@@ -982,7 +982,7 @@ test("History asks for up to 200 history lines explicitly and ignores a source r
   view.history(cx);
   state.reads[1].resolve({ code: 0, stdout: "ABC-8" }); await turn();
   assert.deepEqual(view.model.current.keys, ["ABC-8"]);
-  assert.match(view.note, /^History read\.$/);
+  assert.match(view.cueText, /^History read\.$/);
 });
 
 test("History coalesces duplicate requests and runs after an in-flight screen read", async () => {
@@ -999,7 +999,7 @@ test("History coalesces duplicate requests and runs after an in-flight screen re
   assert.equal(view.model.current.selected, null, "history did not confirm the screen candidate");
   await confirmScreen(view, state, "ABC-1");
   assert.equal(view.model.current.selected, "ABC-1");
-  assert.match(view.note, /^History read\.$/);
+  assert.match(view.cueText, /^History read\.$/);
   assert.equal(state.reads.length, 3);
 });
 

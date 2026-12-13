@@ -41,10 +41,24 @@ the CLI version.
 
 Use `--output-dir /absolute/path` for the full QA set. It writes frames and
 `verification.json` (results and component versions) there and leaves the
-public images alone. `ok` means no executed check failed. `complete` is true
+public images alone. The width and font matrix includes Graphite, Paper and a fictional slate theme with similar surface tones. `ok` means no executed check failed. `complete` is true
 only for a clean full run with nothing skipped; read it before you call a run a
 full pass. Fixture layouts, fonts and content differ from a personal layout on
 purpose.
+
+On hosts with the stock sheet, the QA run also writes `sheet-*.png` outside
+the gallery. The `sheetFrames` list in `verification.json` names these frames.
+A missing stack or embedded view on the stock sheet fails the check. A host
+without a sheet or a manual review run records a skip and `complete: false`.
+The four-image gallery run alone provides no sheet evidence.
+Compare the attached toolbar and panel with Files and Changes,
+focus entry, hide/show, a terminal background change and a personal stack
+switch away and back. With gaps off, compare `sheet-graphite.png` with
+`sheet-paper-off.png`. At 8 px, compare `sheet-graphite-8.png` with
+`sheet-paper.png`. The custom slate theme uses 12 px.
+Inspect alignment and contrast visually. A changed
+frame alone does not prove either. The frames show disposable folder paths
+and are for local review only.
 
 ### What each mode checks
 
@@ -54,6 +68,7 @@ purpose.
 | `--row-stress` | Over 10,000 cumulative row-action allocations and retirements; the seven-action viewport bound; three queued pin/unpin cycles and copy feedback through native timers. Proves scheduler fallback, not pointer dispatch. |
 | `--menu-check` | Header More menu geometry from painted pixels (see below). |
 | `--interaction-check` | Pointer Pin, Copy as Markdown, What's new URL. |
+| `--selection-menu-check` | Real pointer reader selection menu: partial drag, Copy / Copy as quote payloads, dismissal, another block and edge clamps in a docked pane (macOS). |
 | `--keyboard-entry` | `pane.go` entry and PID-targeted Escape. |
 | `--no-pointer` | Skips pointer-driven evidence; the run is partial (`complete:false`). |
 | `--diagnostic-without-focus-tests` | Skips two known focus checks; sets `nativeAcceptance:false`. Never an acceptance pass. |
@@ -118,6 +133,37 @@ opens, then look for `Update available: <x.y.z>` in `interaction-options.png`
   which the fixture cannot contain. Unit tests and manual review cover it; the
   report records `terminalLinkPreview.status` as `not run`.
 
+### Reader selection menu (JP-012, JP-042)
+
+```sh
+python3 docs/screenshots/capture.py --selection-menu-check --output-dir /absolute/temporary/selection-evidence
+```
+
+macOS only, `complete:false`, never a release gate. The isolated app home loads
+the shipped reader in a pane docked 240 pt from the window origin, so a pointer
+conversion that ignores the origin would paint the card away from the press.
+One real drag selects part of the fictional description; one right press opens
+the menu; the check then presses the real **Copy** and **Copy as quote** rows.
+Payloads are recorded at the fixture clipboard boundary, so the shared
+pasteboard is never read or written. It also checks that Escape and an outside
+press dismiss without a copy, that a right press in another block opens
+nothing, and that the card stays inside the 360x660 pane at the right and
+bottom edges.
+
+Frames are `selection-*.png`. `selection-menu-verification.json` records
+`selectionMenu.menuBox` (panel-local card), `panelOrigin`, `rows`, `sweep`,
+`edgeMenu` and `occluded`. Each card is also matched to its recorded rectangle
+in the frame, so a repaint elsewhere cannot stand in for the card.
+
+Before a press, the rig reads the topmost window owner at that point. A point
+under another app is recorded in `occluded` (the press point only, never a window
+title or content) and that line is skipped. It cannot prove a menu under an
+obscuring window: keep input idle and other windows clear. Shift+F10 is
+advisory only, because the host gives that chord to the issue menu.
+
+Not covered: the Cmd/Ctrl+C clipboard path (see `--interaction-check`), comment
+and Details blocks, other themes or zoom levels, and live Jira.
+
 ### Native keyboard entry and Escape
 
 ```sh
@@ -144,16 +190,17 @@ the published tree, with the `herdr-app --version`.
 
 ### Pin interaction walkthrough
 
-Covers JP-004 to JP-005, JP-007 to JP-014, JP-017, JP-028 and JP-041.
+Covers JP-004 to JP-005, JP-007 to JP-014, JP-017, JP-028, JP-041 and JP-047.
 
 1. Open **Long issue list** and expand Issues. Hover rows: only the hovered row
    shows Copy key, Copy link and Pin. A pinned row keeps its pin visible. Copy
    and pin an unselected row in one click; the preview and unread set stay
-   unchanged. Check narrow widths, dividers, key widths for unequal keys,
+   unchanged, the copy turns into an inline checkmark, and no message floats at
+   the bottom. Check narrow widths, dividers, key widths for unequal keys,
    complete last rows at fonts 13/16/20, and Page Down by the visible row count.
    On the selected row click Pin, Unpin, Pin at least three times; check icon,
-   accessible state and Return action each time. Repeat in the collapsed reader
-   with clicks and P.
+   accessible state and Return action each time, with no confirmation message.
+   Repeat in the collapsed reader with clicks and P.
 2. Scroll several pages and back. The matching pin stays visible once above the
    scrolling rows. Move the pin to another issue; unpin and repin.
 3. Filter to exclude the pin. Return still opens its reader without changing the
@@ -166,7 +213,20 @@ Covers JP-004 to JP-005, JP-007 to JP-014, JP-017, JP-028 and JP-041.
    hidden fields absent, one truncation marker inside the bound. Peek never loads
    comments for a copy.
 5. Choose **Failure** and refresh. The last issue, fetch time and pin remain.
-   Choose **Success** and Retry; the error clears.
+   Choose **Success** and Retry; the error clears. Clear the cache in Connection
+   and confirm the footer cue and Connection's own result line, with no floating
+   confirmation. Resume
+   Follow over a non-empty filter for the `Filter cleared` alert: check the
+   short message, a lightweight **Undo** and a trailing × whose tooltip and
+   accessible name read **Dismiss message**. Focus **Undo** and wait past the
+   timeout: the alert stays while one of its controls holds the keyboard, then
+   retires once focus leaves. Raise an error and a long warning to check the
+   severity icon, the wrapped and scrolling message, and focus order across
+   **Undo**, × and — only when the text overflows — the message itself. Dismiss
+   or replace the alert while a control has focus: focus returns to the reader,
+   never to a removed control. Repeat at normal and enlarged text in Stack and
+   Split, including a 300px panel: the message and actions stay centered and
+   aligned, in the host theme, with visible keyboard focus.
 6. Visit Comments, Details, Options, Fields and Help, then return. With
    **Toolbar and hide/reopen**, pin, hide and reopen: selection and pin survive.
    **Clear list** (Options and header menu, separate cycles) removes the list and
@@ -197,27 +257,53 @@ HERDR_APP_HOME=$BASE/app HC_SOCKET=$BASE/hc.sock HC_SESSION=jp \
 
 With a real pointer: open **More** (card under the ellipsis, header visible,
 dismiss by outside press and by Escape); open **Options** and **Help** (Escape
-or back returns; no dead hit target); trigger a pin or copy confirmation and
-press **Dismiss**; repeat More at panel widths 360, 480, 530 and host zoom 0.9,
+or back returns; no dead hit target); confirm a row copy answers on its control
+and a pin changes in place, with no floating or bottom alert; then raise a `Filter cleared`
+alert and press the trailing × (**Dismiss message**); repeat More at panel widths 360, 480, 530 and host zoom 0.9,
 1.0, 1.25. Afterwards tell the person to reopen their own Herdr app.
 
 ### Selectable reader text
 
-Drag over the title, description, an open Details value and a comment body;
-copy and paste into the lab receiver. Check spaces, tabs and line breaks; labels
-and header values are excluded; links and images stay literal. After a drag, Y
-copies the viewed key, Escape returns, Tab moves controls and the reader keeps
-one ring. After switching issues, refresh, collapsing, filtering, Options/Help
-and hide/reopen, no previous text stays copyable. Cmd/Ctrl+A selects one block.
+`--selection-menu-check` automates the pointer path below for the title and
+description in one docked pane; use this list for the blocks and hosts it does
+not cover. Drag over the title, description, an open Details value and a
+comment body. A plain selection and Cmd/Ctrl+C stay silent: no floating
+confirmation and no copy control at the bottom. Copy and
+paste into the lab receiver with Cmd/Ctrl+C, then repeat with **Copy** from the
+right-click menu inside the selected block. A menu action adds one compact footer
+cue and no bottom alert.
+Check that **Copy as quote** gives
+`> ...` lines plus `(KEY)`, and that **Escape** and a press outside dismiss
+without copying. On herdr-app 0.1.21 a press in the same block, even away from
+the highlighted words, opens the menu; a press in another block does not. Check
+spaces, tabs and line breaks; labels and header values are excluded; links and
+images stay literal. After a drag, Y copies the viewed key, Escape returns, Tab
+moves controls and the reader keeps one ring. After switching issues, refresh,
+collapsing, filtering, Options/Help and hide/reopen, no previous text stays
+copyable. Cmd/Ctrl+A selects one block.
 
 ### Collection and header review
 
-- Icon header (JP-010, JP-014, JP-043 to JP-044): widths 300/360/420 at UI size
-  13 and 360/420/562 at size 20 (300 is Guard at size 20). The three source
-  targets stay beside the title without clipping or duplicates. Check Tab and
-  Enter/Space, repeat activation, and reader, other source, reader, Back with the
-  same draft, query, filter, pages and selection. Record visible scroll
-  restoration apart from model retention.
+- Icon header (JP-010, JP-014, JP-043 to JP-045). Check widths 300/360/420 at
+  UI size 13 and 360/420/562 at size 20 (300 is Guard at size 20). Where shown,
+  all three sources keep 32px icon targets, tooltips, focus captions and a clear
+  active state. Check Tab and Enter/Space, repeat activation and switch sources
+  with an unsent draft. Verify the saved filter, pages and selection on return.
+  Record visible scroll restoration separately from model retention.
+- List recovery (JP-008, JP-010). Open Issues before discovery, then load a
+  fictional batch. Check that the page fits whole rows. Filter to one match,
+  widen to two, clear, then close and reopen Issues. Check the actual rows,
+  selected key and actions at each step. A count alone cannot prove a row
+  painted. Check the isolated app log for virtual list errors.
+- Help and Fields (JP-015, JP-024, JP-042). Check **Select / copy text** under
+  **More shortcuts** and no duplicate topic, and that the row names the
+  right-click copy actions. In a draft without Linked Issues,
+  click **Add Linked Issues** twice at the same point. Check that the label
+  changes to **Remove Linked Issues** and back, with no scroll jump. Repeat
+  using Tab to reach the button and Space twice without moving focus. Remove
+  and restore a custom entry in the middle of the list, checking position,
+  label, placement and any unfinished custom ID. Verify Back discards changes
+  and Apply saves them in the isolated fixture.
 - Shared frame (JP-008, JP-010, JP-014 to JP-016, JP-043 to JP-044): compare
   Terminal, My work and Search at one size. One input, aligned rows and actions;
   no second filter or Results button. Check typing, Enter, arrows, Cmd+F,

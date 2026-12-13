@@ -524,6 +524,12 @@ impl Json {
             _ => None,
         }
     }
+    fn get_mut(&mut self, key: &str) -> Option<&mut Self> {
+        let Self::Object(items) = self else {
+            return None;
+        };
+        items.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
     fn string(&self) -> Option<&str> {
         if let Self::String(s) = self {
             Some(s)
@@ -1463,6 +1469,103 @@ fn mentions_identity(literal: &str, name: &str) -> bool {
             && !after.is_some_and(|c| c.is_ascii_alphanumeric() || "_/-".contains(c))
     })
 }
+// The generated column owns visibility. Never target a personal container
+// with other children, even when it reuses one of the generated IDs.
+fn panel_target<'a>(layout: &'a Json, path: &[usize]) -> &'a Json {
+    let panel = node_at(layout, path);
+    if panel.get("id").and_then(Json::string) == Some("jira-peek-view") {
+        if let Some((_, parent)) = path.split_last() {
+            let wrapper = node_at(layout, parent);
+            if wrapper.get("id").and_then(Json::string) == Some("jira-peek")
+                && wrapper.get("type").and_then(Json::string) == Some("column")
+                && matches!(wrapper.get("children"), Some(Json::Array(children)) if children.len() == 1)
+            {
+                return wrapper;
+            }
+        }
+    }
+    panel
+}
+
+/// Only the stock sheet has a shared surface and a separate Files/Changes stack.
+/// Leave custom rows and existing user panels in their original positions.
+fn embed_in_sheet(layout: &mut Json, panel_path: &[usize]) -> Result<bool> {
+    if layout_entries(layout)?.iter().any(|path| {
+        node_at(layout, path).get("id").and_then(Json::string) == Some("jira-peek-view")
+    }) {
+        return Ok(false);
+    }
+    let (&index, parent) = panel_path.split_last().unwrap();
+    let body = node_mut(layout, parent);
+    let Some(Json::Array(mut children)) = body.get("children").cloned() else {
+        return Ok(false);
+    };
+    let id = |n: &Json, name: &str| n.get("id").and_then(Json::string) == Some(name);
+    let Some(sheet) = index.checked_sub(1).and_then(|i| children.get(i)) else {
+        return Ok(false);
+    };
+    if !id(sheet, "sheet")
+        || sheet.get("type").and_then(Json::string) != Some("row")
+        || sheet.get("hidden").is_some_and(Json::truthy)
+        || !children
+            .get(index + 1)
+            .is_some_and(|m| id(m, "sheet-right-margin"))
+    {
+        return Ok(false);
+    }
+    let Some(Json::Array(mut panes)) = sheet.get("children").cloned() else {
+        return Ok(false);
+    };
+    let [main, panel] = panes.as_slice() else {
+        return Ok(false);
+    };
+    let Some(Json::Array(nodes)) = panel.get("children") else {
+        return Ok(false);
+    };
+    if !id(main, "main")
+        || main.get("type").and_then(Json::string) != Some("block")
+        || !id(panel, "panel")
+        || panel.get("type").and_then(Json::string) != Some("column")
+        || !nodes
+            .iter()
+            .any(|n| id(n, "panel-body") && n.get("type").and_then(Json::string) == Some("stack"))
+    {
+        return Ok(false);
+    }
+    // Herdr permits corners only on containers. Keep the public toggle ID on
+    // the column so closing the mod also removes the gap and resize handle.
+    children.remove(index);
+    panes.push(parse_json(br#"{"id":"jira-peek","type":"column","size":{"px":360},"min":300,"max":640,"padding":[1,0],"children":[{"id":"jira-peek-view","type":"block","focus":{"border":{"width":1,"color":"accent"}},"content":{"mod":"jira-peek","props":{"bare":true}}}]}"#)?);
+    children[index - 1].set("children", Json::Array(panes))?;
+    body.set("children", Json::Array(children))?;
+
+    // The host swaps the shared sheet for individual rounded panels with gaps.
+    // Mirror only its visual overrides, never visibility, size or content.
+    if let Some(Json::Object(choices)) = layout
+        .get_mut("options")
+        .and_then(|o| o.get_mut("pane_gaps"))
+        .and_then(|g| g.get_mut("set"))
+    {
+        for (_, choice) in choices {
+            if choice.get("jira-peek").is_some() {
+                continue;
+            }
+            if let Some(Json::Object(styles)) = choice.get("panel") {
+                let visual: Vec<_> = styles
+                    .iter()
+                    .filter(|(key, _)| matches!(key.as_str(), "background" | "corners" | "padding"))
+                    .cloned()
+                    .collect();
+                if !visual.is_empty() {
+                    choice.set("jira-peek", Json::Object(visual))?;
+                }
+            }
+        }
+    }
+    layout_entries(layout)?;
+    Ok(true)
+}
+
 /// Plan a personal copy without writing or selecting anything. The original
 /// source layout, toolbar, imports, assets and shortcuts are expected-state inputs.
 pub fn plan_attachment(
@@ -1536,7 +1639,7 @@ pub fn plan_attachment(
         path
     };
     let panel = node_at(&source.layout, &panel_path);
-    let panel_id = panel
+    let panel_id = panel_target(&source.layout, &panel_path)
         .get("id")
         .and_then(Json::string)
         .filter(|s| !s.is_empty())
@@ -1686,7 +1789,12 @@ pub fn plan_attachment(
             .is_some_and(|c| c.get("id").and_then(Json::string) == Some("sheet-right-margin"));
         children.insert(children.len() - usize::from(before_margin), panel);
         body.set("children", Json::Array(children))?;
-        legacy.insert(layout_path.clone(), vec![json_bytes(&previous, true)]);
+        let mut layouts = vec![json_bytes(&previous, true)];
+        let beside_sheet = json_bytes(&source.layout, true);
+        if embed_in_sheet(&mut source.layout, &panel_path)? {
+            layouts.push(beside_sheet);
+        }
+        legacy.insert(layout_path.clone(), layouts);
     }
     files.insert(layout_path, json_bytes(&source.layout, true));
     AttachmentPlan::from_parts_with_legacy(
@@ -1732,13 +1840,12 @@ pub fn layout_integration(app_home: &Path, name: &str) -> Result<LayoutIntegrati
         .iter()
         .filter(|p| mod_name(node_at(&source.layout, p)) == Some("jira-peek"))
         .collect();
-    let panel_id = if panels.len() == 1 {
-        node_at(&source.layout, panels[0])
+    let panel_id = match panels.as_slice() {
+        [path] => panel_target(&source.layout, path)
             .get("id")
             .and_then(Json::string)
-            .map(str::to_owned)
-    } else {
-        None
+            .map(str::to_owned),
+        _ => None,
     };
     Ok(LayoutIntegration {
         toolbar: mod_name(node_at(&source.layout, &path)).unwrap().into(),

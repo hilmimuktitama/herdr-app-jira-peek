@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+## 0.24.0 experimental — 2026-12-13
+
+- Keep issue rows visible while Peek rebuilds released controls. Size an
+  initially empty list from its first batch of matches.
+- Attach Jira Peek inside Herdr’s default sheet beside Files and Changes.
+  Follow the host’s pane gaps and keep the Files/Changes selection when
+  hiding Peek. Repair recognizes unedited copies of the older layout.
+- Group setup and settings, simplify the keyboard guide, and show a **Preview**
+  of field placement and label changes before you apply them.
+- Use Herdr’s theme for search and selection. Show complete rows by default,
+  count filtered matches, and identify retained results while editing a Jira search.
+- Keep the source icons compact at every width and mark the input as
+  Filter or Search so local and remote modes stay distinct.
+- Increase line spacing in the reader and use smaller text for secondary
+  labels, linked issues and attachment names.
+- Follow Herdr’s scrollbar settings. If a list refresh fails, show **List may
+  be stale** and **Retry** while keeping the issue’s own fetch time visible.
+- Open issue actions from the reader identity or with Shift+F10. Show idle
+  refresh pauses, field counts and guidance for permission failures.
+- Keep nested lists, quoted paragraphs and code legible in plain text.
+  Number repeated media placeholders without requesting the files.
+- Keep **Select / copy text** under **More shortcuts** and remove the
+  duplicate Help topic.
+- Add and remove Linked Issues with the same button in Fields. Focus stays on
+  the button. Adding the field back before Apply restores its position, label
+  and placement.
+- Keep a plain reader text selection quiet. Right-click inside the selected text for
+  **Copy** or **Copy as quote**, a Markdown blockquote plus the issue key; either action
+  adds one footer cue and no bottom alert.
+  Escape or a click elsewhere closes the menu. **Cmd/Ctrl+C** is unchanged,
+  and the old toast button is gone. On herdr-app 0.1.21 a press anywhere in
+  the same selected block opens the menu, because the host exposes no
+  highlight hit-testing.
+- Keep routine success on its control or in the footer cue: Copy key and Copy link show an inline
+  checkmark, other copies, history reads and cache clears use one compact footer cue, and a pin
+  changes in place. The bottom alert stays for errors, warnings and the filter-clear **Undo**.
+- Refine the bottom alert to one compact message in the foreground, a severity icon for errors and
+  warnings, a lightweight **Undo**, and a trailing × that keeps **Dismiss message** as its tooltip and
+  accessible name. The alert drops the separate info dot.
+
 ## 0.23.2 experimental — 2026-12-11
 
 - The list and reader show their focus rings during keyboard navigation.

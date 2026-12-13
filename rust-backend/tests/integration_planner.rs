@@ -740,6 +740,70 @@ fn sheet_tabs_stock_overflow_popup_keeps_its_target_and_other_identity_dependenc
 }
 
 #[test]
+fn sheet_panel_inherits_gap_styles_and_repairs_only_exact_older_copies() {
+    let home = sheet_fixture(false);
+    let h = home.path();
+    let mut source: Value = serde_json::from_str(SHEET_LAYOUT).unwrap();
+    source["options"]["pane_gaps"] = json!({"set":{"8":{"panel":{
+        "padding":0,"background":"background","corners":{"radii":[11,11,11,11]},
+        "hidden":true,"size":{"px":450}
+    }}}});
+    let body = &mut source["children"][1]["children"][1]["children"];
+    let stock = json!({"id":"panel","type":"column","hidden":true,"children":[
+        {"id":"panel-body","type":"stack","active":"files","children":[
+            {"id":"files","type":"block"},{"id":"changes","type":"block"}]}]});
+    body[1]["children"]
+        .as_array_mut()
+        .unwrap()
+        .push(stock.clone());
+    let input = source.to_string();
+    write(h, "layouts/main.json", &input);
+    let path = h.join("layouts/main-jira-peek.json");
+    let expected = assert_plan(h, "main").files()[&path].clone();
+    let layout: Value = serde_json::from_slice(&expected).unwrap();
+    let panes = &layout["children"][1]["children"][1]["children"][1]["children"];
+    assert_eq!(panes[1], stock);
+    assert_eq!(panes[2]["id"], "jira-peek");
+    assert_eq!(panes[2]["type"], "column");
+    assert_eq!(
+        panes[2]["children"][0]["content"],
+        json!({"mod":"jira-peek","props":{"bare":true}})
+    );
+    assert_eq!(
+        layout["options"]["pane_gaps"]["set"]["8"]["jira-peek"],
+        json!({"padding":0,"background":"background","corners":{"radii":[11,11,11,11]}})
+    );
+
+    // Keep historical bytes independent of the planner and its JSON writer.
+    // The pre-focus generator used the same layout with a plain block.
+    let previous = include_str!("../../tests/fixtures/sheet-0.23.2.json");
+    let start = previous.find(r#""focus": {"#).unwrap();
+    let end = previous[start..].find("\n            },").unwrap() + start;
+    let mut plain = previous.to_owned();
+    plain.replace_range(
+        start..end,
+        "\"content\": {\n                \"mod\": \"jira-peek\"\n              }",
+    );
+    for seed in [previous, plain.as_str()] {
+        fs::write(&path, format!("{seed} ")).unwrap();
+        assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
+        assert_eq!(fs::read_to_string(&path).unwrap(), format!("{seed} "));
+        fs::write(&path, seed).unwrap();
+        let repaired = repair(h).unwrap();
+        assert_eq!(repaired.cleanup.updated, vec![path.clone()]);
+        assert_eq!(fs::read(&path).unwrap(), expected);
+    }
+    assert_eq!(
+        layout_integration(h, "main-jira-peek")
+            .unwrap()
+            .panel_id
+            .as_deref(),
+        Some("jira-peek")
+    );
+    assert!(repair(h).unwrap().cleanup.updated.is_empty());
+}
+
+#[test]
 fn sheet_tabs_default_and_clone_sit_inside_the_right_margin() {
     for clone in [false, true] {
         let home = sheet_fixture(clone);

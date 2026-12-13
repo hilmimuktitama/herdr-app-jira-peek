@@ -17,6 +17,26 @@ spec.loader.exec_module(capture)
 
 
 class LayoutLookupTests(unittest.TestCase):
+    def test_missing_sheet_evidence_cannot_be_a_full_pass(self):
+        result = capture.finalize_verification({"ok": True, "sheetFrames": []}, [], False)
+        self.assertFalse(result["complete"])
+        self.assertIn("native sheet integration", result["skippedChecks"])
+
+    def test_incomplete_stock_sheet_fails_before_launching_commands(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            (home / "layouts").mkdir()
+            for missing in ("panel-body", "jira-peek-view"):
+                column = {"id": "jira-peek", "type": "column", "children": []}
+                nodes = [column]
+                if missing != "panel-body":
+                    nodes.append({"id": "panel-body", "type": "stack"})
+                if missing != "jira-peek-view":
+                    column["children"].append({"id": "jira-peek-view", "content": {"mod": "jira-peek"}})
+                (home / "layouts/main-jira-peek.json").write_text(json.dumps({"id": "sheet", "children": nodes}))
+                with self.assertRaisesRegex(RuntimeError, "stock sheet"):
+                    capture.capture_sheet_evidence(None, {}, home, home, home)
+
     def test_finds_nodes_nested_inside_the_0_1_20_sheet(self):
         layout = {"id": "root", "children": [
             {"id": "sheet", "children": [
@@ -37,6 +57,59 @@ class LayoutLookupTests(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "docs/screenshots/capture.py").read_text()
         self.assertNotIn('for node in body["children"] if node["id"]', source)
         self.assertIn('find_layout_node(toolbar_layout, "main")', source)
+
+
+class SheetMatrixTests(unittest.TestCase):
+    template = json.dumps({
+        "id": "root", "type": "row", "theme": "fixture",
+        "options": {"pane_gaps": {"default": "off", "set": {}}},
+        "children": [
+            {"id": "sidebar", "hidden": False, "size": {"px": 220}},
+            {"id": "sheet", "children": [
+                {"id": "jira-peek", "type": "column", "size": {"px": 420}, "children": [
+                    {"id": "jira-peek-view", "content": {"mod": "jira-peek", "props": {}}}]}]}]})
+
+    def test_only_two_extra_frames_are_added(self):
+        self.assertEqual([(item["theme"], item["gap"]) for item in capture.SHEET_MATRIX],
+                         [("paper", "off"), ("graphite", "8")])
+        self.assertEqual([item["frame"] for item in capture.SHEET_MATRIX],
+                         ["sheet-paper-off", "sheet-graphite-8"])
+
+    def test_existing_frames_and_names_are_preserved(self):
+        self.assertEqual([(item["theme"], item["gap"], item["frame"]) for item in capture.SHEET_EVIDENCE],
+                         [("graphite", "off", "sheet-graphite"),
+                          ("paper", "8", "sheet-paper"),
+                          ("fixture-slate", "12", "sheet-fixture-slate")])
+        names = [item["frame"] for item in capture.SHEET_EVIDENCE + capture.SHEET_MATRIX]
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_each_extra_frame_shares_one_variable_with_an_existing_frame(self):
+        existing = {(item["theme"], item["gap"]) for item in capture.SHEET_EVIDENCE}
+        for item in capture.SHEET_MATRIX:
+            theme, gap = item["theme"], item["gap"]
+            self.assertEqual(sum(theme == other[0] for other in existing), 1, item["frame"])
+            self.assertEqual(sum(gap == other[1] for other in existing), 1, item["frame"])
+
+    def test_shared_variant_keeps_width_and_visibility_for_both_frames(self):
+        for item in capture.SHEET_MATRIX:
+            layout = capture.sheet_variant(self.template, item["theme"], item["gap"])
+            self.assertEqual(layout["theme"], item["theme"])
+            self.assertEqual(layout["options"]["pane_gaps"]["default"], item["gap"])
+            self.assertTrue(capture.find_layout_node(layout, "sidebar")["hidden"])
+            panel = capture.find_layout_node(layout, "jira-peek")
+            self.assertFalse(panel["hidden"])
+            self.assertEqual(panel["size"], {"px": 420})
+            props = capture.find_layout_node(panel, "jira-peek-view")["content"]["props"]
+            self.assertEqual(props, {"demo": True, "sheetCheck": "column"})
+        self.assertFalse(json.loads(self.template)["children"][0]["hidden"])
+
+    def test_capture_runs_both_matrices_through_the_shared_variant(self):
+        import inspect
+        source = inspect.getsource(capture.capture_sheet_evidence)
+        self.assertIn("for item in SHEET_EVIDENCE", source)
+        self.assertIn("for item in SHEET_MATRIX", source)
+        self.assertEqual(source.count("layout = variant("), 1)
+        self.assertIn('variant(item["theme"], item["gap"], item["frame"])', source)
 
 
 class MenuPixelTests(unittest.TestCase):
@@ -60,6 +133,16 @@ class MenuPixelTests(unittest.TestCase):
         card = capture.find_menu_card((width, height, lambda x, y: pixels[y][x]), 0, expected, 1)
         self.assertEqual(card, {"left": left, "right": right, "top": top,
                                 "width": right - left})
+
+    def test_menu_edge_wins_over_similarly_colored_filter_behind_it(self):
+        pixels = card_pixels(400, 300, (23, 25, 29), (37, 39, 43), (58, 59, 63), (100, 300, 50, 150))
+        width, height, pixel = pixels
+        def with_filter(x, y):
+            return (56, 57, 61) if x < 100 and 85 <= y < 119 else pixel(x, y)
+        expected = {"colors": {"border": "#ffffff18", "card": "#25272b", "background": "#17191d"},
+                    "cardRight": 300, "cardTop": 50, "cardWidth": 200}
+        card = capture.find_menu_card((width, height, with_filter), 0, expected, 1)
+        self.assertEqual(card["width"], 200)
 
     def test_menu_card_absent_when_the_border_is_not_painted(self):
         expected = {"colors": {"border": "#ffffff18", "background": "#17191d"},
@@ -612,6 +695,102 @@ class InteractionExpectationTests(unittest.TestCase):
             self.assertNotIn("fixtureInteraction", (ROOT / "mods/jira-peek" / name).read_text())
 
 
+class SelectionMenuTests(unittest.TestCase):
+    def frame(self, width, height, changed=None):
+        changed = changed or {}
+        def pixel(x, y):
+            return (255, 255, 255) if changed.get((x, y)) else (0, 0, 0)
+        return (width, height, pixel)
+
+    def test_quote_payload_blockquotes_each_line_then_names_the_key(self):
+        self.assertEqual(capture.selection_quote_payload("one line", "ABC-2"), "> one line\n(ABC-2)")
+        self.assertEqual(capture.selection_quote_payload("first\n\nlast", "ABC-2"),
+                         "> first\n>\n> last\n(ABC-2)")
+        self.assertEqual(capture.selection_quote_payload("  padded \r\n", "ABC-2"), "> padded\n(ABC-2)")
+
+    def test_copy_payload_is_the_selected_text(self):
+        self.assertEqual(capture.selection_copy_problems("partial text", "partial text"), [])
+        self.assertTrue(capture.selection_copy_problems("other", "partial text"))
+        self.assertTrue(capture.selection_copy_problems(None, "partial text"))
+        self.assertTrue(capture.selection_copy_problems("", "partial text"))
+
+    def test_quote_payload_must_match_and_name_the_key(self):
+        text = "ive a secondary pre"
+        self.assertEqual(capture.selection_quote_problems("> ive a secondary pre\n(ABC-2)", text, "ABC-2"), [])
+        self.assertTrue(capture.selection_quote_problems("> ive a secondary pre", text, "ABC-2"))
+        self.assertTrue(capture.selection_quote_problems("> ive a secondary pre\n(ABC-3)", text, "ABC-2"))
+        self.assertTrue(capture.selection_quote_problems(None, text, "ABC-2"))
+
+    def test_partial_selection_must_come_from_the_body_and_not_be_the_whole_block(self):
+        description = "This fictional catalog supports two export plans.\nReading checkpoint 1. Preserve the category."
+        self.assertEqual(capture.selection_partial_problems("catalog supports two", description, "Catalog exports"), [])
+        self.assertTrue(capture.selection_partial_problems("ab", description))
+        self.assertTrue(capture.selection_partial_problems("Catalog exports", description, "Catalog exports"))
+        self.assertTrue(capture.selection_partial_problems("Not in the description at all", description))
+        self.assertTrue(capture.selection_partial_problems(description, description))
+
+    def test_changed_box_finds_the_painted_card_and_honours_a_region(self):
+        before = self.frame(20, 20)
+        after = self.frame(20, 20, {(x, y): True for x in range(4, 10) for y in range(5, 9)})
+        box = capture.changed_bounding_box(before, after)
+        self.assertEqual((box["left"], box["top"], box["right"], box["bottom"]), (2, 4, 10, 10))
+        self.assertIsNone(capture.changed_bounding_box(before, before))
+        elsewhere = {"left": 0, "top": 0, "right": 3, "bottom": 3}
+        self.assertIsNone(capture.changed_bounding_box(before, after, region=elsewhere))
+        with self.assertRaises(RuntimeError):
+            capture.changed_bounding_box(before, self.frame(10, 20))
+
+    def test_card_must_paint_at_the_press_and_not_over_the_docked_pane(self):
+        card = {"left": 300, "top": 200, "right": 500, "bottom": 300, "count": 40, "sampled": 2}
+        self.assertEqual(capture.menu_placement_problems(card, (305, 198), panel_left=240), [])
+        self.assertTrue(capture.menu_placement_problems(card, (545, 198), panel_left=240))
+        self.assertTrue(capture.menu_placement_problems(card, (305, 198), panel_left=340))
+        self.assertTrue(capture.menu_placement_problems(None, (305, 198)))
+
+    def test_edge_card_must_move_inside_the_frame(self):
+        inside = {"left": 300, "top": 400, "right": 500, "bottom": 640}
+        overflow = {"left": 300, "top": 500, "right": 700, "bottom": 700}
+        self.assertEqual(capture.menu_clamp_problems(inside, (600, 430), (640, 660)), [])
+        self.assertTrue(capture.menu_clamp_problems(overflow, (600, 430), (640, 660)))
+        self.assertTrue(capture.menu_clamp_problems(None, (600, 430), (640, 660)))
+
+    def test_layout_docks_the_shipped_panel_after_a_nonzero_origin(self):
+        name, layout = capture.selection_menu_layout("terminal-address")
+        self.assertGreater(capture.SELECTION_MENU_DOCK, 0)
+        dock, column = layout["children"]
+        self.assertEqual(dock["size"]["px"], capture.SELECTION_MENU_DOCK)
+        panel = column["children"][0]
+        self.assertEqual(panel["content"]["mod"], "jira-peek")
+        self.assertEqual(panel["content"]["props"], {"fixtureSelectionMenu": True,
+                                                     "source": "terminal-address",
+                                                     "fixtureUiFontSize": 13})
+        self.assertNotIn("demo", panel["content"]["props"])
+        self.assertEqual(name, "peek-selection-menu")
+
+    def test_selection_menu_check_needs_a_pointer_and_is_never_complete(self):
+        args = type("A", (), {"no_pointer": True, "menu_check": False, "keyboard_entry": False,
+                              "interaction_check": False, "selection_menu_check": True,
+                              "output_dir": "/x"})()
+        self.assertIn("--selection-menu-check", capture.flag_conflicts(args))
+        with self.assertRaisesRegex(SystemExit, "selection-menu-check"):
+            capture.capture_app(None, output_dir="/x", no_pointer=True, selection_menu_only=True)
+        verification = capture.selection_menu_only_verification({}, [])
+        self.assertTrue(verification["ok"])
+        self.assertFalse(verification["complete"])
+        self.assertIn("interaction", verification["skippedChecks"])
+        self.assertFalse(capture.selection_menu_only_verification({}, ["selection menu"])["ok"])
+
+    def test_fixture_records_the_payload_instead_of_the_shared_pasteboard(self):
+        source = (ROOT / "docs/screenshots/capture.py").read_text()
+        self.assertIn("if (!props()?.fixtureSelectionMenu) return super.copy(value, cx, ...rest);", source)
+        self.assertIn('key === "write_to_clipboard" ? () => {}', source)
+        self.assertIn("handleReaderSelectionChange(blockId, scope, selection, ...rest)", source)
+
+    def test_production_panel_has_no_selection_fixture_hook(self):
+        for name in ("main.js", "model.js"):
+            self.assertNotIn("fixtureSelectionMenu", (ROOT / "mods/jira-peek" / name).read_text())
+
+
 class ScreenshotHostTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -770,7 +949,7 @@ class InputReceiverEnvironmentTests(unittest.TestCase):
 
     def test_every_launch_site_passes_the_home(self):
         source = Path(capture.__file__).read_text()
-        self.assertEqual(source.count("input-receiver.py"), 3)
+        self.assertEqual(source.count("input-receiver.py"), 4)
         for line in source.splitlines():
             if "input-receiver.py" in line and "# " not in line.split("input-receiver.py")[0]:
                 self.assertIn("home", line)

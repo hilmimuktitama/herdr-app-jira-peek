@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import platform
 import plistlib
@@ -171,6 +172,82 @@ func park(_ point: CGPoint) {
     print("parked")
 }
 
+func rightClick(_ point: CGPoint) {
+    func post(_ type: CGEventType, _ button: CGMouseButton) {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)?
+            .post(tap: .cghidEventTap)
+    }
+    CGWarpMouseCursorPosition(point)
+    CGAssociateMouseAndMouseCursorPosition(1)
+    usleep(60000)
+    // The pointer move carries the left button, like a real move; only the
+    // press and release carry the right button.
+    post(.mouseMoved, .left)
+    usleep(60000)
+    post(.rightMouseDown, .right)
+    usleep(60000)
+    post(.rightMouseUp, .right)
+    print("right-clicked")
+}
+
+// A drag selects text the way a person does: press, several moved events, release.
+func drag(_ from: CGPoint, _ to: CGPoint) {
+    func moved(_ type: CGEventType, _ point: CGPoint, _ button: CGMouseButton) {
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: button)?
+            .post(tap: .cghidEventTap)
+    }
+    CGWarpMouseCursorPosition(from)
+    CGAssociateMouseAndMouseCursorPosition(1)
+    usleep(60000)
+    moved(.mouseMoved, from, .left)
+    usleep(60000)
+    moved(.leftMouseDown, from, .left)
+    usleep(60000)
+    let steps = 8
+    for step in 1...steps {
+        let fraction = Double(step) / Double(steps)
+        let point = CGPoint(x: from.x + (to.x - from.x) * fraction,
+                            y: from.y + (to.y - from.y) * fraction)
+        moved(.leftMouseDragged, point, .left)
+        usleep(30000)
+    }
+    moved(.leftMouseUp, to, .left)
+    print("dragged")
+}
+
+// Send one key to the isolated PID only (never a global, untargeted event).
+func keys(_ pid: Int32, _ code: UInt16, _ shifted: Bool) {
+    let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true)!
+    let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!
+    if shifted {
+        down.flags = .maskShift
+        up.flags = .maskShift
+    }
+    down.postToPid(pid)
+    usleep(20000)
+    up.postToPid(pid)
+    print("posted=\(code)")
+}
+
+// 1 when the topmost window at the point belongs to `pid`, else 0. Used so a
+// foreign window (an open prompt, another app) never silently swallows a press.
+// Reads owner pids and rectangles only; never a title or window content.
+func cover(_ pid: Int32, _ point: CGPoint) {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { print("0"); return }
+    for window in windows {
+        guard let layer = window[kCGWindowLayer as String] as? Int, layer == 0 else { continue }
+        guard let bounds = window[kCGWindowBounds as String] as? [String: Any] else { continue }
+        let x = bounds["X"] as? Double ?? 0, y = bounds["Y"] as? Double ?? 0
+        let width = bounds["Width"] as? Double ?? 0, height = bounds["Height"] as? Double ?? 0
+        if point.x < x || point.x >= x + width || point.y < y || point.y >= y + height { continue }
+        let owner = window[kCGWindowOwnerPID as String] as? Int ?? -1
+        print(owner == Int(pid) ? "1" : "0")
+        return
+    }
+    print("0")
+}
+
 func escape(_ pid: Int32) {
     let down = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)!
     let up = CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)!
@@ -188,6 +265,11 @@ case "activate": activate(Int32(number(args[2])))
 case "frontmost": frontmost()
 case "click": click(CGPoint(x: number(args[2]), y: number(args[3])))
 case "park": park(CGPoint(x: number(args[2]), y: number(args[3])))
+case "rightclick": rightClick(CGPoint(x: number(args[2]), y: number(args[3])))
+case "drag": drag(CGPoint(x: number(args[2]), y: number(args[3])),
+                  CGPoint(x: number(args[4]), y: number(args[5])))
+case "keys": keys(Int32(number(args[2])), UInt16(number(args[3])), number(args[4]) != 0)
+case "cover": cover(Int32(number(args[2])), CGPoint(x: number(args[3]), y: number(args[4])))
 case "escape": escape(Int32(number(args[2])))
 default: exit(64)
 }
@@ -463,6 +545,18 @@ def menu_card_width_expression(panel_source):
                        "literal in main.js; the fixture cannot record the real card width")
 
 
+# A synthetic theme exercises host-derived colors and closely spaced surface
+# tones without reading any theme or setting from the user's app home.
+MATRIX_THEMES = ("graphite", "paper", "fixture-slate")
+SLATE_THEME = {
+    "background": "#27313a", "foreground": "#e2ebf0", "selection": "#445562",
+    "colors": {"surface": "#2d3740", "input": "#35404a", "selected": "#435462",
+               "hover": "#384854", "accent": "#87ddcd", "muted": "#bac9d3"},
+    "ansi": ["#394854", "#ff9999", "#9bd8a9", "#ebca86", "#97caff", "#e2b4ec", "#8fded9", "#e2ebf0",
+             "#8596a6", "#ffb0ad", "#b0efbf", "#ffe19b", "#acd7ff", "#f0caff", "#adf2ec", "#ffffff"],
+}
+
+
 def capture_targets(output_dir=None):
     """Keep the public gallery small; explicit QA output retains every view."""
     captures = [
@@ -480,6 +574,7 @@ def capture_targets(output_dir=None):
             ("refreshing", "app-refreshing.png"), ("loading", "app-loading.png"),
             ("paused", "app-paused.png"), ("refreshing-large", "app-refreshing-large.png"),
             ("options", "app-options.png"), ("browse", "app-browse.png"),
+            ("fields-picker", "fields-picker.png"), ("connection", "connection.png"),
             ("excluded", "filtered-result.png"), ("lookup", "direct-lookup.png"),
             ("title-300", "title-300.png"), ("title-360", "title-360.png"),
             ("title-420", "title-420.png"),
@@ -493,7 +588,7 @@ def capture_targets(output_dir=None):
         captures.extend(("peek-key-" + name, OUT / ("keys-" + name + ".png"))
                         for name in ("300", "360", "420", "font16", "font20"))
         captures.extend((f"peek-matrix-{appearance}-{width}-{font}", OUT / f"matrix-{appearance}-{width}-{font}.png")
-                        for appearance in ("graphite", "paper") for font in (13, 16, 20)
+                        for appearance in MATRIX_THEMES for font in (13, 16, 20)
                         for width in ((300, 360, 420) if font < 20 else (360, 420)))
         captures.extend((f"peek-spacing-{state}-{appearance}-{font}", OUT / f"spacing-{state}-{appearance}-{font}.png")
                         for state in ("collapsed", "expanded", "nested") for appearance in ("graphite", "paper") for font in (13, 20))
@@ -840,14 +935,16 @@ def find_menu_card(pixels, panel_top, expected, scale):
     if top is None:
         return None
     left_guess = int(round((expected["cardRight"] - expected["cardWidth"]) * scale))
+    # The input behind the menu can match its translucent border over a
+    # short band. As on the right, prefer the strongest vertical edge.
     left_border = None
+    best_count = 0
     for x in range(left_guess - 8, left_guess + 3):
         count = sum(1 for y in range(top, min(height, top + int(round(200 * scale))))
                     if close_color(pixel(x, y), border))
-        if count >= int(round(20 * scale)):
-            left_border = x
-            break
-    if left_border is None:
+        if count > best_count:
+            left_border, best_count = x, count
+    if left_border is None or best_count < int(round(20 * scale)):
         return None
     return {"left": left_border, "right": right_border, "top": top,
             "width": right_border - left_border}
@@ -1223,6 +1320,127 @@ TERMINAL_LINK_GAP = ("Terminal link previews are not exercised natively: a Cmd/C
                      "The fixture cannot contain that without risking a browser launch, so JP-046 "
                      "stays covered by unit tests and manual review.")
 
+# The reader selection-menu check docks a fictional context column before Peek so
+# the panel's origin is not the window origin. A pointer conversion that subtracts
+# the wrong origin then paints the card far from the press.
+SELECTION_MENU_SIZE = {"width": 360, "height": 660}
+SELECTION_MENU_DOCK = 240
+# Candidate row centres inside the painted card, in logical points from its top.
+SELECTION_MENU_ROW_OFFSETS = (18, 32, 46, 60, 74, 88)
+SELECTION_MENU_KEYS = {"f10": 109, "return": 36}
+
+
+def selection_quote_payload(text, key):
+    """The documented quote payload: each line blockquoted, then the issue key."""
+    lines = str(text or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")
+    body = "\n".join(("> " + line) if line else ">" for line in lines)
+    return body + f"\n({key})"
+
+
+def selection_copy_problems(payload, text):
+    """Copy must put the selected text itself on the clipboard."""
+    if not isinstance(payload, str) or not payload:
+        return ["no clipboard payload was recorded"]
+    if payload != text:
+        return [f"copy payload {payload!r} != selected text {text!r}"]
+    return []
+
+
+def selection_quote_problems(payload, text, key):
+    """Copy as quote must be the blockquote plus the exact issue key."""
+    if not isinstance(payload, str) or not payload:
+        return ["no clipboard payload was recorded"]
+    expected = selection_quote_payload(text, key)
+    problems = [] if payload == expected else [f"quote payload {payload!r} != {expected!r}"]
+    if f"({key})" not in payload:
+        problems.append(f"quote payload does not name {key}")
+    return problems
+
+
+def selection_partial_problems(text, description, title=None):
+    """A partial body drag selects some of the description, never all of it or a label."""
+    selected = (text or "").strip()
+    if len(selected) < 3:
+        return ["selection is too short to be a partial drag"]
+    if title and selected == title.strip():
+        return ["the whole title was selected, not a partial body range"]
+    plain = " ".join((description or "").split())
+    if not plain:
+        return []
+    lines = [" ".join(line.split()) for line in selected.split("\n") if line.strip()]
+    missing = [line for line in lines if line not in plain]
+    if missing:
+        return [f"selected line {line[:60]!r} is not in the issue description" for line in missing[:2]]
+    if selected == (description or "").strip():
+        return ["the whole description was selected, not a partial range"]
+    return []
+
+
+def changed_bounding_box(before, after, step=2, threshold=8, region=None):
+    """Bounding box of pixels that changed between two BMP frames, or None.
+
+    `region` limits the scan to a dict with left/top/right/bottom in frame pixels."""
+    width, height, first = before
+    other_width, other_height, second = after
+    if (width, height) != (other_width, other_height):
+        raise RuntimeError("frames differ in size")
+    if region:
+        x0, x1 = max(0, int(region["left"])), min(width, int(region["right"]) + 1)
+        y0, y1 = max(0, int(region["top"])), min(height, int(region["bottom"]) + 1)
+    else:
+        x0, x1, y0, y1 = 0, width, 0, height
+    left = top = None
+    right = bottom = -1
+    count = 0
+    for y in range(y0, y1, step):
+        for x in range(x0, x1, step):
+            a, b = first(x, y), second(x, y)
+            if max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2])) <= threshold:
+                continue
+            count += 1
+            if left is None or x < left:
+                left = x
+            if top is None or y < top:
+                top = y
+            if x > right:
+                right = x
+            if y > bottom:
+                bottom = y
+    if left is None:
+        return None
+    return {"left": max(0, left - step), "top": max(0, top - step),
+            "right": min(width - 1, right + step), "bottom": min(height - 1, bottom + step),
+            "count": count, "sampled": step}
+
+
+def menu_placement_problems(box, press, tolerance=14, panel_left=None):
+    """The card must paint at the press, and never over the docked pane before Peek."""
+    if not box:
+        return ["no menu card painted after the right press"]
+    problems = []
+    if abs(box["left"] - press[0]) > tolerance or abs(box["top"] - press[1]) > tolerance:
+        problems.append(f"card at {box['left']},{box['top']} is not at the press "
+                        f"{round(press[0])},{round(press[1])}: pointer origin offset")
+    if panel_left is not None and box["left"] < panel_left - 4:
+        problems.append(f"card left {box['left']} paints over the docked pane at {panel_left}")
+    return problems
+
+
+def menu_clamp_problems(box, press, frame, margin=2):
+    """At the panel's right or bottom edge the card must move inside, not overflow."""
+    if not box:
+        return ["no menu card painted after the edge press"]
+    width, height = frame[0], frame[1]
+    problems = []
+    if box["right"] > width - 1 - margin:
+        problems.append(f"card right {box['right']} overflows the frame {width}")
+    if box["bottom"] > height - 1 - margin:
+        problems.append(f"card bottom {box['bottom']} overflows the frame {height}")
+    if box["left"] >= press[0] and box["right"] >= width - 1 - margin:
+        problems.append(f"card left {box['left']} stayed right of the press {round(press[0])}")
+    return problems
+
+
 
 def expected_release_notes_url(version):
     return RELEASE_NOTES_URL_PREFIX + version
@@ -1313,6 +1531,27 @@ def interaction_layout(address):
                     "fixtureInteraction": True, "source": address, "fixtureUiFontSize": 13}},
             }],
         }],
+    }
+
+
+def selection_menu_layout(address):
+    """A docked Peek pane with a nonzero origin: a fictional context block comes first.
+
+    The reader code is the shipped mod; only the QA-only props are added."""
+    name = "peek-selection-menu"
+    panel = {
+        "id": name + "-panel", "type": "block", "size": {"px": SELECTION_MENU_SIZE["height"]},
+        "content": {"mod": "jira-peek", "props": {
+            "fixtureSelectionMenu": True, "source": address, "fixtureUiFontSize": 13}},
+    }
+    return name, {
+        "id": name + "-root", "type": "row", "theme": "graphite",
+        "children": [
+            {"id": name + "-dock", "type": "block", "size": {"px": SELECTION_MENU_DOCK},
+             "content": {"mod": "capture-context"}},
+            {"id": name + "-column", "type": "column", "size": {"px": SELECTION_MENU_SIZE["width"]},
+             "children": [panel]},
+        ],
     }
 
 
@@ -1501,7 +1740,9 @@ def capture_interaction_evidence(app, env, process, home, output_dir, base, addr
 
 
 MENU_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers",
-                     "row context menus", "interaction")
+                     "row context menus", "interaction", "selection menu")
+SELECTION_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers",
+                          "row context menus", "header More menu", "interaction")
 INTERACTION_ONLY_SKIPPED = ("integration sequence", "full QA frames", "presentation modes", "title headers", "row context menus",
                             "header More menu")
 
@@ -1517,6 +1758,8 @@ def finalize_verification(verification, evidence_failures, no_pointer, animation
     no evidence failed (a missing value is not ok). `complete` is the only full-pass signal:
     it needs ok, no failures, no skipped check and no reduced diagnostic."""
     skipped = (list(POINTER_CHECKS) if no_pointer else []) + list(verification.get("omittedChecks") or [])
+    if verification.get("sheetFrames") == []:
+        skipped.append("native sheet integration")
     ok = verification.get("ok") is True and not evidence_failures
     verification["ok"] = ok
     if evidence_failures:
@@ -1542,11 +1785,489 @@ def flag_conflicts(args):
         return "--no-pointer contradicts --menu-check (which runs only pointer evidence)"
     if getattr(args, "interaction_check", False):
         return "--no-pointer contradicts --interaction-check (which runs only pointer evidence)"
+    if getattr(args, "selection_menu_check", False):
+        return "--no-pointer contradicts --selection-menu-check (which runs only pointer evidence)"
     if args.keyboard_entry:
         return "--no-pointer contradicts --keyboard-entry (which posts a native key event)"
     if args.output_dir is None:
         return "--no-pointer applies to QA runs and requires --output-dir"
     return None
+
+
+def capture_selection_menu_evidence(app, env, process, home, output_dir, base, address):
+    """Native JP-012/JP-042 reader selection-menu evidence in a docked pane.
+
+    Drives the shipped reader with real mouse events: a partial drag, a right press in
+    that block, the real Copy and Copy as quote rows, Escape, an outside press and a
+    press in another block. The isolated copy records payloads at the clipboard
+    boundary, so the shared pasteboard is never read or written."""
+    result = {"checks": [], "keyboard": {"status": "not run"}, "issue": None}
+    checks = result["checks"]
+    failures = []
+
+    def check(name, passed, detail, advisory=False):
+        entry = {"name": name, "pass": bool(passed), "detail": detail}
+        if advisory:
+            entry["advisory"] = True
+        checks.append(entry)
+        return passed
+
+    if sys.platform != "darwin":
+        result.update(ok=False, error="selection menu checks need macOS pointer events")
+        return result, ["selection menu"]
+    try:
+        tool = native_input_tool(base)
+
+        def run_tool(*arguments, timeout=15):
+            return subprocess.run([str(tool), *map(str, arguments)], capture_output=True,
+                                  text=True, timeout=timeout)
+
+        (home / "fixture-response.json").write_text(json.dumps({"mode": "success", "rich": True}))
+        name, layout = selection_menu_layout(address)
+        (home / f"layouts/{name}.json").write_text(json.dumps(layout))
+        width, height = SELECTION_MENU_SIZE["width"], SELECTION_MENU_SIZE["height"]
+        subprocess.run([app, "do", "layout.switch", json.dumps({"name": name})], env=env,
+                       capture_output=True, timeout=5, check=True)
+        state, ready = wait_interaction_state(
+            home, lambda s: s.get("ready")
+            and abs(float(s.get("width") or 0) - width) <= 1
+            and abs(float(s.get("height") or 0) - height) <= 1
+            and bool(s.get("title")), timeout=45)
+        check("ready", ready, {key: state.get(key) for key in
+                               ("ready", "presentation", "width", "height", "selected", "title", "demo")})
+        if not ready:
+            raise RuntimeError("the docked selection panel never loaded the fictional issue")
+        key = state["selected"]
+        result["issue"] = {"key": key, "title": state["title"], "docked": SELECTION_MENU_DOCK}
+
+        bounds = run_tool("bounds", process.pid)
+        if bounds.returncode:
+            raise RuntimeError("Could not read the isolated window bounds")
+        window_x, window_y, window_width, window_height = map(float, bounds.stdout.split())
+        active = run_tool("activate", process.pid)
+        if active.returncode == 2:
+            raise RuntimeError("The isolated window was not found: " + active.stderr.strip())
+        if active.returncode:
+            raise RuntimeError(focus_loss_message("activate the isolated window before selection checks")
+                               + ": " + active.stderr.strip())
+
+        def frame(label):
+            path = output_dir / f"selection-{label}.png"
+            capture_mode_frame(app, env, path, base)
+            converted = base / f"selection-{label}.bmp"
+            subprocess.run(["sips", "-s", "format", "bmp", str(path), "--out", str(converted)],
+                           capture_output=True, timeout=20, check=True)
+            return bmp_pixels(converted)
+
+        probe = frame("probe")
+        frame_width, frame_height = probe[0], probe[1]
+        scale = frame_width / window_width
+        if not 1 <= scale <= 3:
+            raise RuntimeError(f"Unexpected native screenshot scale {scale}")
+        result["window"] = {"origin": [window_x, window_y], "size": [window_width, window_height],
+                            "scale": round(scale, 3), "frame": [frame_width, frame_height]}
+        neutral = (window_x + 20, window_y + 40)
+
+        def park():
+            run_tool("park", neutral[0], neutral[1])
+            time.sleep(.35)
+
+        def occluded(point):
+            """True when another process's window owns this screen point.
+
+            A press there never reaches the isolated app. The rig checks the point
+            first so a foreign window is recorded as occlusion instead of being
+            mistaken for a product failure. Owner pid and rectangle only."""
+            got = run_tool("cover", process.pid, round(point[0]), round(point[1]))
+            return got.returncode != 0 or got.stdout.strip() != "1"
+
+        def note_occluded(label, point):
+            result.setdefault("occluded", []).append(
+                {"check": label, "point": [round(point[0]), round(point[1])]})
+
+        def press(point, label="press"):
+            if occluded(point):
+                note_occluded(label, point)
+                return False
+            park()
+            clicked = run_tool("click", point[0], point[1])
+            time.sleep(.45)
+            return clicked.returncode == 0
+
+        def right_press(point, label="right press"):
+            if occluded(point):
+                note_occluded(label, point)
+                return False
+            # A shell or editor that comes forward between steps would receive the
+            # press instead of the isolated window. Re-activate only when the
+            # isolated app is not frontmost, and record the conflict.
+            front = run_tool("frontmost").stdout.strip()
+            front_pid = int(front) if front.lstrip("-").isdigit() else -1
+            if front_pid != process.pid:
+                result.setdefault("focusLoss", []).append({"beforeRightPress": front_pid})
+                run_tool("activate", process.pid)
+                time.sleep(.4)
+            clicked = run_tool("rightclick", point[0], point[1])
+            time.sleep(.5)
+            return clicked.returncode == 0
+
+        def drag(start, end, label="drag"):
+            for point in (start, end):
+                if occluded(point):
+                    note_occluded(label, point)
+                    return False
+            dragged = run_tool("drag", *start, *end)
+            time.sleep(.45)
+            return dragged.returncode == 0
+
+        def selection_after(previous, timeout=4):
+            deadline = time.monotonic() + timeout
+            latest = read_interaction_state(home)
+            while time.monotonic() < deadline:
+                event = latest.get("selectionEvent") or {}
+                if int(event.get("n") or 0) > previous:
+                    return latest, event
+                time.sleep(.1)
+                latest = read_interaction_state(home)
+            return latest, (latest.get("selectionEvent") or {})
+
+        # A real partial drag. Sweep downward until the title and the body answer;
+        # the harness learns the block from the shipped selection callback.
+        # Presses stay in the reader gutter band, left of any centred prompt, so a
+        # foreign window over the panel's middle cannot swallow the gesture.
+        text_left = window_x + SELECTION_MENU_DOCK + 56
+        text_span = 96
+        title_point = body_point = low_point = None
+        body_text = low_text = None
+        recorded = int((read_interaction_state(home).get("selectionEvent") or {}).get("n") or 0)
+        attempts = []
+        for offset in range(64, int(window_height) - 64, 24):
+            start = (text_left, window_y + offset)
+            end = (start[0] + text_span, start[1])
+            if occluded(start) or occluded(end):
+                note_occluded(f"sweep {offset}", start if occluded(start) else end)
+                attempts.append({"y": offset, "result": "covered"})
+                continue
+            if not drag(start, end, f"sweep {offset}"):
+                attempts.append({"y": offset, "result": "input failed"})
+                continue
+            latest, event = selection_after(recorded)
+            number = int(event.get("n") or 0)
+            if number <= recorded:
+                attempts.append({"y": offset, "result": "no selection callback"})
+                continue
+            recorded = number
+            text = str(event.get("text") or "").strip()
+            attempts.append({"y": offset, "scope": event.get("scope"), "text": text[:40]})
+            if not text:
+                continue
+            is_title = (event.get("scope") == "title"
+                        or bool(latest.get("title")) and text in str(latest.get("title")))
+            if is_title:
+                if title_point is None:
+                    title_point = end
+                continue
+            if body_point is None:
+                problems = selection_partial_problems(text, latest.get("descriptionPlain"), latest.get("title"))
+                if problems:
+                    attempts[-1]["problems"] = problems
+                    continue
+                body_point, body_text = end, text
+                break
+        result["sweep"] = attempts
+        check("partialDrag", body_point is not None and bool(body_text),
+              {"text": (body_text or "")[:80], "length": len(body_text or ""),
+               "bodyPoint": list(body_point or []), "titlePoint": list(title_point or [])})
+        if body_point is None:
+            raise RuntimeError("No partial body selection was produced by a drag")
+
+        def restore_selection():
+            """Dismiss any card, then drag the same body line again; returns (text, point)."""
+            press((window_x + SELECTION_MENU_DOCK + 8, body_point[1]), "dismiss")
+            dragged = int((read_interaction_state(home).get("selectionEvent") or {}).get("n") or 0)
+            start = (body_point[0] - text_span, body_point[1])
+            drag(start, body_point, "restore selection")
+            latest, event = selection_after(dragged)
+            text = str((latest.get("selection") or {}).get("text") or "").strip()
+            return text or body_text, body_point
+
+        def menu_now():
+            return read_interaction_state(home).get("selectionMenu") or None
+
+        def menu_rect(menu, pad=0):
+            """The card's own rectangle from the painted state, in frame pixels."""
+            left = (SELECTION_MENU_DOCK + menu["x"]) * scale
+            top = (panel_top_screen - window_y + menu["y"]) * scale
+            return {"left": int(math.floor(left)) - pad, "right": int(math.ceil(left + menu["w"] * scale)) + pad,
+                    "top": int(math.floor(top)) - pad, "bottom": int(math.ceil(top + menu["h"] * scale)) + pad}
+
+        def painted(before_frame, after_frame, menu):
+            """A card really painted in its own rectangle, not a repaint elsewhere."""
+            rect = menu_rect(menu, 2)
+            box = changed_bounding_box(before_frame, after_frame, region=rect)
+            if not box:
+                return None
+            area = max(1, (rect["right"] - rect["left"]) * (rect["bottom"] - rect["top"]))
+            return box if box["count"] * box["sampled"] ** 2 >= area * 0.1 else None
+
+        def press_panel(point):
+            return ((point[0] - window_x) - SELECTION_MENU_DOCK,
+                    (point[1] - panel_top_screen))
+
+        restore_selection()
+        park()
+        before = frame("body")
+        before_ups = int((read_interaction_state(home).get("rightUp") or 0))
+        right_press(body_point, "body press")
+        park()
+        menu = menu_now()
+        if not menu:
+            raise RuntimeError("The right press opened no selection menu")
+        # The menu's own panel-local position minus the press gives the panel
+        # origin the host omits; this is the conversion the fixture must prove.
+        panel_top_screen = body_point[1] - menu["y"]
+        panel_origin_x = body_point[0] - menu["x"]
+        opened = frame("open")
+        card = painted(before, opened, menu)
+        result["menuBox"] = {key: menu[key] for key in ("x", "y", "w", "h")}
+        result["card"] = card
+        result["panelOrigin"] = {"x": panel_origin_x - window_x, "y": panel_top_screen - window_y}
+        result["rightUp"] = int((read_interaction_state(home).get("rightUp") or 0)) - before_ups
+        result["fieldRight"] = read_interaction_state(home).get("fieldRight")
+        check("menuOpened", card is not None and result["rightUp"] >= 1,
+              {"card": card, "box": result["menuBox"], "press": list(body_point),
+               "rightUp": result["rightUp"], "occluded": result.get("occluded")})
+        press_px, press_py = press_panel(body_point)
+        place = {"x": menu["x"], "y": menu["y"], "w": menu["w"], "h": menu["h"]}
+        problems = []
+        if abs(panel_origin_x - (window_x + SELECTION_MENU_DOCK)) > 2:
+            problems.append(f"panel origin x {panel_origin_x - window_x} != dock {SELECTION_MENU_DOCK}")
+        if abs(place["x"] - press_px) > 14 or abs(place["y"] - press_py) > 14:
+            problems.append(f"card at {place['x']},{place['y']} is not at the press "
+                            f"{round(press_px)},{round(press_py)}: pointer origin offset")
+        if place["x"] < 0 or place["x"] + place["w"] > width:
+            problems.append(f"card {place['x']}..{place['x'] + place['w']} leaves the pane {width}")
+        check("menuAtPointer", not problems, problems or {"box": place, "press": list(body_point)})
+
+        escaped = run_tool("escape", process.pid)
+        time.sleep(.5)
+        park()
+        closed = frame("escape")
+        still_shown = menu_now()
+        remaining = painted(opened, closed, menu) is not None
+        after_escape = read_interaction_state(home)
+        check("escapeClosesMenu", escaped.returncode == 0 and still_shown is None and remaining,
+              {"cardStillShown": still_shown, "cardRemoved": remaining,
+               "escape": escaped.stdout.strip()})
+        check("escapeKeepsReader", after_escape.get("ready") and after_escape.get("selected") == key,
+              {"selected": after_escape.get("selected"), "ready": after_escape.get("ready")})
+        if not (after_escape.get("ready") and after_escape.get("selected") == key):
+            raise RuntimeError("Escape left the reader while a selection menu was open")
+
+        restore_selection()
+        right_press(body_point, "reopen press")
+        park()
+        reopened = frame("reopened")
+        reopened_menu = menu_now()
+        reopened_card = painted(before, reopened, reopened_menu) if reopened_menu else None
+        outside = (window_x + SELECTION_MENU_DOCK + 8, body_point[1])
+        pressed = press(outside, "outside press")
+        park()
+        after_outside = frame("outside")
+        still_open = menu_now()
+        cleared = reopened_menu is not None and painted(reopened, after_outside, reopened_menu) is not None
+        check("outsidePressClosesMenu",
+              pressed and reopened_card is not None and still_open is None and cleared,
+              {"card": reopened_card, "cardStillShown": still_open, "cleared": cleared})
+
+        # Find the two real rows by pressing candidate centres inside the state card.
+        text, point = restore_selection()
+        right_press(point, "row-open press")
+        park()
+        row_menu = menu_now()
+        found, unexpected = {}, []
+        if row_menu:
+            for offset in SELECTION_MENU_ROW_OFFSETS:
+                text, point = restore_selection()
+                right_press(point, "row press")
+                card_at = menu_now()
+                if not card_at:
+                    continue
+                target = (window_x + SELECTION_MENU_DOCK + card_at["x"] + 12,
+                          panel_top_screen + card_at["y"] + offset)
+                before_copies = len(read_interaction_state(home).get("copies") or [])
+                press(target, "row action")
+                latest = read_interaction_state(home)
+                copies = latest.get("copies") or []
+                if len(copies) <= before_copies:
+                    continue
+                payload = copies[-1].get("value")
+                entry = {"offset": offset, "payload": payload, "selection": text,
+                         "selectionCleared": not (latest.get("selection") or {}).get("text")}
+                if payload == selection_quote_payload(text, key):
+                    found["quote"] = entry
+                elif payload == text:
+                    found["copy"] = entry
+                else:
+                    unexpected.append({"offset": offset, "payload": str(payload)[:80]})
+                if "quote" in found and "copy" in found:
+                    break
+        result["rows"] = found
+        result["unexpectedRows"] = unexpected
+        result["selectionClearedOnPress"] = {name: entry.get("selectionCleared")
+                                             for name, entry in found.items()}
+        copy_problems = (["no Copy row was activated by a pointer press"] if "copy" not in found
+                         else selection_copy_problems(found["copy"]["payload"],
+                                                      found["copy"]["selection"]))
+        check("copyRow", not copy_problems, copy_problems or found.get("copy"))
+        quote_problems = (["no Copy as quote row was activated by a pointer press"]
+                          if "quote" not in found else
+                          selection_quote_problems(found["quote"]["payload"],
+                                                   found["quote"]["selection"], key))
+        check("quoteRow", not quote_problems, quote_problems or found.get("quote"))
+
+        # Another block must not offer this block's text. The title is a distinct
+        # selectable block; with no title hit, use the reader gutter.
+        other_press = title_point or (window_x + SELECTION_MENU_DOCK + 8, body_point[1])
+        text, point = restore_selection()
+        other_ups = int((read_interaction_state(home).get("rightUp") or 0))
+        right_press(other_press, "other-block press")
+        other_ups = int((read_interaction_state(home).get("rightUp") or 0)) - other_ups
+        park()
+        other_frame = frame("other-block")
+        other_menu = menu_now()
+        other_card = painted(before, other_frame, other_menu) if other_menu else None
+        other_payload = other_menu.get("text") if other_menu else None
+        check("unrelatedBlock", other_ups >= 1 and other_menu is None
+              and other_payload != text
+              and other_payload != selection_quote_payload(text, key),
+              {"card": other_card, "menu": other_menu, "payload": str(other_payload)[:60],
+               "rightUp": other_ups, "point": list(other_press), "fromTitle": bool(title_point)})
+
+        # A lower body selection proves bottom-edge clamping when one is reachable.
+        # Walk up from the panel's bottom because the last line is the clearest.
+        grabbed = int((read_interaction_state(home).get("selectionEvent") or {}).get("n") or 0)
+        for offset in (680, 640, 600, 560):
+            low_start = (text_left, window_y + offset)
+            low_end = (text_left + text_span, low_start[1])
+            if occluded(low_start) or occluded(low_end):
+                note_occluded(f"low sweep {offset}", low_start if occluded(low_start) else low_end)
+                continue
+            if not drag(low_start, low_end, f"low sweep {offset}"):
+                continue
+            latest, event = selection_after(grabbed)
+            number = int(event.get("n") or 0)
+            if number <= grabbed:
+                continue
+            grabbed = number
+            text = str(event.get("text") or "").strip()
+            if text and text != str(latest.get("title") or "").strip() and not selection_partial_problems(
+                    text, latest.get("descriptionPlain"), latest.get("title")):
+                low_point, low_text = low_end, text
+                break
+
+        # Right edge: the card must move inside the pane, not overflow it. The
+        # press y stays below any foreign window over the panel's top half.
+        text, point = restore_selection()
+        edge_y = min(window_y + 640, max(window_y + 440, point[1]))
+        edge = (window_x + SELECTION_MENU_DOCK + width - 24, edge_y)
+        right_press(edge, "right-edge press")
+        park()
+        edge_menu = menu_now()
+        edge_frame = frame("edge")
+        edge_card = painted(before, edge_frame, edge_menu) if edge_menu else None
+        result["edgeCard"] = edge_card
+        result["edgeMenu"] = {key: (edge_menu or {}).get(key) for key in ("x", "y", "w", "h")}
+        edge_px, _ = press_panel(edge)
+        problems = []
+        if not edge_menu:
+            problems.append("no menu card painted after the edge press")
+        else:
+            if edge_menu["x"] + edge_menu["w"] > width - 8 + 1:
+                problems.append(f"card right {edge_menu['x'] + edge_menu['w']} overflows the pane {width}")
+            if edge_menu["x"] < 7:
+                problems.append(f"card left {edge_menu['x']} is outside the pane")
+            if edge_menu["x"] >= edge_px - 8:
+                problems.append(f"card left {edge_menu['x']} stayed at the press {round(edge_px)}")
+            if edge_card is None:
+                problems.append("the clamped card was not painted in its own rectangle")
+        check("rightEdgeClamp", not problems, problems or {"card": edge_card,
+                                                          "box": result["edgeMenu"], "press": list(edge)})
+
+        if low_point:
+            text, point = restore_selection()
+            bottom = (window_x + SELECTION_MENU_DOCK + width - 40, low_point[1])
+            right_press(bottom, "bottom-edge press")
+            park()
+            bottom_menu = menu_now()
+            bottom_frame = frame("bottom")
+            bottom_card = painted(before, bottom_frame, bottom_menu) if bottom_menu else None
+            _, bottom_py = press_panel(bottom)
+            problems = []
+            if not bottom_menu:
+                problems.append("no menu card painted after the bottom-edge press")
+            else:
+                if bottom_menu["y"] + bottom_menu["h"] > height - 8 + 1:
+                    problems.append(f"card bottom {bottom_menu['y'] + bottom_menu['h']} overflows the pane {height}")
+                if bottom_menu["y"] < 7:
+                    problems.append(f"card top {bottom_menu['y']} is outside the pane")
+                if bottom_menu["y"] >= bottom_py - 8:
+                    problems.append(f"card top {bottom_menu['y']} stayed below the press {round(bottom_py)}")
+                if bottom_card is None:
+                    problems.append("the clamped card was not painted in its own rectangle")
+            check("bottomEdgeClamp", not problems, problems or {"card": bottom_card,
+                                                               "press": list(bottom)})
+        else:
+            check("bottomEdgeClamp", True, "no body selection near the bottom edge was reachable",
+                  advisory=True)
+
+        # Shift+F10 is the documented issue-menu chord; record whether it opens a
+        # selection menu and whether Return copies the selected text.
+        text, point = restore_selection()
+        posted = run_tool("keys", process.pid, SELECTION_MENU_KEYS["f10"], 1)
+        time.sleep(.5)
+        park()
+        key_card = changed_bounding_box(before, frame("keyboard"))
+        keyboard = {"status": "not observed", "card": key_card}
+        if posted.returncode == 0 and key_card:
+            run_tool("keys", process.pid, SELECTION_MENU_KEYS["return"], 0)
+            time.sleep(.5)
+            copies = read_interaction_state(home).get("copies") or []
+            payload = (copies[-1] or {}).get("value") if copies else None
+            if payload == text or payload == selection_quote_payload(text, key):
+                keyboard = {"status": "passed", "payload": str(payload)[:80]}
+            else:
+                keyboard = {"status": "other action", "payload": str(payload)[:80]}
+        result["keyboard"] = keyboard
+        check("keyboardActivation", keyboard.get("status") == "passed", keyboard, advisory=True)
+
+        status = app_status(app, env)
+        if status.get("errors"):
+            check("nativeErrors", False, status["errors"])
+        if status.get("overlays"):
+            check("overlays", False, status["overlays"])
+    except Exception as error:
+        result["error"] = str(error)
+        check("completed", False, str(error))
+        with contextlib.suppress(Exception):
+            (output_dir / "selection-app.log").write_bytes((base / "app.log").read_bytes())
+            (output_dir / "selection-last-state.json").write_text(
+                json.dumps(read_interaction_state(home), indent=2) + "\n")
+            subprocess.run([app, "shot", str(output_dir / "selection-failure.png")], env=env,
+                           capture_output=True, timeout=10)
+    result["ok"] = bool(checks) and all(item["pass"] for item in checks if not item.get("advisory"))
+    failures = [item["name"] for item in checks
+                if not item["pass"] and not item.get("advisory")]
+    print("Selection menu: " + ("PASS" if result["ok"] else
+                                "FAIL: " + "; ".join(failures or [result.get("error", "unknown")])),
+          flush=True)
+    return result, ([] if result["ok"] else ["selection menu"])
+
+
+def selection_menu_only_verification(verification, failures):
+    """--selection-menu-check is focused evidence: ok at most, never complete."""
+    verification.update(ok=not failures, complete=False, skippedChecks=list(SELECTION_ONLY_SKIPPED))
+    return verification
 
 
 def capture_menu_evidence(app, env, process, home, output_dir, base):
@@ -1840,6 +2561,7 @@ def main():
     parser.add_argument("--row-stress", action="store_true", help="Exercise more than 10,000 native row allocations and retirements")
     parser.add_argument("--menu-check", action="store_true", help="Run only the isolated header More-menu evidence")
     parser.add_argument("--interaction-check", action="store_true", help="Run only the isolated pointer Pin/Unpin/Pin, Copy as Markdown clipboard and What's new URL evidence (macOS; keep input idle)")
+    parser.add_argument("--selection-menu-check", action="store_true", help="Run only the isolated reader selection-menu evidence: partial drag, right press, Copy / Copy as quote payloads, Escape, outside press, edge clamping (macOS; keep input idle; payloads are recorded in the fixture, never the pasteboard)")
     parser.add_argument("--diagnostic-without-focus-tests", action="store_true", help="Run remaining integration checks while explicitly excluding the two known native focus failures; never native acceptance")
     parser.add_argument("--bridge-binary", type=Path, help="Use an alternate bridge executable only inside the disposable fixture")
     parser.add_argument("--await-activation", action="store_true", help="Pause before integration so the isolated window can be activated for focus checks")
@@ -1857,7 +2579,7 @@ def main():
         if not result.get("ok"):
             raise SystemExit(1)
         return
-    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer, interaction_only=args.interaction_check)
+    capture_app(args.app_binary, review=args.app_review, output_dir=args.output_dir, row_stress=args.row_stress, panel_revision=args.panel_revision, await_activation=args.await_activation, bridge_binary=args.bridge_binary, diagnostic_without_focus=args.diagnostic_without_focus_tests, menu_only=args.menu_check, no_pointer=args.no_pointer, interaction_only=args.interaction_check, selection_menu_only=args.selection_menu_check)
 
 
 def production_bridge():
@@ -1891,14 +2613,141 @@ def attach_fixture(home, source, app, env):
         shutil.copy2(prepared, home / "layouts" / name)
 
 
-def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False, interaction_only=False):
+# Stock sheet base frames: terminal focused, sidebar hidden, Peek visible in the
+# generated column. Keep the original QA combinations for comparison.
+SHEET_EVIDENCE = (
+    {"theme": "graphite", "gap": "off", "frame": "sheet-graphite"},
+    {"theme": "paper", "gap": "8", "frame": "sheet-paper"},
+    {"theme": "fixture-slate", "gap": "12", "frame": "sheet-fixture-slate"},
+)
+# Two extra base frames separate the two variables. `sheet-paper-off` repeats
+# the graphite/off setup with only the theme changed; `sheet-graphite-8` repeats
+# the paper/8 setup with only the theme changed. Both use the same width, focus
+# and visibility as the frames they pair with.
+SHEET_MATRIX = (
+    {"theme": "paper", "gap": "off", "frame": "sheet-paper-off"},
+    {"theme": "graphite", "gap": "8", "frame": "sheet-graphite-8"},
+)
+
+
+def sheet_variant(template, theme, gap):
+    """Build one stock-sheet variant without changing its size or pane order."""
+    layout = json.loads(template)
+    layout["theme"] = theme
+    layout["options"]["pane_gaps"]["default"] = gap
+    find_layout_node(layout, "sidebar")["hidden"] = True
+    panel = find_layout_node(layout, "jira-peek")
+    find_layout_node(panel, "jira-peek-view")["content"]["props"].update(demo=True, sheetCheck="column")
+    panel["hidden"] = False
+    return layout
+
+
+def capture_sheet_evidence(app, env, home, output_dir, base):
+    """Use the installed toolbar and the host's Files/Changes stack in a fictional space."""
+    template = (home / "layouts/main-jira-peek.json").read_text()
+    stock = json.loads(template)
+    ids = {node.get("id") for node in layout_nodes(stock)}
+    if "sheet" not in ids and "panel-body" not in ids:
+        print("Skipping native sheet integration on a layout without a sheet", flush=True)
+        return []
+    try:
+        sheet = find_layout_node(stock, "sheet")
+        stack = find_layout_node(sheet, "panel-body")
+        column = next(child for child in sheet.get("children", []) if child.get("id") == "jira-peek")
+        view = find_layout_node(column, "jira-peek-view")
+    except StopIteration:
+        raise RuntimeError("Expected the Files/Changes stack and embedded Jira Peek column in the stock sheet") from None
+    if (stack.get("type") != "stack" or column.get("type") != "column"
+            or view.get("content", {}).get("mod") != "jira-peek"):
+        raise RuntimeError("Unexpected stock sheet stack or panel type")
+
+    def command(action, **args):
+        subprocess.run([app, "do", action, json.dumps(args)], env=env, capture_output=True, timeout=5, check=True)
+
+    folder = base / "Catalog"
+    folder.mkdir()
+    (folder / "filters.js").write_text("export const filters = [];\n")
+    (home / "fixture-discovery").write_text("DEMO-1042")
+    command("space.new", name="Catalog", folder=str(folder),
+            argv=[sys.executable, str(OUT / "input-receiver.py"), str(home)])
+    frames = []
+
+    def frame(label):
+        time.sleep(.6)
+        status = app_status(app, env)
+        if status.get("errors") or status.get("overlays"):
+            raise RuntimeError("Obscured sheet fixture or host error in " + label)
+        capture_mode_frame(app, env, output_dir / (label + ".png"), base)
+        frames.append(label)
+        return status.get("focused_pane")
+
+    def variant(theme, gap, name):
+        layout = sheet_variant(template, theme, gap)
+        (home / f"layouts/{name}.json").write_text(json.dumps(layout))
+        command("layout.switch", name=name)
+        time.sleep(.5)
+        return layout
+
+    for item in SHEET_EVIDENCE:
+        theme, gap, name = item["theme"], item["gap"], item["frame"]
+        layout = variant(theme, gap, name)
+        terminal = frame(name)
+        if theme == "graphite":
+            panel = find_layout_node(layout, "jira-peek")
+            view = find_layout_node(panel, "jira-peek-view")
+            command("pane.go", direction="right")
+            if frame(name + "-focus") == terminal:
+                # A layout mod can keep the underlying terminal pane ID.
+                if (output_dir / (name + ".png")).read_bytes() == (output_dir / (name + "-focus.png")).read_bytes():
+                    raise RuntimeError("No visible focus change on sheet entry")
+            command("pane.go", direction="left")
+            command("layout.show", id="panel")
+            for child in ("files", "changes"):
+                command("layout.select", stack="panel-body", child=child)
+                frame(name + "-" + child)
+            for action in ("hide", "show"):
+                command("layout." + action, id="jira-peek")
+                frame(name + "-" + action)
+            (home / "fixture-discovery").write_text("\033]11;#243640\007DEMO-1042")
+            frame(name + "-program")
+            (home / "fixture-discovery").write_text("\033]111\007DEMO-1042")
+            # A personal stack can host Peek directly. Exercise activation
+            # without changing how the generated toolbar toggles its column.
+            find_layout_node(layout, "sheet")["children"].remove(panel)
+            find_layout_node(layout, "panel")["hidden"] = False
+            stack = find_layout_node(layout, "panel-body")
+            view["id"] = "jira-peek"
+            view["content"]["props"]["sheetCheck"] = "stack"
+            find_layout_node(layout, "tabs")["content"]["mod"] = "sheet-tabs"
+            for choice in layout["options"]["pane_gaps"]["set"].values():
+                choice.pop("jira-peek", None)
+            stack["children"].append(view)
+            (home / "layouts/peek-personal-stack.json").write_text(json.dumps(layout))
+            command("layout.switch", name="peek-personal-stack")
+            time.sleep(.5)
+            for child, label in (("jira-peek", "open"), ("files", "away"), ("jira-peek", "return")):
+                command("layout.select", stack="panel-body", child=child)
+                frame("sheet-stack-" + label)
+    for item in SHEET_MATRIX:
+        variant(item["theme"], item["gap"], item["frame"])
+        frame(item["frame"])
+    for first, second in (("graphite-files", "graphite-changes"), ("graphite-hide", "graphite-show"),
+                          ("stack-open", "stack-away"), ("stack-away", "stack-return")):
+        if (output_dir / f"sheet-{first}.png").read_bytes() == (output_dir / f"sheet-{second}.png").read_bytes():
+            raise RuntimeError(f"No visible change between {first} and {second}")
+    return frames
+
+
+def capture_app(binary=None, review=False, output_dir=None, row_stress=False, panel_revision=None, await_activation=False, bridge_binary=None, diagnostic_without_focus=False, menu_only=False, no_pointer=False, interaction_only=False, selection_menu_only=False):
     """Native app frames only; never use the person's app home or core socket."""
-    if no_pointer and (menu_only or interaction_only or output_dir is None):
-        raise SystemExit("--no-pointer needs --output-dir and cannot be combined with --menu-check or --interaction-check")
+    if no_pointer and (menu_only or interaction_only or selection_menu_only or output_dir is None):
+        raise SystemExit("--no-pointer needs --output-dir and cannot be combined with --menu-check, --interaction-check or --selection-menu-check")
     if review and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-frames-")
     if menu_only and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-menu-")
+    if selection_menu_only and output_dir is None:
+        output_dir = tempfile.mkdtemp(prefix="jira-peek-selection-menu-")
     if interaction_only and output_dir is None:
         output_dir = tempfile.mkdtemp(prefix="jira-peek-interaction-")
     output_dir = Path(output_dir).resolve() if output_dir else None
@@ -2072,6 +2921,25 @@ export default class NativeCheck extends Panel {
       props()?.freezeAnimation && options.spin ? {...options, spin: false} : options));
   }
   renderFields(...args) { this.fixtureRenderedEditor=this.fieldEditor; return super.renderFields(...args); }
+  // QA-only (fixtureSelectionMenu). Record the payload at the clipboard
+  // boundary instead of writing the person's shared pasteboard: the shipped
+  // action, selection snapshot and quote formatting all still run.
+  copy(value, cx, ...rest) {
+    if (!props()?.fixtureSelectionMenu) return super.copy(value, cx, ...rest);
+    this.fixtureCopies = [...(this.fixtureCopies || []), {value, label: rest[0] ?? "Copied"}];
+    const sink = new Proxy(cx, {get: (target, key) => key === "write_to_clipboard" ? () => {}
+      : (typeof target[key] === "function" ? target[key].bind(target) : target[key])});
+    return super.copy(value, sink, ...rest);
+  }
+  // QA-only: the native selection callback is the only place the dragged text
+  // and its end position are visible to the rig.
+  handleReaderSelectionChange(blockId, scope, selection, ...rest) {
+    if (props()?.fixtureSelectionMenu) this.fixtureSelectionEvent = {
+      n: (this.fixtureSelectionEvent?.n || 0) + 1, blockId, scope,
+      text: typeof selection?.text === "string" ? selection.text : null,
+      position: selection?.position || null, range: selection?.range || null};
+    return super.handleReaderSelectionChange(blockId, scope, selection, ...rest);
+  }
   invalidate(cx) {
     this.fixtureInvalidation = {reason:this.fixtureInvalidationReason || "request-context-or-authentication",
       selected:this.model.current?.selected, keys:this.model.current?.keys,
@@ -2166,6 +3034,22 @@ export default class NativeCheck extends Panel {
       pinnedIssueKey:s?.pinnedIssueKey || null,moreOpen:!!this.moreOpen,demo:!!this.demo,
       installedVersion:this.installedVersion || null,interceptsOpenUrl:true,
       openUrls:shared("fixture.open-urls") || [],copyNote:this.copyNote || null,
+      selection:this.readerSelection ? {blockId:this.readerSelection.blockId,scope:this.readerSelection.scope,
+        key:this.readerSelection.key,text:this.readerSelection.text} : null,
+      selectionEvent:this.fixtureSelectionEvent || null,
+      fieldRight:this.fixtureFieldRight || null,
+      rightUp:this.fixtureRightUp || 0,
+      selectionMenu:this.readerSelectionMenu ? {blockId:this.readerSelectionMenu.blockId,
+        text:this.readerSelectionMenu.text,x:this.readerSelectionMenu.x,y:this.readerSelectionMenu.y,
+        w:this.selectionMenuWidth(),h:this.selectionMenuHeight()} : null,
+      copies:this.fixtureCopies || [],
+      descriptionPlain:(() => { const d=issue?.description, out=[];
+        const walk=value => { if (typeof value === "string") { out.push(value); return; }
+          if (Array.isArray(value)) { value.forEach(walk); return; }
+          if (value && typeof value === "object") {
+            if (typeof value.text === "string") out.push(value.text);
+            if (Array.isArray(value.content)) value.content.forEach(walk); } };
+        walk(d); return out.join("\\n"); })(),
       width:this.width,height:this.height,presentation:this.presentation,
       pointer:this.fixturePointer || {}};
   }
@@ -2423,7 +3307,13 @@ export default class NativeCheck extends Panel {
   renderField(field,...args) {
     if(props()?.modeEvidence || props()?.fixtureHeaders)
       this.fixtureModeOrder.push({kind:"field",id:field.id,section:field.section});
-    return super.renderField(field,...args);
+    const el=super.renderField(field,...args);
+    if(!props()?.fixtureSelectionMenu) return el;
+    // QA-only: record whether the field wrapper itself saw a right press, so a
+    // press lost before the prose block is distinguishable from an inert menu.
+    return el.on_mouse_down("right",event=>{
+      this.fixtureFieldRight={n:(this.fixtureFieldRight?.n||0)+1,field:field?.id,
+        position:event?.position||null};});
   }
   renderReaderFieldGrid(fields,...args) {
     if(props()?.modeEvidence || props()?.fixtureHeaders)
@@ -2435,6 +3325,11 @@ export default class NativeCheck extends Panel {
   }
   render(cx) {
     this.fixtureRenderCount=(this.fixtureRenderCount || 0)+1;
+    if (props()?.sheetCheck && this.width > 0 && this.height > 0 && this.isBareSurface()) {
+      const panel=this.attachedPanelNode();
+      if (panel?.visible && (panel.panel.id !== "jira-peek" || this.canClosePanel() !== (props().sheetCheck === "column")))
+        throw new Error("Unexpected native Peek target in " + props().sheetCheck);
+    }
     if(props()?.modeEvidence || props()?.fixtureHeaders) this.fixtureModeOrder=[];
     if(props()?.fixtureHeaders) { this.fixtureHeaderGrid=false; this.fixtureHeaderGridIds=[]; }
     const activity=props()?.review && this.reviewReady && shared("fixture.activity");
@@ -2493,6 +3388,14 @@ export default class NativeCheck extends Panel {
         control:Object.keys(this.actionFocus).find(id=>this.actionFocus[id].is_focused())};
       const text = JSON.stringify(state);
       if (text !== this.keyboardSnapshot) { this.keyboardSnapshot=text; setShared("fixture.keyboard",state); }
+    }
+    if (props()?.fixtureSelectionMenu) {
+      // QA-only: a release the host delivers to this panel, even when a child
+      // handles it. A press lost to a foreign window never increments this, so
+      // an absent menu cannot be mistaken for an inert one.
+      root = root.on_window_mouse_up("right", () => {
+        this.fixtureRightUp = (this.fixtureRightUp || 0) + 1;
+      });
     }
     return root;
   }
@@ -2556,6 +3459,11 @@ export default class NativeCheck extends Panel {
         this.issuesExpanded=false; this.syncDisclosures();
         this.commentsOpen=expanded; this.linkedOpen=expanded; this.detailsOpen=nested;
       }
+      if (screen === "fields-picker") {
+        this.openFields(cx);
+        this.toggleFieldPlacement(this.fieldEditor.fields.find(f=>f.id==="summary"),cx);
+      }
+      if (screen === "connection") this.connectionSettings=true;
       if (props().captureScreen === "options") this.moreOpen=true;
       if (props().captureScreen === "help") { this.helpTopic="options"; this.helpExpanded="Keyboard"; }
       if (props().captureScreen === "browse") this.issuesExpanded = true;
@@ -2638,7 +3546,7 @@ export default class NativeCheck extends Panel {
         this.scan(cx); this.pump(cx); this.reviewReady=true; cx.notify();
       });
     }
-    if (props()?.fixtureInteraction) {
+    if (props()?.fixtureInteraction || props()?.fixtureSelectionMenu) {
       // Source adoption mirrors review mode without its interactive controls.
       this.issuesExpanded=false; this.live=false;
       setShared("fixture.open-urls",[]);
@@ -2801,6 +3709,12 @@ export default class NativeCheck extends Panel {
         await writeTextFile(fieldPath,fieldText,originalFields);
         await wait(()=>this.fieldLayout.fields.some(f=>f.label==="Agent task brief"));
         this.openFields(cx);
+        const summaryDraft=this.fieldEditor.fields.find(f=>f.id==="summary");
+        await wait(()=>this.fixtureRenderedEditor===this.fieldEditor,"Fields mount");
+        this.toggleFieldPlacement(summaryDraft,cx);
+        await wait(()=>this.actionFocus["field-place-summary-"+summaryDraft.section].is_focused(),"placement focus");
+        this.placeField(summaryDraft,summaryDraft.section,cx);
+        await wait(()=>this.actionFocus["field-place-summary"].is_focused(),"placement trigger focus");
         this.fieldEditor.labels.get("summary").set_value("Stale draft");
         entry.fields.find(f=>f.id==="summary").label="New agent edit";
         const agentText=JSON.stringify(fieldFile);
@@ -3149,9 +4063,9 @@ export default class Context extends View {
   }
 }
 ''')
-        for name, appearance, width in (("peek-search-idle", "graphite", 300), ("peek-search-loading", "graphite", 300), ("peek-search-empty", "graphite", 300), ("peek-search-failure", "graphite", 300), ("peek-my-work-refreshing", "graphite", 300), ("peek-my-work-failure", "graphite", 300), ("peek-search", "graphite", 300), ("peek-search-reader", "graphite", 300), ("peek-my-work", "graphite", 300), ("peek-my-work-reader", "graphite", 300), ("peek-demo", "graphite", 420), ("peek-light", "paper", 420), ("peek-narrow", "graphite", 300), ("peek-refreshing", "graphite", 300), ("peek-loading", "graphite", 300), ("peek-paused", "graphite", 300), ("peek-refreshing-large", "graphite", minimum_stack_width(20)), ("peek-reader", "graphite", 360), ("peek-options", "graphite", 300), ("peek-help", "graphite", 420), ("peek-browse", "graphite", 300), ("peek-alignment", "graphite", 300), ("peek-alignment-wide", "graphite", 420), ("peek-alignment-large", "graphite", minimum_stack_width(20)), ("peek-sticky", "graphite", 420), ("peek-short", "graphite", 300), ("peek-excluded", "graphite", 300), ("peek-lookup", "graphite", 300), ("peek-title-300", "graphite", 300), ("peek-title-360", "graphite", 360), ("peek-title-420", "graphite", 420)):
+        for name, appearance, width in (("peek-search-idle", "graphite", 300), ("peek-search-loading", "graphite", 300), ("peek-search-empty", "graphite", 300), ("peek-search-failure", "graphite", 300), ("peek-my-work-refreshing", "graphite", 300), ("peek-my-work-failure", "graphite", 300), ("peek-search", "graphite", 300), ("peek-search-reader", "graphite", 300), ("peek-my-work", "graphite", 300), ("peek-my-work-reader", "graphite", 300), ("peek-demo", "graphite", 420), ("peek-light", "paper", 420), ("peek-narrow", "graphite", 300), ("peek-refreshing", "graphite", 300), ("peek-loading", "graphite", 300), ("peek-paused", "graphite", 300), ("peek-refreshing-large", "graphite", minimum_stack_width(20)), ("peek-reader", "graphite", 360), ("peek-options", "graphite", 300), ("peek-fields-picker", "graphite", 300), ("peek-connection", "paper", 300), ("peek-help", "graphite", 420), ("peek-browse", "graphite", 300), ("peek-alignment", "graphite", 300), ("peek-alignment-wide", "graphite", 420), ("peek-alignment-large", "graphite", minimum_stack_width(20)), ("peek-sticky", "graphite", 420), ("peek-short", "graphite", 300), ("peek-excluded", "graphite", 300), ("peek-lookup", "graphite", 300), ("peek-title-300", "graphite", 300), ("peek-title-360", "graphite", 360), ("peek-title-420", "graphite", 420)):
             panel_props = {"demo": True}
-            if name in ("peek-search-idle", "peek-search-loading", "peek-search-empty", "peek-search-failure", "peek-my-work-refreshing", "peek-my-work-failure", "peek-search", "peek-search-reader", "peek-my-work", "peek-my-work-reader", "peek-options", "peek-help", "peek-excluded", "peek-lookup", "peek-sticky", "peek-refreshing", "peek-loading", "peek-paused", "peek-refreshing-large"):
+            if name in ("peek-search-idle", "peek-search-loading", "peek-search-empty", "peek-search-failure", "peek-my-work-refreshing", "peek-my-work-failure", "peek-search", "peek-search-reader", "peek-my-work", "peek-my-work-reader", "peek-options", "peek-fields-picker", "peek-connection", "peek-help", "peek-excluded", "peek-lookup", "peek-sticky", "peek-refreshing", "peek-loading", "peek-paused", "peek-refreshing-large"):
                 panel_props["captureScreen"] = name.removeprefix("peek-")
             if name == "peek-refreshing-large": panel_props["fixtureUiFontSize"] = 20
             if animated_frame_name(name) in ANIMATED_FRAMES: panel_props["freezeAnimation"] = True
@@ -3197,7 +4111,9 @@ export default class Context extends View {
             (home / f"layouts/{name}.json").write_text(json.dumps({"id":name+"-root","type":"row","theme":"graphite",
                 "children":[{"id":"context","type":"block","content":{"mod":"capture-context"}},panel]}))
         if output_dir is not None:
-            for appearance in ("graphite", "paper"):
+            (home / "themes").mkdir(exist_ok=True)
+            (home / "themes/fixture-slate.json").write_text(json.dumps(SLATE_THEME))
+            for appearance in MATRIX_THEMES:
                 for width in (300, 360, 420):
                     for font in (13, 16, 20):
                         # 300px is Guard at font 20 (below 18u); omit that cell
@@ -3313,6 +4229,25 @@ export default class Context extends View {
             history = subprocess.run([core, "read", address, "--lines", "200"], env=env, capture_output=True, text=True, timeout=5, check=True).stdout
             if "ABC-1" in screen or "ABC-2" not in screen or "ABC-1" not in history:
                 raise RuntimeError("Fictional source did not establish separate screen/history fixtures")
+            if selection_menu_only:
+                subprocess.run([app, "do", "overlay.close", '{"id":"frame-welcome"}'], env=env, capture_output=True, timeout=5)
+                selection, selection_failures = capture_selection_menu_evidence(
+                    app, env, process, home, output_dir, base, address)
+                verify_host_identity(app, env, identity)
+                verification = {"panelRevision": panel_revision or "working-tree",
+                                "panelSourceSha256": panel_source_sha256,
+                                "herdr_app": app_version,
+                                "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
+                                "host": identity, "selectionMenu": selection}
+                selection_menu_only_verification(verification, selection_failures)
+                (output_dir / "selection-menu-verification.json").write_text(
+                    json.dumps(verification, indent=2) + "\n")
+                if selection_failures:
+                    raise RuntimeError("Native selection-menu evidence failed: " + str(
+                        selection.get("error") or [item["name"] for item in selection["checks"]
+                                                   if not item["pass"] and not item.get("advisory")]))
+                print("Passed native selection-menu evidence: " + str(output_dir), flush=True)
+                return
             if interaction_only:
                 subprocess.run([app, "do", "overlay.close", '{"id":"frame-welcome"}'], env=env, capture_output=True, timeout=5)
                 interaction, interaction_failures = capture_interaction_evidence(
@@ -3412,6 +4347,7 @@ export default class Context extends View {
                 menus, menu_failures = menu_evidence_or_skip(no_pointer, app, env, process, home, output_dir, base)
                 interaction, interaction_failures = interaction_evidence_or_skip(
                     no_pointer, app, env, process, home, output_dir, base, address)
+            sheets = capture_sheet_evidence(app, env, home, output_dir, base) if output_dir and not review else []
             verify_host_identity(app, env, identity)
             evidence_failures = list(mode_failures) + [f"menu-{width}" for width in menu_failures]
             evidence_failures += row_menu_failures + interaction_failures
@@ -3420,7 +4356,7 @@ export default class Context extends View {
             if output_dir:
                 verification = {**result, "panelRevision": panel_revision or "working-tree", "bridge": bridge_identity or "shell", "herdr_app": app_version,
                                 "herdr_core": subprocess.check_output([core, "--version"], env=env, text=True).strip(),
-                                "host": identity, "modes": modes, "titleHeaders": title_headers,
+                                "host": identity, "sheetFrames": sheets, "modes": modes, "titleHeaders": title_headers,
                                 "menus": menus, "rowMenus": row_menus, "interaction": interaction}
                 finalize_verification(verification, evidence_failures, no_pointer,
                                       [target.name for _, target in capture_targets(output_dir)
@@ -3468,7 +4404,9 @@ export default class Context extends View {
                 toolbar_layout = json.loads((home / "layouts/main-jira-peek.json").read_text())
                 find_layout_node(toolbar_layout, "main")["content"] = {"terminal":address}
                 panel = find_layout_node(toolbar_layout, "jira-peek")
-                panel.update(hidden=True, content={"mod":"jira-peek", "props":{"review":True,"many":True,"source":address}})
+                panel["hidden"] = True
+                view = next(n for n in layout_nodes(panel) if n.get("content", {}).get("mod") == "jira-peek")
+                view["content"].setdefault("props", {}).update(review=True, many=True, source=address)
                 (home / "layouts/peek-review-toolbar.json").write_text(json.dumps(toolbar_layout))
                 # Preserve host actions such as terminal paste while adding
                 # Peek's optional bindings, just as a normal install does.

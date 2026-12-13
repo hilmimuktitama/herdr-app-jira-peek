@@ -38,7 +38,28 @@ choices, keep interactions consistent. Add complexity only for clear user
 benefit. Keep council and delegates in scope. Deferred work stays stopped until
 the user resumes it.
 
+- Follow Herdr's theme, spacing and focus conventions. Keep familiar header
+  actions compact. The three source icons keep 32px targets, tooltips and
+  accessible names at every width where they appear. Keep **Filter** and
+  **Search** visible because they distinguish local filtering from a Jira request.
+- Prefer one reversible control for a two-way action. Keep focus on it and
+  preserve unrelated draft edits. Put shortcut reminders in **More shortcuts**
+  before adding another Help topic.
+- Keep routine success local to the action: an inline checkmark for Copy key and
+  Copy link, a pressed state while a copy runs, one compact footer cue for other
+  copies, history and cache, and no pin confirmation. Reserve the bottom alert for
+  errors, warnings and an actionable **Undo**; a plain text selection and
+  Cmd/Ctrl+C stay silent, and the list's stale note stays in the collection strip.
+  Alerts use the host theme, a short readable message and a clear **Dismiss**.
+
 ## How to work
+
+- Keep testing off the user's active desktop. Use headless tests, mocked
+  input and saved fixture images. Run interactive checks only in a separate
+  desktop session or VM with independent input and clipboard. An isolated app
+  home or PID-targeted event alone is insufficient. Do not move the pointer,
+  send keys, activate windows or access the user's clipboard during QA.
+  Apply this to delegates too. Report any native checks left unverified.
 
 - Read [README.md](README.md), [RECIPE.md](RECIPE.md) and
   [docs/AGENT-GUIDE.md](docs/AGENT-GUIDE.md) before native changes. Keep

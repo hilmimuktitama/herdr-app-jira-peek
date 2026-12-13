@@ -30,7 +30,7 @@ fallback in [SECURITY.md](SECURITY.md).
 
 ## Candidate checks
 
-Review JP-001 through JP-046 in the [product dictionary](docs/FEATURE-DICTIONARY.md).
+Review JP-001 through JP-047 in the [product dictionary](docs/FEATURE-DICTIONARY.md).
 Keep the evidence matrix outside the published tree, reconcile implementation
 and documentation in both directions, and record native/platform gaps.
 

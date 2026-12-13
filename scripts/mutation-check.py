@@ -186,10 +186,10 @@ MUTANTS = [
     {
         "id": "M-21",
         "file": "mods/jira-peek/main.js",
-        "old": ".px(this.contentInsetFor(regionWidth) - 1).pt(this.compactChrome ? 2 : 0).pb(this.compactChrome ? 2 : 0)",
-        "new": ".px(this.contentInsetFor(regionWidth) - 1).pt(0).pb(0)",
+        "old": ".pt(this.compactChrome ? 2 : 0).pb(this.compactChrome ? 2 : 0)",
+        "new": ".pt(0).pb(0)",
         "test": "tests/view.test.js",
-        "expect": "short Split shows complete rows plus one clipped scroll cue",
+        "expect": "short Split shows complete rows without an extra scroll indicator",
     },
     {
         "id": "M-22",
@@ -230,6 +230,14 @@ MUTANTS = [
         "new": "if (!key || !config) return null;\n    return issueBranchName(",
         "test": "tests/view.test.js",
         "expect": "Copy branch name falls back to the key",
+    },
+    {
+        "id": "M-27",
+        "file": "mods/jira-peek/main.js",
+        "old": 'if (!request || this.panelTarget() !== "block") return;',
+        "new": "if (!request) return;",
+        "test": "tests/view.test.js",
+        "expect": "only the visible sheet column consumes its browse request once",
     },
 ]
 

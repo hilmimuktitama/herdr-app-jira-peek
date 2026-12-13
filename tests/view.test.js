@@ -81,6 +81,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
     assert.ok(!host.rendering, "retained entities must be created outside render/layout");
     const child = new Class(); child.init?.(p, cx); let description, released = false;
     const entity = { get released() { return released; }, renderView() {
+      if (released) throw new Error("this Entity has been released and can no longer be mounted");
       if (cacheRetained) {
         description ||= child.render(cx);
         return cloneDescription(description);
@@ -125,7 +126,7 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
       return node;
     } },
     Button: { new: id => { const node = element(id); node.properties.nativeType = "Button"; return node; } }, Toggle: { new: element }, Input: { new: state => { const node = element(); node.properties.inputState = state; return node; } }, InputState,
-    Scrollbar: { vertical: () => element() }, v_virtual_list: (id, count, _height, getKey, render) => {
+    Scrollbar: { vertical: id => { const node = element(); node.properties.scrollbarFor = id; return node; } }, v_virtual_list: (id, count, _height, getKey, render) => {
       const node = element(id); node.itemKeys = Array.from({ length: count }, (_, index) => getKey(index));
       node.renderRange = range => {
         host.rendering = true;
@@ -254,6 +255,11 @@ function descendants(node) {
   return [node, ...(node.childNodes || []).flatMap(descendants)];
 }
 
+// The named Scrollbar that drives a reader's own scroll area.
+function readerScrollbar(nodes, id) {
+  return descendants(nodes.get("jira-reader-scroll")).find(node => node.properties.scrollbarFor === id);
+}
+
 function clickResult(h, key) {
   const nodes = h.render(), list = nodes.get("jira-issue-options");
   const index = list.childNodes.indexOf(nodes.get(`issue-${key}`));
@@ -357,24 +363,385 @@ test("a hovered-row clipboard failure remains visible under another selected iss
   assert.ok(childText(h.render().get("jira-peek")).includes("Could not copy to the clipboard."));
 });
 
-test("the copy toast paints failures in the blocked tone and successes in the accent", () => {
+test("a clipboard failure takes the alert in the error tone and a routine copy stays in the footer cue", () => {
   const h = harness(); h.view.search(h.cx);
   h.host.theme.blocked = "#f7768e";
-  const toastColour = text => {
-    const node = descendants(h.render().get("jira-peek-toast")).find(n => childText(n).join("") === text && n.properties.text_color);
-    assert.ok(node, `${text} is painted in the toast`);
-    return node.properties.text_color[0];
-  };
+  h.view.select(h.view.issueActionKey(), h.cx, true);
   h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
-  h.view.copy("DEMO-1038", h.cx, "Issue key copied", "DEMO-1038", null);
+  h.view.copy("DEMO-1038", h.cx, "Issue key copied", "DEMO-1038", null, { local: true });
   assert.equal(h.view.copyValue, null);
-  assert.equal(toastColour("Could not copy to the clipboard."), h.host.theme.blocked);
+  const tone = () => {
+    const mark = h.render().get("jira-peek-severity");
+    assert.ok(mark, "an error leads with its severity mark");
+    return descendants(mark).find(node => node.properties.h?.[0] === 7).properties.bg[0];
+  };
+  assert.equal(tone(), h.host.theme.blocked, "a clipboard failure is an error");
   delete h.host.theme.blocked;
-  assert.equal(toastColour("Could not copy to the clipboard."), h.host.theme.muted, "blocked falls back to muted");
-  h.host.theme.blocked = "#f7768e";
+  assert.equal(tone(), h.host.theme.muted, "blocked falls back to muted");
+
   h.cx.write_to_clipboard = () => {};
   h.view.copy("fictional text", h.cx, "Quote copied", "fictional text", null);
-  assert.equal(toastColour("Quote copied"), h.host.theme.accent);
+  const nodes = h.render();
+  assert.equal(nodes.has("jira-peek-toast"), false, "a routine copy never floats");
+  const cue = nodes.get("jira-peek-cue");
+  assert.ok(cue, "the footer paints the compact confirmation");
+  assert.equal(cue.properties.role[0], "status");
+  assert.equal(cue.properties.accessibility_label[0], "Quote copied");
+  assert.ok(childText(cue).includes("Copied"), "the visible cue stays short");
+  assert.ok(descendants(cue).some(node => node.properties?.asset?.endsWith("/check.svg")));
+  assert.equal(nodes.get("jira-control-hint").properties.h[0], h.view.chromeHeight, "the cue never changes footer height");
+  assert.equal(nodes.get("jira-reader-hint"), undefined, "the cue takes the reserved hint slot");
+  assert.ok(nodes.get("shortcuts"), "the ? Keys keycap keeps its place");
+  assert.equal(descendants(nodes.get("jira-control-hint")).includes(cue), true, "the cue lives inside the footer band");
+  h.host.timers.findLast(timer => timer.ms === 2200).fire();
+  assert.equal(h.render().has("jira-peek-cue"), false, "the cue expires on its own");
+});
+
+test("feedback routing keeps routine success in the footer and reserves the alert for action", () => {
+  const h = harness(); h.view.search(h.cx);
+  const key = h.view.issueActionKey();
+  h.view.select(key, h.cx, true);
+  // Copy key and Copy link answer on their own checkmarks.
+  h.view.copyIssue(false, h.cx);
+  let nodes = h.render();
+  assert.equal(nodes.has("jira-peek-toast"), false);
+  assert.equal(nodes.has("jira-peek-cue"), false, "Copy key keeps its local checkmark");
+  h.view.clearCopyFeedback();
+  h.view.copyBranch(h.cx);
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-toast"), false, "a routine branch copy never floats");
+  assert.equal(nodes.get("jira-peek-cue").properties.accessibility_label[0], "Branch name copied");
+  h.view.copyIssueMarkdown(h.cx);
+  nodes = h.render();
+  assert.equal(nodes.get("jira-peek-cue").properties.accessibility_label[0], "Issue copied as Markdown");
+  // A rejected action is a warning; a clipboard failure is an error.
+  h.view.issueActionUnavailable(h.cx, "That issue is no longer available. Try the action again.");
+  nodes = h.render();
+  assert.equal(nodes.get("jira-peek-toast").properties.role[0], "status");
+  assert.equal(nodes.get("jira-peek-toast").properties.accessibility_label[0],
+    "That issue is no longer available. Try the action again.");
+  h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
+  h.view.copyBranch(h.cx);
+  nodes = h.render();
+  assert.equal(nodes.get("jira-peek-toast").properties.role[0], "alert");
+  assert.ok(childText(nodes.get("jira-peek-toast")).includes("Could not copy to the clipboard."));
+  assert.equal(nodes.has("jira-peek-cue"), false, "a failure never becomes a quiet cue");
+});
+
+test("a failure keeps the alert against a later warning and a routine success", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.view.select(h.view.issueActionKey(), h.cx, true);
+  h.view.alertNote("error", "Fictional failure", h.cx);
+  assert.equal(h.view.alertNote("warning", "Fictional warning", h.cx), false, "a warning cannot hide a failure");
+  h.view.cueNote("Fictional success", h.cx);
+  const nodes = h.render();
+  assert.equal(h.view.note, "Fictional failure");
+  assert.ok(childText(nodes.get("jira-peek-toast")).includes("Fictional failure"));
+  assert.equal(nodes.get("jira-peek-cue").properties.accessibility_label[0], "Fictional success",
+    "the success cue stays in its own lane");
+  h.view.alertNote("error", "Fictional second failure", h.cx);
+  assert.equal(h.view.note, "Fictional second failure", "a newer failure replaces the older one");
+  click(h, "dismiss-note");
+  assert.equal(h.view.note, ""); assert.equal(h.view.noteKind, "");
+});
+
+test("a selection retires issue-scoped feedback but keeps a global clipboard failure", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.view.alertNote("error", "Could not load Jira data. Refresh to retry.", h.cx);
+  h.view.select("DEMO-1038", h.cx);
+  assert.equal(h.view.note, "", "an issue-scoped failure does not follow a new selection");
+  h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
+  h.view.copyIssue(false, h.cx);
+  h.view.select("DEMO-1042", h.cx);
+  assert.ok(h.render().has("jira-peek-toast"), "a clipboard failure stays visible across selections");
+  assert.ok(childText(h.render().get("jira-peek-toast")).includes("Could not copy to the clipboard."));
+});
+
+test("a stale cue or alert timer never clears newer feedback", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.view.select(h.view.issueActionKey(), h.cx, true);
+  h.view.cueNote("First fictional cue", h.cx);
+  const first = h.host.timers.at(-1);
+  h.view.cueNote("Second fictional cue", h.cx);
+  first.fire();
+  assert.equal(h.view.cueText, "Second fictional cue", "the older cue timer releases nothing newer");
+  h.view.alertNote("undo", "Filter cleared", h.cx, 2500);
+  const undo = h.host.timers.at(-1);
+  h.view.alertNote("error", "Fictional failure", h.cx);
+  undo.fire();
+  assert.equal(h.view.note, "Fictional failure", "a stale undo timer cannot clear a newer failure");
+});
+
+test("the bottom alert stays readable inside the reader at 300px, large type and both themes", () => {
+  const long = "Could not load Jira data. Refresh to retry. A fictional explanation long enough to need wrapping in the narrowest panel without clipping or covering the footer.";
+  for (const [width, height, font, presentation] of [[300, 360, 13, "stack"], [600, 500, 20, "stack"], [300, 300, 13, "card"]]) {
+    const h = harness(); h.host.settings.ui_font_size = font;
+    h.host.theme.popover = "#1b1b1b"; h.host.theme.border = "#303030"; h.host.theme.blocked = "#f7768e";
+    h.view.search(h.cx);
+    h.render().get("jira-peek").events.on_size_change({ width, height }, h.cx);
+    assert.equal(h.view.presentation, presentation);
+    h.view.alertNote("error", long, h.cx);
+    const nodes = h.render(), alert = nodes.get("jira-peek-toast");
+    assert.ok(alert, `${presentation} ${width}x${height}@${font} paints the alert`);
+    assert.ok(alert.properties.absolute);
+    assert.deepEqual(alert.properties.bottom, [presentation === "card" ? 20 : h.view.footerHeight + 8],
+      "the alert sits above the footer, never over it");
+    assert.ok(alert.properties.max_w[0] > 0 && alert.properties.max_w[0] <= h.view.readerRegionWidth);
+    assert.ok(alert.properties.max_h[0] > 0 && alert.properties.max_h[0] <= h.view.height);
+    assert.deepEqual(alert.properties.bg, ["#1b1b1b"], "the host popover surface carries the alert");
+    assert.deepEqual(alert.properties.border_color, ["#303030"]);
+    // One native popover shape: a soft host edge and elevation, not a panel.
+    assert.deepEqual(alert.properties.rounded, [10]);
+    assert.ok(alert.properties.shadow_md, "the alert shares the host menu's elevation");
+    assert.deepEqual([alert.properties.px[0], alert.properties.py[0]], [10, 4], "balanced compact insets");
+    assert.ok(alert.properties.items_center, "message and actions share one vertical center");
+    assert.equal(alert.properties.items_start, undefined, "no first-line offset");
+    const message = descendants(alert).find(node => node.properties.text_color && childText(node).join("") === long);
+    assert.ok(message, "the whole message is painted");
+    assert.equal(message.properties.truncate, undefined, "a long message wraps instead of truncating");
+    assert.equal(message.properties.mt, undefined, "the message is not nudged off the action baseline");
+    assert.deepEqual(message.properties.text_color, [h.host.theme.foreground], "the message keeps normal foreground ink");
+    const dismiss = nodes.get("dismiss-note");
+    assert.equal(dismiss.properties.nativeType, "Button");
+    assert.equal(dismiss.properties.tab_stop[0], true, "Dismiss is keyboard reachable");
+    assert.equal(dismiss.properties.accessibility_label[0], "Dismiss message");
+    assert.equal(dismiss.properties.tooltip[0], "Dismiss message");
+    assert.deepEqual(dismiss.properties.size, [32], "the close keeps the host 32px target");
+    assert.ok(descendants(dismiss).some(node => node.properties?.asset?.endsWith("/close.svg")),
+      "Dismiss is the familiar host close glyph, not a text button");
+    const mark = nodes.get("jira-peek-severity");
+    assert.ok(mark, "an error leads with a severity mark");
+    assert.deepEqual(descendants(mark).find(node => node.properties.h?.[0] === 7).properties.bg, ["#f7768e"]);
+    assert.equal(descendants(alert).some(node => node.properties?.size?.[0] === 6), false,
+      "no informational dot remains");
+  }
+  const light = harness(); light.host.settings.ui_font_size = 16;
+  light.host.theme.popover = "#fbf1c7"; light.host.theme.background = "#fdf6e3"; light.host.theme.blocked = "#9d0006";
+  light.host.theme.working = "#b57614";
+  light.view.search(light.cx);
+  light.view.alertNote("warning", "Fictional light warning", light.cx);
+  const lightNodes = light.render(), lightAlert = lightNodes.get("jira-peek-toast");
+  assert.deepEqual(lightAlert.properties.bg, ["#fbf1c7"], "a light theme keeps its own popover surface");
+  assert.equal(lightAlert.properties.role[0], "status", "a warning is polite, not an assertive failure");
+  assert.deepEqual(descendants(lightNodes.get("jira-peek-severity")).find(node => node.properties.h?.[0] === 7).properties.bg,
+    ["#b57614"], "a warning borrows the host attention tone");
+  const plain = harness(); plain.host.theme.background = "#101010";
+  plain.view.search(plain.cx); plain.view.alertNote("warning", "Fictional warning", plain.cx);
+  assert.deepEqual(plain.render().get("jira-peek-toast").properties.bg, ["#101010"],
+    "without a popover role the host background fills the alert");
+});
+
+test("the alert follows the Split reader origin and yields to open menus", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.render().get("jira-peek").events.on_size_change({ width: 800, height: 600 }, h.cx);
+  assert.equal(h.view.presentation, "split");
+  h.view.alertNote("warning", "Fictional warning", h.cx);
+  let alert = h.render().get("jira-peek-toast");
+  assert.ok(alert.properties.absolute, "the alert floats over the reader, not the rail");
+  const rail = h.view.railVisible ? h.view.railWidth : 0;
+  const origin = rail + Math.max(0, ((h.view.width - rail) - h.view.readerWidth) / 2) +
+    h.view.contentInsetFor(h.view.readerRegionWidth);
+  assert.ok(alert.properties.left[0] === origin, "the alert starts in the reader column, not the rail");
+  // Menus own their layer; the same alert returns when they close.
+  click(h, "more");
+  assert.equal(h.view.headerMenuOpen, true);
+  assert.equal(h.render().has("jira-peek-toast"), false, "no alert under the header menu");
+  click(h, "more");
+  assert.equal(h.view.headerMenuOpen, false);
+  alert = h.render().get("jira-peek-toast");
+  assert.ok(alert, "the alert returns after the menu closes");
+  assert.ok(childText(alert).includes("Fictional warning"));
+  const nodes = h.render();
+  nodes.get("jira-reader-title").mouseDown.right({}, h.cx);
+  assert.ok(h.view.rowContextMenu);
+  assert.equal(h.render().has("jira-peek-toast"), false, "no alert under a row menu");
+  h.view.closeRowContextMenu(h.cx, false);
+  assert.ok(h.render().has("jira-peek-toast"));
+});
+
+test("the routine cue never takes a focus caption or a visible menu keycap", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.view.select(h.view.issueActionKey(), h.cx, true);
+  h.view.cueNote("Copied", h.cx);
+  let nodes = h.render();
+  assert.ok(nodes.has("jira-peek-cue"));
+  assert.ok(nodes.has("shortcuts"), "? Keys keeps its place");
+  // A focused icon action owns the caption; the cue yields instead of covering it.
+  h.view.actionFocus["quick-copy-key"].focus();
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false);
+  assert.ok(nodes.get("jira-focus-caption"), "the focus caption keeps the slot");
+  assert.ok(childText(nodes.get("jira-focus-caption")).join(" ").includes("Copy key"));
+  assert.equal(nodes.get("jira-control-hint").properties.h[0], h.view.chromeHeight,
+    "the caption and cue never change the footer height");
+  // Outside the reader the footer returns its own caption/hint; no cue floats.
+  h.view.typing = true;
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false);
+  assert.equal(nodes.has("jira-peek-toast"), false);
+  assert.ok(nodes.has("jira-control-hint"));
+});
+
+test("JP-047: Card and Guard give the alert the space a footer they never mount would take", () => {
+  const long = "Could not load Jira data. Refresh to retry. " + "Fictional detail. ".repeat(12);
+  for (const [width, height, presentation] of [[300, 300, "card"], [220, 420, "guard"]]) {
+    const h = harness(); h.view.search(h.cx);
+    h.render().get("jira-peek").events.on_size_change({ width, height }, h.cx);
+    assert.equal(h.view.presentation, presentation);
+    h.view.alertNote("error", long, h.cx);
+    const nodes = h.render(), alert = nodes.get("jira-peek-toast");
+    assert.equal(nodes.has("jira-control-hint"), false, `${presentation} mounts no footer band`);
+    assert.deepEqual(alert.properties.bottom, [20], "the alert keeps its own bottom gap");
+    assert.deepEqual(alert.properties.max_h, [h.view.height - h.view.headerHeight - 24],
+      "no footer height is reserved where none is mounted");
+  }
+  const h = harness(); h.view.search(h.cx);
+  h.render().get("jira-peek").events.on_size_change({ width: 320, height: 500 }, h.cx);
+  assert.equal(h.view.presentation, "stack");
+  h.view.alertNote("error", long, h.cx);
+  assert.deepEqual(h.render().get("jira-peek-toast").properties.max_h,
+    [h.view.height - h.view.headerHeight - h.view.footerHeight - 24], "a mounted footer keeps its reserve");
+});
+
+test("JP-047: only a warning that really overflows joins the tab order and paints focus", () => {
+  const long = "Fictional warning " + "with more detail ".repeat(24);
+  const h = harness(); h.view.search(h.cx);
+  h.render().get("jira-peek").events.on_size_change({ width: 420, height: 500 }, h.cx);
+  assert.equal(h.view.presentation, "stack");
+  h.view.alertNote("warning", long, h.cx);
+  let nodes = h.render();
+  const message = () => nodes.get("jira-peek-alert-message");
+  const measure = (height) => nodes.get("jira-peek-alert-message-text").events.on_size_change({ width: 200, height }, h.cx);
+  assert.equal(message().properties.tab_stop, undefined, "an unmeasured message adds no stop");
+  // The message fits: its own measurement never adds a stop.
+  measure(40);
+  nodes = h.render();
+  assert.equal(message().properties.tab_stop, undefined, "a fitting message never joins the tab order");
+  assert.equal(nodes.get("dismiss-note").properties.tab_stop[0], true, "Dismiss keeps its stop");
+  // A real overflow makes the scroll region reachable and loses no control.
+  const maxH = nodes.get("jira-peek-toast").properties.max_h[0];
+  measure(maxH + 40);
+  nodes = h.render();
+  assert.equal(message().properties.tab_stop[0], true, "the overflowing message is keyboard reachable");
+  assert.equal(message().properties.tab_index[0], 0);
+  assert.equal(message().properties.track_focus.length, 1);
+  assert.equal(message().properties.accessibility_label[0], "Message, scrollable for the full text");
+  assert.deepEqual(message().properties.border_color, ["#00000000"], "no ring at rest");
+  assert.equal(nodes.get("dismiss-note").properties.tab_stop[0], true, "Dismiss survives the extra stop");
+  // Focus paints the alert edge so the message owner is visible without a
+  // second border, and a new message is not judged by the old measurement.
+  h.view.actionFocus["alert-message"].focus();
+  nodes = h.render();
+  assert.deepEqual(nodes.get("jira-peek-toast").properties.border_color, [h.host.theme.accent]);
+  assert.deepEqual(message().properties.border_color, [h.host.theme.accent]);
+  h.view.alertNote("warning", "Short fictional warning.", h.cx);
+  nodes = h.render();
+  assert.equal(message().properties.tab_stop, undefined, "a replacement message starts unmeasured");
+});
+
+test("JP-047: the alert message's own scroll area decides when it needs a stop", () => {
+  const long = "Fictional warning " + "with more detail ".repeat(24);
+  const h = harness(); h.view.search(h.cx);
+  h.render().get("jira-peek").events.on_size_change({ width: 420, height: 500 }, h.cx);
+  h.view.alertNote("warning", long, h.cx);
+  let nodes = h.render();
+  assert.ok(h.view.alertScroll, "the alert keeps its own scroll position");
+  assert.ok(nodes.get("jira-peek-alert-message").properties.track_scroll, "the message tracks that handle");
+  // The host's own content/viewport answer wins over any guessed height.
+  h.view.alertScroll.viewport_size = () => ({ width: 100, height: 90 });
+  h.view.alertScroll.content_size = () => ({ width: 100, height: 300 });
+  nodes.get("jira-peek-alert-message-text").events.on_size_change({ width: 200, height: 20 }, h.cx);
+  nodes = h.render();
+  assert.equal(nodes.get("jira-peek-alert-message").properties.tab_stop[0], true,
+    "a real content overflow is reachable even when a child reports a fitting height");
+  // Content that fits never adds the stop, so Undo and Dismiss stay the only stops.
+  h.view.alertNote("warning", "Short fictional warning.", h.cx);
+  nodes = h.render();
+  h.view.alertScroll.content_size = () => ({ width: 100, height: 60 });
+  nodes.get("jira-peek-alert-message-text").events.on_size_change({ width: 200, height: 20 }, h.cx);
+  nodes = h.render();
+  assert.equal(nodes.get("jira-peek-alert-message").properties.tab_stop, undefined);
+  assert.equal(nodes.get("dismiss-note").properties.tab_stop[0], true);
+});
+
+test("JP-047: a focused alert pauses expiry and hands focus back when its control goes", async () => {
+  const setup = () => {
+    const h = harness();
+    h.view.demo = false; h.view.pump = () => {};
+    h.host.terminals.push({ address: h.view.model.source, state: "live" });
+    h.view.search(h.cx);
+    h.view.input.edit("catalog");
+    click(h, "follow");
+    return h;
+  };
+  // The control under the keyboard is never taken away by its own timer.
+  let h = setup(); h.render();
+  h.view.actionFocus["undo-filter-clear"].focus();
+  h.host.timers.findLast(timer => timer.ms === 2500).fire();
+  assert.equal(h.view.notePaused, true, "a focused alert pauses its expiry");
+  assert.equal(h.view.note, "Filter cleared");
+  assert.equal(h.view.noteTimer, null, "a paused alert arms no second timer");
+  h.view.rowWakeTimer.fire();
+  assert.equal(h.view.note, "Filter cleared", "the wake leaves a still-focused alert alone");
+  assert.equal(h.view.noteTimer, null, "resuming does not poll while focus stays");
+  assert.equal(h.render().has("undo-filter-clear"), true);
+  // Leaving the control resumes; the expired alert retires and steals nothing.
+  h.view.handle.focus();
+  h.view.rowWakeTimer.fire();
+  assert.equal(h.view.note, "");
+  assert.equal(h.view.notePaused, false);
+  assert.equal(h.render().has("jira-peek-toast"), false);
+  assert.equal(h.view.handle.is_focused(), true, "an unrelated focus is never touched");
+
+  // Undo activation restores the filter and hands the keyboard to the reader.
+  h = setup(); h.render();
+  const state = h.view.model.current;
+  assert.equal(state.query, "", "Follow cleared the filter");
+  click(h, "undo-filter-clear");
+  assert.equal(state.query, "catalog", "the intended filter restoration still runs");
+  assert.equal(h.view.input.value(), "catalog");
+  assert.equal(h.view.handle.is_focused(), true, "Undo keeps its own focus target for the restored list");
+  assert.equal(h.render().has("jira-peek-toast"), false);
+
+  // Dismiss on Card hands focus to the always-mounted root, not a hidden reader.
+  h = harness(); h.view.search(h.cx);
+  h.render().get("jira-peek").events.on_size_change({ width: 300, height: 300 }, h.cx);
+  assert.equal(h.view.presentation, "card");
+  h.view.alertNote("error", "Fictional failure", h.cx);
+  h.render();
+  click(h, "dismiss-note");
+  assert.equal(h.view.rootFocus.is_focused(), true, "Card hands focus to its mounted root");
+  assert.equal(h.render().has("jira-peek-toast"), false);
+
+  // A replacement that drops the focused Undo hands focus back too.
+  h = setup(); h.render();
+  h.view.actionFocus["undo-filter-clear"].focus();
+  h.view.alertNote("error", "Fictional failure", h.cx);
+  assert.equal(h.view.readerHandle.is_focused(), true, "a replacement returns focus to the reader");
+  assert.equal(h.render().has("undo-filter-clear"), false);
+  // A focused message never survives its own text being replaced.
+  h = harness(); h.view.search(h.cx);
+  h.view.alertNote("warning", "Fictional warning", h.cx);
+  h.render();
+  h.view.actionFocus["alert-message"].focus();
+  h.view.alertNote("warning", "Fictional other warning", h.cx);
+  assert.equal(h.view.readerHandle.is_focused(), true, "a replaced message hands focus back");
+  // With focus elsewhere, a dismissal leaves it exactly where it was.
+  h = setup(); h.render();
+  h.view.handle.focus();
+  h.view.alertNote("error", "Fictional failure", h.cx);
+  h.view.dismissAlert(); h.cx.notify();
+  assert.equal(h.view.handle.is_focused(), true, "an unrelated focus survives dismissal");
+  // Disposal cancels a paused alert's timer and never chases focus afterwards.
+  h = setup(); h.render();
+  h.view.actionFocus["undo-filter-clear"].focus();
+  h.host.timers.findLast(timer => timer.ms === 2500).fire();
+  assert.equal(h.view.notePaused, true);
+  await h.view.close(h.cx);
+  assert.equal(h.view.closed, true);
+  assert.equal(h.view.noteTimer, null);
+  assert.equal(h.view.rowWakeTimer, null, "a closed panel cancels the wake that would resume");
+  assert.equal(h.view.notePaused, true, "disposal leaves the paused alert alone");
 });
 
 test("a queued row action rejects unavailable rows, source changes and auxiliary screens visibly", () => {
@@ -513,19 +880,27 @@ test("a retained root handler leaves unrelated controls and auxiliary screens al
   }
 });
 
-test("a successful pin shows its confirmation and clears only the previous action rejection", () => {
+test("a successful pin shows in the pin state and clears only the previous action rejection", () => {
   const h = harness(); h.view.readerHandle.focus();
   const stale = h.render().get("jira-peek").events.on_key_down;
   h.view.select("DEMO-1038", h.cx); stale(h.key("p"), h.cx);
   assert.match(h.view.note, /issue changed/);
   const key = h.view.issueActionKey();
-  h.view.toggleIssuePin(h.cx); assert.equal(h.view.note, `Pinned ${key}`);
-  h.view.note = "Unrelated connection warning";
-  h.view.toggleIssuePin(h.cx); assert.equal(h.view.note, `Unpinned ${key}`);
+  h.view.toggleIssuePin(h.cx);
+  assert.equal(h.view.note, "", "a successful pin retires its own rejection");
+  assert.equal(h.view.model.current.pinnedIssueKey, key);
+  assert.equal(h.render().has("jira-peek-toast"), false, "a routine pin never floats");
+  assert.equal(h.render().has("jira-peek-cue"), false, "the pin, its accent row and Return are the confirmation");
+  h.view.alertNote("warning", "Unrelated connection warning", h.cx);
+  h.view.toggleIssuePin(h.cx);
+  assert.equal(h.view.note, "Unrelated connection warning", "an unrelated warning survives a later pin");
+  assert.equal(h.view.model.current.pinnedIssueKey, null);
   h.view.search(h.cx); h.view.issueActionUnavailable(h.cx);
-  pressRowAction(h, h.render(), "DEMO-1042", "pin"); assert.equal(h.view.note, "Pinned DEMO-1042");
+  pressRowAction(h, h.render(), "DEMO-1042", "pin");
+  assert.equal(h.view.model.current.pinnedIssueKey, "DEMO-1042");
+  assert.equal(h.view.note, "", "the successful row pin retires the rejection it replaced");
   h.view.issueActionUnavailable(h.cx);
-  h.view.copyIssue(false, h.cx); assert.equal(h.view.note, "");
+  h.view.copyIssue(false, h.cx); assert.equal(h.view.note, "", "a successful copy clears its own stale rejection");
 });
 
 test("pin feedback explains unsupported and filtered selections without suggesting a blind retry", () => {
@@ -537,35 +912,24 @@ test("pin feedback explains unsupported and filtered selections without suggesti
   h.view.toggleIssuePin(h.cx); assert.equal(h.view.note, "Choose an issue in the current results before pinning.");
 });
 
-test("a successful pin posts a short visible note that clears itself or on the next selection", () => {
+test("a routine pin changes the pin, accent row and Return in place with no footer band", () => {
   const h = harness(); h.view.search(h.cx);
   const key = h.view.issueActionKey();
   h.view.toggleIssuePin(h.cx);
-  assert.equal(h.view.note, `Pinned ${key}`);
+  assert.equal(h.view.note, ""); assert.equal(h.view.cueText, "");
   let nodes = h.render();
-  assert.ok(childText(nodes.get("jira-peek")).includes(`Pinned ${key}`), "the toast shows the confirmation");
-  assert.ok(descendants(nodes.get("jira-peek")).some(node =>
-    node.properties.role?.[0] === "status" && childText(node).includes(`Pinned ${key}`)));
-  const toast = nodes.get("jira-peek-toast");
-  assert.ok(toast, "the note is a floating toast, not a footer band");
-  assert.ok(toast.properties.absolute, "the toast is positioned over the reader");
+  assert.equal(nodes.has("jira-peek-toast"), false, "no floating confirmation");
+  assert.equal(nodes.has("jira-peek-cue"), false, "no footer confirmation");
+  assert.ok(descendants(nodes.get("quick-pin")).some(node => node.properties?.asset?.endsWith("/pin.svg")));
+  assert.equal(nodes.get("quick-pin").properties.pressed[0], true, "the pin control shows the pinned state in place");
+  assert.ok(nodes.has("pinned-return"), "the Return control names the pinned issue");
+  assert.ok(childText(nodes.get("pinned-return")).includes(`Return to ${key}`));
   assert.deepEqual(nodes.get("jira-control-hint").properties.h, [h.view.chromeHeight],
-    "the transient note never changes the footer height");
-  assert.deepEqual(nodes.get("dismiss-note").properties.border_color, ["#00000000"],
-    "the toast dismissal stays a quiet control");
-  const timer = h.host.timers.find(t => t.ms === 2500);
-  assert.ok(timer, "the pin confirmation schedules its own expiry");
-  timer.fire();
-  assert.equal(h.view.note, "", "the pin band clears after its short display");
-  assert.equal(childText(h.render().get("jira-peek")).includes(`Pinned ${key}`), false,
-    "the transient band does not remain as a third footer row");
+    "a pin never changes the footer height");
   h.view.toggleIssuePin(h.cx);
-  assert.equal(h.view.note, `Unpinned ${key}`);
+  assert.equal(h.view.model.current.pinnedIssueKey, null, "P again unpins without a message");
   nodes = h.render();
-  assert.ok(childText(nodes.get("jira-peek")).includes(`Unpinned ${key}`));
-  h.view.select("DEMO-1038", h.cx);
-  assert.equal(h.view.note, "", "a new selection clears the pin confirmation");
-  assert.equal(childText(h.render().get("jira-peek")).includes(`Unpinned ${key}`), false);
+  assert.equal(nodes.has("pinned-return"), false);
 });
 
 test("asynchronous row rejection does not invoke input-event propagation APIs", () => {
@@ -619,8 +983,8 @@ test("filtered-list pages end at complete rows and Page Down matches the visible
       const nodes = h.render(), extent = nodes.get("jira-compact-results").properties.h[0] - 2;
       const page = Math.floor(extent / h.view.issueRowHeight);
       assert.equal(extent - page * h.view.issueRowHeight,
-        h.view.stackListPeek(h.view.model.rows().length, page),
-        "only the next-row peek may follow the last complete row");
+        0, "automatic pages contain only complete rows");
+
       assert.ok(page >= 1 && page <= (height < 500 ? 2 : 4));
       h.view.handle.focus(); nodes.get("issue-list").events.on_key_down(h.key("pagedown"), h.cx);
       assert.equal(h.view.model.current.selected, h.view.model.rows()[page]);
@@ -810,12 +1174,8 @@ test("captures append automatically without moving existing rows, resizing the v
   const after = h.render();
   assert.deepEqual(after.get("jira-issue-options").itemKeys.slice(0, itemKeys.length), itemKeys);
   assert.equal(after.get("jira-issue-options").itemKeys.length, itemKeys.length + 6);
-  // Arrivals never change the page of complete rows; they only reveal the
-  // fixed next-row peek once the collection outgrows that page.
-  const page = itemKeys.length;
-  assert.equal(after.get("jira-compact-results").properties.h[0] - height[0],
-    h.view.stackListPeek(h.view.model.current.keys.length, page),
-    "only the next-row peek may grow the list");
+  assert.deepEqual(after.get("jira-compact-results").properties.h, height, "arrivals keep the page stable");
+
   assert.deepEqual(after.get("jira-filter-bar").properties.h, filterHeight);
   assert.equal(h.view.model.current.selected, key); assert.deepEqual(scrolls, []);
   assert.equal(after.has("jira-filter-count"), false);
@@ -892,6 +1252,9 @@ test("outside-filter reader grants survive reader Help but not reopening, auxili
   h.view.model.merge(["DEMO-6000"]); h.view.readNew(h.cx);
   assert.equal(h.view.issueActionKey(), "DEMO-6000");
   h.view.openHelp(h.cx); h.view.closeHelp(h.cx); assert.equal(h.view.issueActionKey(), "DEMO-6000");
+  h.render().get("jira-reader-title").mouseDown.right({}, h.cx);
+  assert.equal(h.view.rowContextMenu.key, "DEMO-6000");
+  h.view.closeRowContextMenu(h.cx);
   h.view.search(h.cx); assert.equal(h.view.issueActionKey(), null);
   h.view.openOptions(h.cx); h.view.openHelp(h.cx); h.view.closeHelp(h.cx);
   h.view.issuesExpanded = false; h.view.copyIssue(false, h.cx);
@@ -940,8 +1303,10 @@ test("long titles always lead the scrollable body and late configured headers jo
     const before = h.render();
     assert.equal(childText(before.get("jira-reader-title")).includes(summary), false);
     assert.equal(readerText(h).filter(text => text === summary).length, 1);
+    const id = `reader-${h.view.epoch}-${h.view.model.source}-${key}`;
     assert.ok(Object.hasOwn(before.get("jira-peek-body").properties, "overflow_y_scrollbar") ||
-      Object.hasOwn(before.get(`reader-${h.view.epoch}-${h.view.model.source}-${key}`).properties, "overflow_y_scrollbar"));
+      (Object.hasOwn(before.get(id).properties, "overflow_y_scroll") && readerScrollbar(before, id)),
+      "the short panel or the reader still scrolls");
     h.view.model.accept({ ...issue, summary, metadata: [{ id: "customfield_10016", value: "Late acceptance text ".repeat(30) }] });
     const after = h.render(), grid = after.get("jira-header-fields");
     // Stack scrolls configured header fields with the body, so a late value
@@ -1011,11 +1376,13 @@ test("status labels keep one sentence case inside a soft chip tinted from the st
   const dot = descendants(header).find(node => node.properties.size?.[0] === 7);
   assert.ok(dot, "the status dot is seven pixels");
   assert.deepEqual(dot.properties.bg, ["#7aa2f7"], "In progress follows the info role");
-  const label = descendants(header).find(node => node.properties.text_color?.[0] === h.host.theme.foreground &&
-    childText(node).includes("In progress"));
-  assert.ok(label, "the status label reads in the foreground on its tint");
-  const tint = descendants(header).find(node => node.properties.bg?.[0] === "#7aa2f7" && node.properties.opacity?.[0] === 0.16);
-  assert.ok(tint && tint.properties.absolute, "a 16% role tint sits behind the chip");
+  assert.equal(nodes.has("jira-status-chip"), false, "the Stack list uses unboxed labels");
+  assert.ok(descendants(header).some(node => node.properties.text_color?.[0] === h.host.theme.muted));
+  h.view.issuesExpanded = false;
+  const chip = h.render().get("jira-status-chip");
+  assert.ok(descendants(chip).some(node => node.properties.bg?.[0] === "#7aa2f7" && node.properties.opacity?.[0] === 0.16));
+  h.view.issuesExpanded = true;
+  nodes = h.render();
 
   const other = h.view.model.rows().find(key => key !== selected);
   const otherText = childText(nodes.get(`issue-${other}`));
@@ -1053,6 +1420,21 @@ test("rows add one quiet assignee and update line under the summary", () => {
     "the selected Stack row keeps the same third line");
   assert.equal(h.view.issueRowHeight, 64, "three lines still fit the approved 64px row");
   assert.equal(h.view.issueIdentityHeight, 32, "the key/status identity keeps its 32px action row");
+  // The summary leads: the key gains weight, status stays at the meta step and
+  // the assignee line keeps a quiet two-pixel separation of its own.
+  assert.deepEqual(nodes.get(`issue-key-${other}`).properties.font_medium, [], "the key anchors the row");
+  assert.deepEqual(nodes.get(`issue-summary-${other}`).properties.line_height, [1.2]);
+  assert.deepEqual(nodes.get(`issue-meta-${other}`).properties.line_height, [1.2]);
+  assert.deepEqual(nodes.get(`issue-meta-${other}`).properties.pt, [2]);
+  const statusText = descendants(nodes.get(`issue-identity-${other}`)).find(node =>
+    node.properties.text_size && childText(node).join("") === "In review");
+  assert.ok(statusText, "the row paints its status");
+  assert.deepEqual(statusText.properties.text_size, [h.view.metaTextSize], "status sits below the key step");
+  const count = descendants(nodes.get("reader-focus")).find(node => node.properties.px?.[0] === 4 &&
+    childText(node).join("") === "4");
+  assert.ok(count, "the Issues count stays beside its label");
+  assert.equal(count.properties.border_1, undefined, "the count is a quiet number, not another pill");
+  assert.equal(count.properties.bg, undefined);
 
   // A tall Stack panel keeps four complete rows at the default 360x624 size.
   Object.assign(h.view, { width: 360, height: 624 });
@@ -1066,8 +1448,7 @@ test("rows add one quiet assignee and update line under the summary", () => {
   assert.equal(h.view.presentation, "split");
   nodes = h.render();
   assert.deepEqual(childText(nodes.get(`issue-meta-${selected}`)), ["Alex Example · 31 Oct 2026"]);
-  assert.equal(nodes.get("jira-selected-edge").properties.left[0], 0,
-    "Split keeps the selected edge attached to the row");
+  assert.deepEqual(nodes.get("jira-selected-result").properties.bg, [h.host.theme.selected]);
 
   // Missing metadata omits the line instead of inventing a placeholder.
   Object.assign(h.view, { width: 700, height: 600 });
@@ -1120,10 +1501,10 @@ test("Split and Stack readers keep 12px of bottom breathing room above the foote
   const h = harness(); h.view.search(h.cx);
   const reader = () => h.render().get(`reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`);
   assert.equal(h.view.presentation, "stack");
-  assert.deepEqual(reader().properties.pb, [28]);
+  assert.deepEqual(reader().properties.pb, [24]);
   Object.assign(h.view, { width: 1200, height: 800 });
   assert.equal(h.view.presentation, "split");
-  assert.deepEqual(reader().properties.pb, [28], "Split ends its scroll with the same gap");
+  assert.deepEqual(reader().properties.pb, [24], "Split ends its scroll with the same gap");
 });
 
 test("Card is one issue with its own actions, meta line, hint and no shared footer", () => {
@@ -1465,7 +1846,7 @@ test("Card degrades to compact connect, loading, failure, empty and first-match 
   failed.view.model.failures.add(failedKey);
   let retried = 0; failed.view.refresh = () => retried++;
   const failedNodes = failed.render();
-  assert.deepEqual(childText(failedNodes.get("card-freshness")), ["Could not load issue"]);
+  assert.deepEqual(childText(failedNodes.get("card-freshness")), ["Refresh failed"]);
   click(failed, "card-retry");
   assert.equal(retried, 1, "Card retry acts on the issue it painted");
 });
@@ -1630,11 +2011,50 @@ test("Split paints a fixed rail beside a centred, capped reader", () => {
   assert.equal(content.properties.max_w[0], 520);
   // The reader centres with a flex wrapper, not auto margins.
   assert.deepEqual(column.properties.justify_center, []);
-  const reader = nodes.get(`reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`);
-  assert.ok(reader.properties.overflow_y_scrollbar, "the reader keeps its own scrollbar");
+  const readerId = `reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`;
+  const reader = nodes.get(readerId);
+  assert.ok(reader.properties.overflow_y_scroll, "the reader keeps its own scroll region");
+  assert.equal(Object.hasOwn(reader.properties, "overflow_y_scrollbar"), false, "no duplicate base bar");
+  const bar = readerScrollbar(nodes, readerId);
+  assert.ok(bar?.properties.absolute, "a named overlay bar marks the scrollable reader");
+  assert.equal(Object.hasOwn(bar.properties, "mode"), false,
+    "the bar follows the theme instead of painting over content that fits");
+  assert.ok(bar.properties.inset_0, "the bar covers the reader box without adding height");
   assert.equal(Object.hasOwn(nodes.get("jira-peek-body").properties, "overflow_y_scrollbar"), false,
     "Split never puts both columns in one outer scroll");
   assert.equal(nodes.has("jira-list-resize"), false, "Split has no list grip");
+});
+
+test("a 400px Stack reader marks its own overflow without adding height or moving focus", () => {
+  const h = harness(); h.view.width = 296; h.view.height = 400; h.view.search(h.cx);
+  assert.equal(h.view.presentation, "stack");
+  const id = `reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`;
+  const nodes = h.render(), reader = nodes.get(id), wrapper = nodes.get("jira-reader-scroll");
+  assert.ok(wrapper?.properties.relative, "the reader sits in a relative wrapper");
+  assert.ok(reader.properties.overflow_y_scroll, "the reader owns vertical scrolling");
+  assert.equal(Object.hasOwn(reader.properties, "overflow_y_scrollbar"), false, "no duplicate base bar");
+  assert.equal(Object.hasOwn(nodes.get("jira-peek-body").properties, "overflow_y_scrollbar"), false,
+    "the 400px Stack still scrolls the reader independently");
+  const bar = readerScrollbar(nodes, id);
+  assert.ok(bar?.properties.absolute && bar.properties.inset_0, "the overlay bar covers the reader box");
+  assert.equal(Object.hasOwn(bar.properties, "mode"), false, "no forced always mode paints a thumb over fitting content");
+  assert.equal(reader.properties.track_scroll?.[0], h.view.readerScroll, "the reader keeps its scroll handle");
+  assert.equal(reader.properties.track_focus?.[0], h.view.readerHandle, "focus stays on the reader");
+  assert.deepEqual(reader.properties.tab_index, [0]);
+  assert.ok(reader.properties.flex_1 && wrapper.properties.flex_1, "both fill the existing reader area");
+  assert.equal(reader.properties.h, undefined); assert.equal(wrapper.properties.h, undefined);
+});
+
+test("an under-380 Stack keeps one whole-body scroll and no reader overlay", () => {
+  const h = harness(); h.view.width = 296; h.view.height = 379; h.view.search(h.cx);
+  assert.equal(h.view.presentation, "stack");
+  const id = `reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`;
+  const nodes = h.render();
+  assert.ok(nodes.get("jira-peek-body").properties.overflow_y_scrollbar);
+  assert.equal(Object.hasOwn(nodes.get(id).properties, "overflow_y_scroll"), false);
+  assert.equal(nodes.has("jira-reader-scroll"), false);
+  assert.equal(readerScrollbar(nodes, id), undefined);
+  assert.ok(nodes.get(id).properties.min_h[0] >= 120);
 });
 
 test("minimum-height Split keeps both footers and exposes the unread action", () => {
@@ -1729,10 +2149,10 @@ test("Split Enter reads beside the rail and I restores a hidden rail", () => {
   assert.equal(nodes.has("reader-issues"), false);
 });
 
-test("short Split shows complete rows plus one clipped scroll cue", () => {
+test("short Split shows complete rows without an extra scroll indicator", () => {
   const h = harness();
   h.view.width = 1200;
-  for (const [height, rows, peek] of [[300, 2, 26], [260, 1, 34], [520, 2, 36]]) {
+  for (const [height, rows] of [[300, 2], [260, 1], [520, 2]]) {
     h.view.height = height;
     h.view.search(h.cx);
     assert.equal(h.view.presentation, "split", `${height} presentation`);
@@ -1742,14 +2162,11 @@ test("short Split shows complete rows plus one clipped scroll cue", () => {
     assert.equal(h.view.issueRowHeight, 48, `${height} compact row at u=13`);
     const nodes = h.render();
     const list = nodes.get("jira-compact-results");
-    assert.equal(list.properties.h[0], rows * h.view.issueRowHeight + 2 + peek, `${height} complete rows plus cue`);
+    assert.equal(list.properties.h[0], rows * h.view.issueRowHeight + 2, `${height} complete rows`);
     assert.equal(h.view.issuePageSize(4), rows, `${height} complete page`);
-    assert.equal(list.properties.h[0] - 2 - rows * h.view.issueRowHeight, peek, `${height} cue is intentional`);
-    const edge = nodes.get("jira-selected-edge");
-    assert.equal(edge.properties.left[0], 0, `${height} selected edge hugs the row`);
-    assert.equal(edge.properties.top[0], 0, `${height} selected edge spans the row top`);
-    assert.equal(edge.properties.bottom[0], 0, `${height} selected edge spans the row bottom`);
-    assert.equal(edge.properties.w[0], 2, `${height} keeps the two-pixel accent edge`);
+    assert.equal(nodes.has("jira-more-rows"), false);
+    assert.deepEqual(nodes.get("jira-selected-result").properties.bg, [h.host.theme.selected]);
+
     if (height === 300) {
       const selected = h.view.model.current.selected;
       const other = h.view.model.rows().find(key => key !== selected);
@@ -1788,7 +2205,7 @@ test("short Stack keeps reader bottom breathing room above the fixed footer", ()
   assert.equal(nodes.get("issue-list").properties.pb[0], 12,
     "the scroll content ends above the footer instead of on its border");
   assert.ok(nodes.has("jira-control-hint"), "the fixed footer stays");
-  assert.equal(nodes.get("jira-reader-details").properties.pt[0], 16,
+  assert.equal(nodes.get("jira-reader-details").properties.pt[0], 12,
     "the details divider keeps its section spacing");
 });
 
@@ -1977,8 +2394,8 @@ test("short Split chrome drops the header grid and keeps the four actions in Mor
   assert.ok(nodes.has("jira-issue-summary"));
   assert.ok(nodes.has("reader-field-description"));
   assert.equal(nodes.get("jira-control-hint").properties.h[0], 28, "dense strip uses the 28px footer");
-  assert.equal(nodes.get("jira-compact-results").properties.h[0], h.view.issueRowHeight * 2 + 2 + 26,
-    "two complete rows plus the clipped next row");
+  assert.equal(nodes.get("jira-compact-results").properties.h[0], h.view.issueRowHeight * 2 + 2,
+    "two complete rows");
   assert.equal(nodes.has("jira-list-resize"), false);
   nodes.get("more").events.on_click({}, h.cx);
   nodes = h.render();
@@ -2426,8 +2843,8 @@ test("Fields applies placement, labels, order and visibility without changing th
   h.view.model.filter("catalog");
   const selected = h.view.model.current.selected;
   h.view.openFields(h.cx);
-  h.render().get("field-place-assignee-header").events.on_click({}, h.cx);
-  h.render().get("field-place-status-hidden").events.on_click({}, h.cx);
+  place(h, "assignee", "header");
+  place(h, "status", "hidden");
   h.render().get("field-up-description").events.on_click({}, h.cx);
   h.view.fieldEditor.labels.get("description").set_value("Acceptance notes");
   h.render().get("fields-apply").events.on_click({}, h.cx);
@@ -2442,6 +2859,100 @@ test("Fields applies placement, labels, order and visibility without changing th
   assert.ok(childText(nodes.get("jira-reader-title")).join(" ").includes(selected));
   assert.ok(nodes.has("open"));
   assert.equal(JSON.parse(h.host.storage.get(h.view.fieldLayoutKey)).fields.find(f => f.id === "status").section, "hidden");
+});
+
+test("Fields keeps one compact placement trigger with focus, Escape and a live draft outline", () => {
+  const h = harness();
+  h.view.openFields(h.cx);
+  let nodes = h.render();
+  assert.equal(nodes.has("field-place-summary-header"), false, "destinations stay behind one trigger");
+  const trigger = nodes.get("field-place-summary");
+  assert.ok(trigger);
+  assert.match(trigger.properties.accessibility_label[0], /^Placement: Body for Summary\. Show placement choices$/,
+    "the accessible name leads with the visible placement text, then names the field and the action");
+  assert.match(childText(trigger).join(" "), /Placement: Body/, "the trigger names placement in plain words");
+  assert.equal(trigger.properties.accessibility_label[0].startsWith(childText(trigger).join(" ")), true,
+    "the accessible name starts with exactly the rendered label");
+  assert.deepEqual(childText(nodes.get("fields-section-header")).slice(0, 2), ["Header", "At the top"],
+    "a section heading says where the field appears");
+  assert.deepEqual(childText(nodes.get("fields-section-body")).slice(0, 2), ["Body", "In the main reader"],
+    "Body is the main reader, not a position tied to one field");
+  assert.deepEqual(childText(nodes.get("fields-outline")).slice(0, 2), ["Preview", "Grouped by placement · reorder with ↑ ↓"],
+    "the preview explains grouping and reordering");
+  assert.ok(descendants(nodes.get("edit-field-summary"))
+    .some(node => node.properties.tooltip?.[0] === "Jira field ID: summary"), "the raw ID stays available on hover");
+  const id = descendants(nodes.get("edit-field-summary")).find(node => node.properties.tooltip?.[0] === "Jira field ID: summary");
+  assert.deepEqual(id.properties.flex_1, [], "the raw ID fills the row instead of a percent cap");
+  assert.equal(id.properties.max_w, undefined, "no percent width competes with Placement");
+  trigger.properties.track_focus[0].focus();
+  trigger.events.on_click({}, h.cx);
+  nodes = h.render();
+  assert.ok(nodes.has("field-place-summary-header"));
+  assert.equal(h.view.actionFocus["field-place-summary-body"].is_focused(), true, "opening moves focus to the current choice");
+  click(h, "field-place-summary-header");
+  nodes = h.render();
+  assert.equal(nodes.has("field-place-summary-header"), false, "choosing closes the picker");
+  assert.match(nodes.get("field-place-summary").properties.accessibility_label[0], /^Placement: Header for Summary\./);
+  assert.equal(nodes.get("field-place-summary").properties.accessibility_label[0]
+    .startsWith(childText(nodes.get("field-place-summary")).join(" ")), true,
+    "the accessible name follows the new section and keeps the rendered prefix");
+  assert.equal(h.view.actionFocus["field-place-summary"].is_focused(), true, "focus returns to the trigger");
+  const outline = () => childText(h.render().get("fields-outline")).join(" ");
+  assert.match(outline(), /Header: .*Summary/);
+  h.view.fieldEditor.labels.get("summary").set_value("Task");
+  assert.match(outline(), /Header: .*Task/, "the outline follows unsaved label edits");
+  click(h, "field-place-summary");
+  assert.equal(h.dispatch("escape"), true);
+  assert.ok(h.view.fieldEditor, "the first Escape closes the picker, not Fields");
+  assert.equal(h.view.fieldPlacement, null);
+  assert.equal(h.view.actionFocus["field-place-summary"].is_focused(), true);
+  assert.equal(h.dispatch("escape"), true);
+  assert.equal(h.view.fieldEditor, null);
+  assert.equal(Object.keys(h.view.actionFocus).some(key => key.startsWith("field-place-")), false);
+});
+
+test("Fields placement cues name reader regions, not one field or fixed anatomy", () => {
+  const h = harness();
+  const cues = Object.fromEntries(["header", "body", "details", "hidden"].map(section => [section, h.view.fieldSectionCue(section)]));
+  assert.deepEqual(cues, { header: "At the top", body: "In the main reader", details: "In Details", hidden: "Not shown" });
+  assert.equal(Object.values(cues).some(cue => /description|beside the key/i.test(cue)), false,
+    "Description can move or be hidden, and the header grid can sit under the key");
+  const help = Object.fromEntries(h.view.helpSections("fields"));
+  assert.match(help["Place fields"], /Header sits at the top/);
+  assert.match(help["Place fields"], /Body in the main reader/);
+  assert.doesNotMatch(help["Place fields"], /beside the key|under the description/);
+  assert.equal(help["Place fields"].includes(";"), false, "new UI prose avoids semicolons");
+  assert.equal(help["Preview and order"].includes(";"), false);
+  assert.match(help["Preview and order"], /within a placement/);
+});
+
+test("Fields keeps Placement and the field ID inside a 300px panel", () => {
+  const h = harness(); h.view.width = 300; h.view.height = 700;
+  h.view.openFields(h.cx);
+  const nodes = h.render(), card = nodes.get("edit-field-summary");
+  const trigger = nodes.get("field-place-summary");
+  assert.ok(trigger, "Placement stays mounted at the narrowest panel");
+  assert.match(childText(trigger).join(" "), /Placement: Body/);
+  assert.equal(trigger.properties.accessibility_label[0].startsWith(childText(trigger).join(" ")), true,
+    "the narrow trigger keeps the rendered label as the accessible name prefix");
+  assert.match(trigger.properties.accessibility_label[0], /Body for Summary/, "the narrow name still names section and field");
+  const id = descendants(card).find(node => node.properties.tooltip?.[0] === "Jira field ID: summary");
+  assert.deepEqual(id.properties.flex_1, [], "the ID takes the remaining row width");
+  assert.deepEqual(id.properties.min_w, [0], "the ID can shrink below its content");
+  assert.deepEqual(id.properties.text_right, [], "the ID stays on the trailing edge");
+  assert.equal(id.properties.max_w, undefined, "no percent width or spacer is needed");
+});
+
+test("Fields keeps conflict and changed-connection warnings above the draft outline", () => {
+  const h = harness();
+  h.view.openFields(h.cx);
+  h.view.fieldFileText = "changed elsewhere";
+  const nodes = h.render();
+  assert.match(childText(nodes.get("jira-field-editor")).join(" "), /Fields changed elsewhere/);
+  assert.ok(nodes.has("fields-outline"), "the draft outline stays readable while the save is blocked");
+  assert.ok(descendants(nodes.get("jira-field-editor")).some(node => node.properties.role?.[0] === "alert"),
+    "a blocked save reads as one alert notice");
+  assert.equal(nodes.get("fields-apply").properties.disabled[0], true);
 });
 
 function linkedFixture(h, count = 7) {
@@ -2484,7 +2995,9 @@ test("Linked Issues uses the same field record, custom labels and shared placeme
   h.view.openFields(h.cx);
   h.render().get("fields-linked").events.on_click({}, h.cx);
   assert.equal(h.view.fieldEditor.fields.find(f => f.id === "issuelinks").label, "Linked Issues");
+  click(h, "field-place-issuelinks");
   assert.deepEqual(h.render().get("field-place-issuelinks-header").properties.disabled, [true]);
+  assert.ok(childText(h.render().get("field-place-options-issuelinks")).join(" ").includes("cannot go in Header"));
   h.view.fieldEditor.labels.get("issuelinks").set_value("Dependencies");
   h.render().get("fields-apply").events.on_click({}, h.cx);
   assert.ok(childText(h.render().get("reader-field-issuelinks")).join(" ").includes("Dependencies"));
@@ -2492,7 +3005,7 @@ test("Linked Issues uses the same field record, custom labels and shared placeme
   assert.ok(model.issueAsMarkdown(issue, h.view.fieldLayout, "https://fictional.example.test/browse/DEMO-1042").includes("DEMO-2006"));
   for (const section of ["details", "hidden"]) {
     h.view.openFields(h.cx);
-    h.render().get(`field-place-issuelinks-${section}`).events.on_click({}, h.cx);
+    place(h, "issuelinks", section);
     h.render().get("fields-apply").events.on_click({}, h.cx);
     h.view.detailsOpen = true;
     assert.equal(h.render().has("reader-field-issuelinks"), section !== "hidden");
@@ -2508,7 +3021,7 @@ test("collapsed Body disclosures add the section gap minus the reader gap, and n
   const ids = ["reader-field-comments", "reader-field-issuelinks"];
   assert.equal(h.view.presentation, "stack");
   h.view.commentsOpen = false; h.view.linkedOpen = false;
-  for (const id of ids) assert.deepEqual(pb(id), [4], `${id} collapsed in Body (16 section gap - 12 reader gap)`);
+  for (const id of ids) assert.deepEqual(pb(id), [2], `${id} collapsed in Body (12 section gap - 10 reader gap)`);
   h.view.commentsOpen = true; h.view.linkedOpen = true;
   for (const id of ids) assert.equal(pb(id), undefined, `${id} expanded keeps no extra padding`);
   h.view.commentsOpen = false; h.view.linkedOpen = false;
@@ -2517,7 +3030,7 @@ test("collapsed Body disclosures add the section gap minus the reader gap, and n
   for (const id of ids) assert.equal(pb(id), undefined, `${id} in dense Split keeps no extra padding`);
   h.view.height = 800;
   h.view.openFields(h.cx);
-  for (const id of ["comments", "issuelinks"]) h.render().get(`field-place-${id}-details`).events.on_click({}, h.cx);
+  for (const id of ["comments", "issuelinks"]) place(h, id, "details");
   h.render().get("fields-apply").events.on_click({}, h.cx);
   h.view.detailsOpen = true;
   for (const id of ids) assert.equal(pb(id), undefined, `${id} collapsed in Details keeps no extra padding`);
@@ -2785,7 +3298,7 @@ test("attachment is a names-only field that starts in Details and never links or
   h.view.detailsOpen = true; nodes = h.render();
   const field = nodes.get("reader-field-attachment");
   assert.ok(field, "Details lists attachments for the demo issue");
-  assert.deepEqual(childText(field), ["Attachments", "catalog-filters.png (184 KB)\nback-navigation.mov (2.4 MB)"]);
+  assert.deepEqual(childText(field), ["Attachments", "catalog-filters.png (184 KB)\nback-navigation.mov (2.4 MB)", "Open in Jira to view files."]);
   assert.equal(descendants(field).some(node => node.properties.asset || node.properties.nativeType === "Button"), false,
     "file names are plain selectable text: no image, icon or link target");
   h.view.select("DEMO-1038", h.cx); nodes = h.render();
@@ -2843,10 +3356,17 @@ test("agents and UI share Linked Issues fields, preserving custom placement and 
   file.connections[0].fields.push({ id: "issuelinks", label: "Dependencies", section: "details" });
   h.host.files.set(path, JSON.stringify(file)); await h.view.loadFieldLayout(h.cx);
   assert.deepEqual(h.view.fieldLayout.fields.find(f => f.id === "issuelinks"), { id: "issuelinks", label: "Dependencies", section: "details" });
-  h.view.openFields(h.cx); h.render().get("fields-linked").events.on_click({}, h.cx);
-  assert.equal(h.view.fieldEditor.labels.get("issuelinks").is_focused(), true);
-  assert.equal(h.view.fieldEditor.fields.filter(f => f.id === "issuelinks").length, 1);
-  h.render().get("field-place-issuelinks-body").events.on_click({}, h.cx);
+  h.view.openFields(h.cx);
+  assert.match(h.render().get("fields-linked").properties.accessibility_label[0], /^Remove Linked Issues/,
+    "an existing Linked Issues draft is reversible from the same control");
+  click(h, "fields-linked");
+  assert.equal(h.view.fieldEditor.fields.filter(f => f.id === "issuelinks").length, 0);
+  assert.match(h.render().get("fields-linked").properties.accessibility_label[0], /^Add Linked Issues/);
+  click(h, "fields-linked");
+  assert.equal(h.view.fieldEditor.fields.filter(f => f.id === "issuelinks").length, 1, "Add never duplicates the field");
+  assert.deepEqual(h.view.fieldEditor.fields.find(f => f.id === "issuelinks"), { id: "issuelinks", label: "Dependencies", section: "details" },
+    "Add restores the draft label and placement");
+  place(h, "issuelinks", "body");
   h.view.applyFields(h.cx); await nextTurn();
   const saved = JSON.parse(h.host.files.get(path));
   assert.deepEqual(saved.connections[0].fields.find(f => f.id === "issuelinks"), { id: "issuelinks", label: "Dependencies", section: "body" });
@@ -2856,6 +3376,143 @@ test("agents and UI share Linked Issues fields, preserving custom placement and 
   assert.equal(h.view.fieldLayout.fields.find(f => f.id === "issuelinks").section, "body");
 });
 
+test("JP-024: the Linked Issues control toggles one draft entry, keeps focus and Apply/Cancel scope", () => {
+  const h = harness();
+  const saved = JSON.parse(JSON.stringify(h.view.fieldLayout));
+  h.view.openFields(h.cx);
+  click(h, "fields-linked");
+  const linked = h.view.fieldEditor.fields.find(f => f.id === "issuelinks");
+  assert.equal(h.view.actionFocus["fields-linked"].is_focused(), true, "Add keeps focus on the reversible control");
+  assert.equal(h.view.fieldEditor.labels.get("issuelinks").is_focused(), false, "the new label never takes focus");
+  h.view.fieldEditor.labels.get("issuelinks").set_value("Dependencies");
+  place(h, "issuelinks", "details");
+  h.view.fieldEditor.add.set_value("customfield_10016");
+  click(h, "fields-add");
+  const custom = h.view.fieldEditor.fields.find(f => f.id === "customfield_10016");
+  h.view.fieldEditor.labels.get("customfield_10016").set_value("Team");
+  assert.ok(custom, "the second configured field exists before the toggle");
+  // A half-typed custom ID is the user's Add draft, not toggle input.
+  h.view.fieldEditor.add.set_value("customfield_100");
+  const index = h.view.fieldEditor.fields.indexOf(linked);
+  click(h, "fields-linked");
+  assert.equal(h.view.fieldEditor.fields.some(f => f.id === "issuelinks"), false, "Remove drops the draft entry");
+  assert.equal(h.view.actionFocus["fields-linked"].is_focused(), true, "focus stays on the reversible control");
+  assert.equal(h.view.fieldEditor.add.value(), "customfield_100", "the generic Add draft survives Remove");
+  assert.ok(h.view.fieldEditor.fields.includes(custom), "another configured field survives the removal");
+  assert.equal(h.view.fieldEditor.labels.get("customfield_10016").value(), "Team", "another label survives the removal");
+  click(h, "fields-linked");
+  assert.deepEqual(h.view.fieldEditor.fields.filter(f => f.id === "issuelinks"),
+    [{ id: "issuelinks", label: "Dependencies", section: "details" }], "Add restores one entry with its label and placement");
+  assert.equal(h.view.fieldEditor.fields.indexOf(h.view.fieldEditor.fields.find(f => f.id === "issuelinks")), index,
+    "Add restores the original index instead of appending");
+  assert.equal(h.view.fieldEditor.add.value(), "customfield_100", "the generic Add draft survives Add");
+  assert.deepEqual(h.view.fieldLayout, saved, "the draft toggle never edits the saved layout before Apply");
+  click(h, "fields-back");
+  assert.deepEqual(h.view.fieldLayout, saved, "Back discards the toggle with the rest of the draft");
+  assert.equal(h.view.linkedFieldRestore, null, "Back drops the draft restore");
+  h.view.openFields(h.cx);
+  assert.equal(h.render().get("fields-linked").properties.accessibility_label[0], "Add Linked Issues to this layout");
+  assert.equal(h.view.fieldEditor.fields.some(f => f.id === "issuelinks"), false, "a discarded removal of a configured field returns with the saved layout");
+  click(h, "fields-linked");
+  assert.deepEqual(h.view.fieldEditor.fields.find(f => f.id === "issuelinks"),
+    { id: "issuelinks", label: "Linked Issues", section: "body" }, "a new draft adds a fresh field, not the cancelled draft");
+});
+
+test("JP-024: Linked Issues restores its middle index and both drafts across repeated presses", () => {
+  const h = harness();
+  const initial = { version: 1, showEmpty: false, fields: [
+    { id: "summary", label: "Summary", section: "body" },
+    { id: "issuelinks", label: "Dependencies", section: "details" },
+    { id: "customfield_10016", label: "Points", section: "details" },
+    { id: "duedate", label: "Due date", section: "details" },
+  ] };
+  h.view.openFields(h.cx, initial);
+  const ids = () => h.view.fieldEditor.fields.map(field => field.id);
+  assert.deepEqual(ids(), ["summary", "issuelinks", "customfield_10016", "duedate"], "the configured field starts in the middle");
+  h.view.fieldEditor.add.set_value("customfield_100");
+  for (let press = 1; press <= 3; press++) {
+    click(h, "fields-linked");
+    assert.deepEqual(ids(), ["summary", "customfield_10016", "duedate"], `press ${press} removes only Linked Issues`);
+    assert.equal(h.view.actionFocus["fields-linked"].is_focused(), true, `press ${press} keeps focus after Remove`);
+    click(h, "fields-linked");
+    assert.deepEqual(ids(), ["summary", "issuelinks", "customfield_10016", "duedate"], `press ${press} restores the middle index`);
+    assert.deepEqual(h.view.fieldEditor.fields.find(field => field.id === "issuelinks"),
+      { id: "issuelinks", label: "Dependencies", section: "details" }, `press ${press} restores label and placement`);
+    assert.equal(h.view.fieldEditor.labels.get("issuelinks").value(), "Dependencies", `press ${press} restores the label draft`);
+    assert.equal(h.view.actionFocus["fields-linked"].is_focused(), true, `press ${press} never bounces focus`);
+    assert.equal(h.view.fieldEditor.add.value(), "customfield_100", `press ${press} leaves the generic Add draft`);
+  }
+});
+
+test("JP-024: a pending empty Linked Issues label survives removal and re-add", () => {
+  const h = harness();
+  h.view.openFields(h.cx);
+  click(h, "fields-linked");
+  h.view.fieldEditor.labels.get("issuelinks").set_value("");
+  click(h, "fields-linked");
+  click(h, "fields-linked");
+  assert.equal(h.view.fieldEditor.labels.get("issuelinks").value(), "", "the pending empty label stays empty");
+  assert.equal(h.view.fieldEditor.fields.find(field => field.id === "issuelinks").label, "Linked Issues",
+    "an empty draft label falls back to the default name");
+  assert.match(childText(h.render().get("fields-outline")).join(" "), /Linked Issues/);
+});
+
+test("JP-024: Reset layout and a new draft clear the pending Linked Issues restore", () => {
+  const h = harness();
+  h.view.openFields(h.cx);
+  click(h, "fields-linked");
+  h.view.fieldEditor.labels.get("issuelinks").set_value("Dependencies");
+  place(h, "issuelinks", "details");
+  click(h, "fields-linked");
+  assert.ok(h.view.linkedFieldRestore, "Remove keeps a draft restore");
+  click(h, "fields-reset");
+  assert.equal(h.view.linkedFieldRestore, null, "Reset drops the pending restore");
+  assert.equal(h.view.fieldEditor.fields.some(field => field.id === "issuelinks"), false, "Reset drops the removed optional field");
+  click(h, "fields-linked");
+  assert.deepEqual(h.view.fieldEditor.fields.find(field => field.id === "issuelinks"),
+    { id: "issuelinks", label: "Linked Issues", section: "body" }, "a later Add is fresh, not the reset draft");
+  click(h, "fields-linked");
+  assert.ok(h.view.linkedFieldRestore, "the second draft also keeps its own restore");
+  click(h, "fields-back");
+  assert.equal(h.view.linkedFieldRestore, null, "Back drops the restore with the draft");
+});
+
+test("JP-024: the Linked Issues toggle refuses a busy or full draft", () => {
+  const h = harness();
+  h.view.openFields(h.cx);
+  const editor = h.view.fieldEditor, before = editor.fields.map(field => field.id);
+  editor.busy = true;
+  assert.equal(h.render().get("fields-linked").properties.disabled[0], true, "a busy draft disables the toggle");
+  h.view.addLinkedField(h.cx);
+  assert.deepEqual(editor.fields.map(field => field.id), before, "a busy draft never changes");
+  editor.busy = false;
+
+  const full = harness();
+  const fields = Array.from({ length: 32 }, (_, index) => ({ id: `customfield_${10000 + index}`, label: `Field ${index}`, section: "details" }));
+  full.view.openFields(full.cx, { version: 1, showEmpty: false, fields });
+  assert.equal(full.view.fieldEditor.fields.length, 32);
+  assert.equal(full.render().get("fields-linked").properties.disabled[0], true, "a full draft disables the toggle");
+  full.view.addLinkedField(full.cx);
+  assert.equal(full.view.fieldEditor.fields.length, 32, "a full draft rejects the optional field");
+  assert.equal(full.view.fieldEditor.fields.some(field => field.id === "issuelinks"), false);
+});
+
+test("JP-015: Help keeps text selection in More shortcuts and drops the redundant topic", () => {
+  const h = harness();
+  openHelp(h);
+  // Absence must be proven by the rendered text, not a guessed element ID.
+  assert.doesNotMatch(childText(h.render().get("jira-peek-help")).join(" "), /Select (?:and|\/) copy text/i,
+    "no separate copy topic is listed");
+  assert.ok(h.render().has("help-section-more-shortcuts-group"), "More shortcuts still documents selection");
+  h.view.helpExpanded = "More shortcuts";
+  const shortcuts = h.render().get("jira-more-shortcuts");
+  const rows = childText(shortcuts).join(" ");
+  assert.match(rows, /Select \/ copy text/);
+  assert.ok(descendants(shortcuts).some(node => /Select \/ copy text: Drag to select/.test(node.properties.accessibility_label?.[0] || "")),
+    "the copy row keeps its spoken instruction");
+  assert.equal(h.view.helpSections("peek").some(([title]) => /^select (?:and|\/) copy text/i.test(title)), false);
+});
+
 test("a field selection change discards an in-flight issue and reloads with the saved selection", async () => {
   const h = harness(), pending = [];
   await nativeFields(h); h.view.model.details.clear();
@@ -2863,7 +3520,7 @@ test("a field selection change discards an in-flight issue and reloads with the 
   const key = h.view.model.current.selected, context = h.view.model.config.context;
   h.view.pump(h.cx);
   h.view.openFields(h.cx);
-  h.render().get("field-place-description-hidden").events.on_click({}, h.cx);
+  place(h, "description", "hidden");
   h.view.applyFields(h.cx);
   await nextTurn();
   assert.equal(pending.length, 1);
@@ -2882,7 +3539,7 @@ test("label and placement changes reuse already loaded data", async () => {
   const issue = h.view.model.details.get("DEMO-1042"), revision = h.view.revision;
   h.view.openFields(h.cx);
   h.view.fieldEditor.labels.get("summary").set_value("Title");
-  h.render().get("field-place-assignee-body").events.on_click({}, h.cx);
+  place(h, "assignee", "body");
   h.view.applyFields(h.cx);
   await nextTurn();
   assert.equal(h.view.fieldEditor, null);
@@ -3034,6 +3691,55 @@ test("closing an overlay leaves an attached Jira Peek panel alone", () => {
   h.render().get("hide").events.on_click({}, h.cx);
   assert.deepEqual(h.host.closedOverlays, ["fixture-overlay"]);
   assert.deepEqual(h.host.runs, []);
+});
+
+test("JP-017: the sheet toggle and close share the outer column and leave Files alone", () => {
+  const h = harness();
+  const view = { id: "jira-peek-view", type: "block", content: { mod: "jira-peek", props: { bare: true } } };
+  const column = { id: "jira-peek", type: "column", children: [view] };
+  const stack = { id: "panel-body", type: "stack", active: "files", children: [
+    { id: "files", content: { mod: "files" } }, { id: "changes", content: { mod: "changes" } },
+  ] };
+  h.host.layout = { id: "sheet", type: "row", children: [
+    { id: "main", content: { tab: "active" } }, stack, column,
+  ] };
+  assert.equal(h.view.attachedPanel().id, column.id);
+  assert.equal(h.view.canClosePanel(), true);
+  h.view.hide(h.cx);
+  assert.deepEqual(h.host.runs, [{ name: "layout.hide", args: { id: column.id } }]);
+  column.hidden = true;
+  assert.equal(h.view.panelTarget(), "none");
+  column.hidden = false;
+  stack.active = "changes";
+  assert.equal(h.view.panelTarget(), "block");
+  column.children.push({ id: "custom", content: { mod: "files" } });
+  assert.equal(h.view.attachedPanel().id, view.id, "never hide a custom sibling with the view");
+  assert.equal(h.view.canClosePanel(), true);
+  h.view.hide(h.cx);
+  assert.deepEqual(h.host.runs.at(-1), { name: "layout.hide", args: { id: view.id } });
+});
+
+test("JP-017: an inactive stack child or hidden ancestor cannot own a close or browse request", () => {
+  const h = harness();
+  const peek = { id: "fixture-peek", content: { mod: "jira-peek" } };
+  const stack = { id: "panel-body", type: "stack", active: "files", children: [
+    { id: "files", content: { mod: "files" } }, peek,
+  ] };
+  h.host.layout = { id: "panel", type: "column", children: [stack] };
+  let browsed = false;
+  h.view.browse = () => { browsed = true; };
+  h.host.shared.set("jira-peek.browse", { id: peek.id, at: h.view.now() });
+  for (const [active, hidden] of [["files", false], [peek.id, true]]) {
+    stack.active = active;
+    h.host.layout.hidden = hidden;
+    assert.equal(h.view.panelTarget(), "none");
+    h.view.consumeBrowseRequest(h.cx);
+    assert.equal(browsed, false);
+    assert.ok(h.host.shared.get("jira-peek.browse"));
+  }
+  h.host.layout.hidden = false;
+  assert.equal(h.view.panelTarget(), "block");
+  assert.equal(h.view.canClosePanel(), false);
 });
 
 test("block close is off when hiding would empty the window or a stack", () => {
@@ -3192,7 +3898,7 @@ test("Herdr UI font-size changes reach the panel without resetting reading state
       const description = descendants(h.render().get("reader-field-description"))
         .find(node => node.properties.textViewText !== undefined);
       assert.deepEqual(description.properties.text_size, [ui_font_size + 1], "body prose keeps its own step");
-      assert.equal(description.properties.line_height[0], 1.55);
+      assert.equal(description.properties.line_height[0], 1.6);
       assert.deepEqual(h.render().get("open").properties.font_family, ["Fictional Mono"]);
       assert.ok(descendants(root).slice(1).filter(node => node.properties.text_size).every(node =>
         [ui_font_size + 7, ui_font_size + 1, ui_font_size, Math.max(11, ui_font_size - 2),
@@ -3308,9 +4014,9 @@ test("Setup, Options and row placeholders drop copy that repeats a visible label
   const form = childText(h.render().get("jira-setup-form"));
   assert.ok(form.includes("Your token is saved in a private local file."), "token safety text stays");
   assert.equal(form.some(line => /Scoped tokens require|account read permission/.test(line)), false);
-  const before = h.render().get("jira-setup-form").childNodes.length;
+  const before = h.render().get("setup-group-access").childNodes.length;
   h.view.setup.scoped = true;
-  assert.equal(h.render().get("jira-setup-form").childNodes.length, before + 1, "the Cloud ID field appears for a scoped token");
+  assert.equal(h.render().get("setup-group-access").childNodes.length, before + 2, "the Cloud ID field and its hint appear with a scoped token");
   const o = harness(); openOptions(o);
   const options = childText(o.render().get("jira-peek-options"));
   assert.ok(options.includes("Copy as Markdown"));
@@ -3318,6 +4024,34 @@ test("Setup, Options and row placeholders drop copy that repeats a visible label
   assert.equal(o.view.model.rowPlaceholder("DEMO-1"), "Select to load");
   o.view.model.denied.add("DEMO-1");
   assert.equal(o.view.model.rowPlaceholder("DEMO-1"), "No access");
+});
+
+test("Setup groups the connection form and explains destinations inline without blocking Test & save", () => {
+  const h = harness();
+  h.view.demo = false; h.view.model.reset(); h.view.openSetup(h.cx);
+  const form = h.view.setup;
+  form.loading = false; form.busy = false; form.revision = "fictional-revision";
+  form.base.set_value("http://fictional-site"); form.email.set_value("not-an-email");
+  form.projects.set_value("abc"); form.scoped = true;
+  let nodes = h.render();
+  for (const id of ["setup-group-connection", "setup-group-access", "setup-group-projects"]) assert.ok(nodes.has(id), id);
+  for (const key of ["base", "email", "projects"]) {
+    const hint = nodes.get(`setup-hint-${key}`);
+    assert.ok(hint, `${key} shows inline guidance`);
+    assert.notDeepEqual(hint.properties.text_color, [h.host.theme.muted], `${key} marks an invalid destination`);
+  }
+  assert.deepEqual(nodes.get("setup-hint-cloudId").properties.text_color, [h.host.theme.muted], "an empty Cloud ID keeps quiet guidance");
+  assert.match(childText(nodes.get("setup-hint-base")).join(""), /site root/);
+  assert.match(childText(nodes.get("setup-hint-email")).join(""), /email address/);
+  assert.match(childText(nodes.get("setup-hint-projects")).join(""), /uppercase/i);
+  assert.equal(nodes.get("setup-save").properties.disabled[0], false, "guidance never replaces the account check");
+  form.base.set_value("https://fictional-site.atlassian.net"); form.email.set_value("person@example.test");
+  form.projects.set_value("ABC, DEF"); form.cloudId.set_value("cloud-id-1");
+  nodes = h.render();
+  for (const key of ["base", "projects"]) assert.deepEqual(nodes.get(`setup-hint-${key}`).properties.text_color, [h.host.theme.muted], key);
+  assert.equal(nodes.has("setup-hint-email"), false, "a plausible email needs no hint");
+  assert.equal(nodes.has("setup-hint-cloudId"), false, "a usable Cloud ID needs no hint");
+  assert.ok(childText(nodes.get("jira-setup-form")).includes("Your token is saved in a private local file."));
 });
 
 test("a Paused reader asks for one action and an empty field editor adds no intro", () => {
@@ -3340,6 +4074,11 @@ test("unsupported content and deferred retry are explained without hiding the de
   assert.deepEqual(childText(h.render().get("jira-freshness")), ["Waiting to retry…"]);
   h.view.model.failures.add("DEMO-1042"); h.view.model.denied.add("DEMO-1042");
   assert.ok(childText(h.render().get("jira-peek")).includes("Jira denied this request. Check issue access and token permissions."));
+  h.view.demo = false;
+  let opened = false;
+  h.view.openIssue = () => { opened = true; };
+  click(h, "retry-refresh");
+  assert.equal(opened, true, "permission recovery opens the issue rather than retrying a denied request");
 });
 
 test("session titles stay out of the reader and Options; source identity is available in tooltips", () => {
@@ -3378,7 +4117,9 @@ test("session titles stay out of the reader and Options; source identity is avai
 
 test("search placeholder and accessible help explain filtering and direct Jira lookup", () => {
   const h = harness(); h.view.handleCommand("search", h.cx);
-  assert.equal(h.view.input.options.placeholder, "Filter issues");
+  assert.equal(h.view.input.options.placeholder, "loaded issues");
+  assert.deepEqual(childText(h.render().get("jira-search-mode")), ["Filter"],
+    "the local mode word stays visible beside the field");
   const nodes = descendants(h.render().get("search"));
   for (const property of ["accessibility_label", "tooltip"]) {
     const value = nodes.map(n => n.properties[property]?.[0]).find(Boolean);
@@ -3388,6 +4129,25 @@ test("search placeholder and accessible help explain filtering and direct Jira l
     assert.match(value, /(?:Jira|issue).*(?:key|URL)/i, property);
     assert.match(value, /(?:URL|link)/i, property);
   }
+  assert.match(nodes.map(n => n.properties.tooltip?.[0]).find(Boolean), /locally/i,
+    "the local field says the filter is local");
+  h.view.input.edit("catalog");
+  assert.ok(childText(h.render().get("search")).includes("Filter"),
+    "typing never hides the local mode word");
+
+  // Search uses the same position but names its remote intent: Enter submits
+  // a Jira query instead of filtering the loaded list.
+  h.view.switchWorkspace("text", h.cx);
+  assert.equal(h.view.discoveryInput.options.placeholder, "Jira by words or key");
+  let remote = descendants(h.render().get("search"));
+  assert.deepEqual(childText(h.render().get("jira-search-mode")), ["Search"]);
+  const tooltip = remote.map(n => n.properties.tooltip?.[0]).find(Boolean);
+  assert.match(tooltip, /Search Jira/i);
+  assert.match(tooltip, /Enter submits/i);
+  assert.equal(remote.some(node => node.properties.inputState), true);
+  h.view.discoveryInput.edit("orchard");
+  remote = childText(h.render().get("search"));
+  assert.ok(remote.includes("Search"), "typing never hides the remote mode word");
 });
 
 test("the idle filter shows a search icon and a boxed slash keycap", () => {
@@ -3872,24 +4632,30 @@ test("Copy as Markdown sits in Options, copies loaded details and retains only a
   assert.match(markdown, /\*\*Sam Sample\*\* — 31 Oct 2026/);
   assert.equal(h.view.copyNote, "Issue copied as Markdown");
   assert.equal(h.view.copyValue, selected, "the confirmation must not retain the full document");
-  const status = descendants(h.render().get("jira-peek")).find(node => node.properties.role?.[0] === "status");
-  assert.ok(status, "the footer confirmation is an accessible status");
-  assert.equal(status.properties.accessibility_label[0], "Issue copied as Markdown");
-  assert.ok(childText(status).includes("Issue copied as Markdown"));
-  h.view.note = "Fictional operation status";
-  const both = descendants(h.render().get("jira-peek")).find(node => node.properties.role?.[0] === "status");
-  assert.equal(both.properties.accessibility_label[0], "Fictional operation status Issue copied as Markdown");
-  h.view.note = "";
+  // Options closes after the action; the confirmation waits in the footer's
+  // blank middle slot when the reader owns the footer.
+  h.view.select(selected, h.cx, true);
+  const cue = h.render().get("jira-peek-cue");
+  assert.ok(cue, "the footer confirmation is an accessible status");
+  assert.equal(cue.properties.role[0], "status");
+  assert.equal(cue.properties.accessibility_label[0], "Issue copied as Markdown");
+  assert.ok(childText(cue).includes("Copied"), "the visible cue stays short; the label carries the action");
+  assert.equal(h.render().has("jira-peek-toast"), false, "the copy never floats over the reader");
+  h.view.alertNote("warning", "Fictional operation status", h.cx);
+  assert.equal(h.render().get("jira-peek-toast").properties.accessibility_label[0], "Fictional operation status",
+    "the alert and the cue stay separate lanes");
+  assert.ok(h.render().has("jira-peek-cue"), "a warning does not hide the routine copy cue");
+  h.view.clearAlert();
   h.view.select("DEMO-1038", h.cx);
   assert.equal(descendants(h.render().get("jira-peek")).some(node =>
     node.properties.role?.[0] === "status" && childText(node).includes("Issue copied as Markdown")), false,
   "a stale copy confirmation does not follow a different selection");
-  h.view.select(selected, h.cx);
+  h.view.select(selected, h.cx, true);
   h.view.epoch++;
   assert.equal(descendants(h.render().get("jira-peek")).some(node =>
     node.properties.role?.[0] === "status" && childText(node).includes("Issue copied as Markdown")), false,
   "a connection epoch change retires the old copy confirmation");
-  h.host.timers.at(-1).fire();
+  h.host.timers.findLast(timer => timer.ms === 2200).fire();
   assert.equal(h.view.copyValue, null);
 });
 
@@ -3928,6 +4694,38 @@ test("Copy as Markdown clipboard failure stays visible and can be dismissed", ()
   assert.ok(dismiss, "the failure confirmation is dismissible");
   dismiss.events.on_click({}, h.cx);
   assert.equal(h.view.copyNote, ""); assert.equal(h.view.copyValue, null); assert.equal(h.view.copyScope, null);
+});
+
+test("a copy success retires only its own clipboard failure, never a replacement or a dismissal", () => {
+  const h = harness(); h.view.search(h.cx);
+  h.view.select(h.view.issueActionKey(), h.cx, true);
+  const fail = () => { h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); }; };
+  const succeed = () => { h.cx.write_to_clipboard = () => {}; };
+  fail(); h.view.copyBranch(h.cx);
+  assert.equal(h.view.note, "Could not copy to the clipboard.");
+  assert.equal(h.view.copyAlert, true);
+  // The short copy-feedback timer retires the control feedback, not the alert.
+  h.host.timers.filter(timer => timer.ms === 2200).at(-1).fire();
+  assert.equal(h.view.copyNote, "");
+  assert.equal(h.view.copyAlert, true, "the shown failure still belongs to the copy");
+  succeed(); h.view.copyBranch(h.cx);
+  assert.equal(h.view.copyAlert, false);
+  assert.equal(h.view.copyNote, "Branch name copied");
+  assert.equal(h.view.note, "", "a successful retry clears its own failure");
+  // A replacement message is no longer the copy's to clear.
+  fail(); h.view.copyBranch(h.cx);
+  h.view.alertNote("error", "Could not load Jira data. Refresh to retry.", h.cx);
+  assert.equal(h.view.copyAlert, false, "replacement drops the copy ownership");
+  succeed(); h.view.copyBranch(h.cx);
+  assert.equal(h.view.note, "Could not load Jira data. Refresh to retry.",
+    "a routine copy must not hide an unrelated failure");
+  // Dismissing a clipboard failure retires the failure and its ownership together.
+  fail(); h.view.copyBranch(h.cx);
+  click(h, "dismiss-note");
+  assert.equal(h.view.copyAlert, false);
+  assert.equal(h.view.note, "");
+  succeed(); h.view.copyBranch(h.cx);
+  assert.equal(h.view.note, "", "a dismissed failure stays dismissed");
 });
 
 test("Copy as Markdown reports a stale or unprepared action instead of doing nothing", () => {
@@ -3981,7 +4779,7 @@ test("browsing exposes four complete rows normally and keeps the selected previe
   const page = Math.floor((tall - 2) / h.view.issueRowHeight);
   assert.equal(page, 4, "four complete rows");
   assert.equal(tall - 2 - page * h.view.issueRowHeight,
-    h.view.stackListPeek(h.view.model.rows().length, page), "only the next-row peek follows");
+    0, "only whole rows");
   h.view.height = 400;
   assert.ok(h.render().get("jira-compact-results").properties.h[0] >= h.view.issueRowHeight);
   assert.ok(h.render().get("jira-compact-results").properties.h[0] <= h.view.issueRowHeight * 2 + 2);
@@ -4317,6 +5115,46 @@ test("browse hands off from the terminal to selected search text and back withou
   assert.deepEqual(h.host.runs, [{ name: "pane.focus", args: { pane: "p-origin" } }]);
   assert.equal(h.view.model.current.query, "catalog");
   assert.equal(h.view.model.current.follow, false);
+});
+
+test("JP-017: only the visible sheet column consumes its browse request once", () => {
+  const h = harness(); terminalFixture(h);
+  const column = { id: "jira-peek", type: "column", hidden: true, children: [
+    { id: "jira-peek-view", content: { mod: "jira-peek" } },
+  ] };
+  const stack = { type: "stack", active: "files", children: [
+    { id: "inactive", content: { mod: "jira-peek" } },
+    { id: "files", content: { mod: "files" } },
+  ] };
+  h.host.layout.children = [stack, column];
+  const request = { id: column.id, at: h.view.now(), space: "space-a", tab: "tab-a" };
+  h.host.shared.set("jira-peek.browse", request);
+  let calls = 0;
+  h.view.browse = () => { calls++; };
+  const unchanged = () => {
+    h.view.consumeBrowseRequest(h.cx);
+    assert.equal(calls, 0);
+    assert.equal(h.host.shared.get("jira-peek.browse"), request);
+  };
+  unchanged();
+  column.hidden = false;
+  assert.equal(h.view.attachedPanel().id, column.id);
+  h.host.props.overlay = "preview-overlay";
+  unchanged();
+  delete h.host.props.overlay;
+  h.host.panes.push({ pane: "peek", tab: "tab-a", mod: "jira-peek" });
+  unchanged();
+  stack.active = "inactive";
+  assert.equal(h.view.panelTarget(), "none");
+  h.host.panes.pop();
+  assert.equal(h.view.attachedPanel(), null);
+  assert.equal(h.view.canClosePanel(), false);
+  unchanged();
+  stack.children[0].hidden = true;
+  h.view.consumeBrowseRequest(h.cx);
+  h.view.consumeBrowseRequest(h.cx);
+  assert.equal(calls, 1);
+  assert.equal(h.host.shared.get("jira-peek.browse"), null);
 });
 
 test("toolbar browse waits for visibility and is consumed once after the first visible render", () => {
@@ -4670,6 +5508,107 @@ test("a settled collection and a pin share the Stack footer when it fits", () =>
   assert.deepEqual(pin.properties.ml, [-5], "a lone return cancels the quiet button's 4 px padding and 1 px border");
   assert.equal(pin.childNodes[0].properties.w_full, undefined, "the label keeps its own width");
   assert.ok(nodes.has("shortcuts"));
+});
+
+test("a collection footer confirms a routine copy in its blank status line", () => {
+  const h = refreshingMyWork();
+  h.view.width = 400; h.view.issuesExpanded = true;
+  let nodes = h.render();
+  assert.deepEqual(childText(nodes.get("discovery-status")), [" "], "a settled collection footer is blank");
+  h.view.copyBranch(h.cx);
+  nodes = h.render();
+  const cue = nodes.get("jira-peek-cue");
+  assert.ok(cue, "the blank status line carries the compact confirmation");
+  assert.equal(cue.properties.role[0], "status");
+  assert.equal(cue.properties.accessibility_label[0], "Branch name copied");
+  assert.equal(nodes.has("discovery-status"), false);
+  assert.ok(nodes.has("shortcuts"), "? Keys keeps its place");
+});
+
+test("JP-047: an occupied collection status keeps its text and actions beside the compact copy cue", async () => {
+  // The check alone keeps partial results, a retained filter, Loading and
+  // Retry readable; the label and tooltip carry the full confirmation.
+  const compactCue = (h, nodes) => {
+    const cue = nodes.get("jira-peek-cue");
+    assert.ok(cue, "the routine copy still confirms");
+    assert.equal(cue.properties.role[0], "status");
+    assert.equal(cue.properties.accessibility_label[0], "Branch name copied");
+    assert.deepEqual(cue.properties.tooltip, ["Branch name copied"], "the tooltip keeps the full action");
+    assert.deepEqual(childText(cue), [], "the mark keeps the occupied status line alone");
+    assert.ok(descendants(cue).some(node => node.properties?.asset?.endsWith("/check.svg")));
+    assert.equal(nodes.has("jira-peek-toast"), false, "no floating confirmation");
+    assert.equal(nodes.get("jira-control-hint").properties.h[0], h.view.chromeHeight,
+      "the compact cue never changes the footer height");
+    assert.ok(descendants(nodes.get("jira-control-hint")).includes(nodes.get("discovery-status")),
+      "the status line keeps its own slot");
+    return cue;
+  };
+  const h = refreshingMyWork();
+  h.view.width = 400; h.view.issuesExpanded = true;
+  const m = h.view.model, selected = m.current.selected;
+  m.nextPageToken = "page-two"; m.seenTokens = new Set();
+  h.view.copyBranch(h.cx);
+  let nodes = h.render();
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["Partial"], "partial results stay readable");
+  compactCue(h, nodes);
+  assert.deepEqual(childText(nodes.get("discovery-more")).join(""), "Load more", "the page action stays");
+  assert.equal(m.current.selected, selected, "no copy path changes selection");
+  assert.ok(nodes.has("shortcuts"), "? Keys keeps its place");
+  // A focused icon action still owns the caption, so the cue waits.
+  h.view.actionFocus["discovery-submit"].focus();
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "a focus caption still wins");
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["Refresh My work"], "the caption keeps its slot");
+  h.view.handle.focus();
+  nodes = h.render();
+  assert.ok(nodes.has("jira-peek-cue"), "the cue returns with the generic slot");
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["Partial"]);
+  // A retained filter names its submitted results in the same band.
+  const t = harness(); t.view.demo = false; t.view.pump = () => {};
+  t.view.switchWorkspace("text", t.cx);
+  t.view.discoveryInput.edit("orchard");
+  t.view.discover(t.cx);
+  const tm = t.view.model;
+  tm.acceptPage(tm.pending, { rows: [{ key: "DEMO-701", summary: "Fictional orchard" }],
+    nextPageToken: "", isLast: true }, 1234);
+  tm.pending = null;
+  t.view.issuesExpanded = true;
+  t.view.discoveryInput.edit("retained draft");
+  t.view.select("DEMO-701", t.cx);
+  assert.equal(tm.draft, "retained draft");
+  assert.equal(tm.submitted, "orchard");
+  t.view.copyBranch(t.cx);
+  nodes = t.render();
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["Results for “orchard”"], "the filter stays named");
+  compactCue(t, nodes);
+  // Loading My work keeps Cancel, then a failed refresh keeps Retry.
+  const l = refreshingMyWork();
+  let finish;
+  l.view.bridge = () => new Promise(resolve => { finish = resolve; });
+  l.view.discover(l.cx); l.view.pumpDiscovery(l.cx);
+  assert.equal(l.view.model.status, "loading");
+  l.view.copyBranch(l.cx);
+  nodes = l.render();
+  compactCue(l, nodes);
+  assert.ok(nodes.has("discovery-cancel"), "Cancel keeps its action");
+  finish({ ok: false, error: "request_failed", retryAfter: 10 });
+  await Promise.all(l.host.jobs);
+  assert.equal(l.view.model.status, "request_failed");
+  l.view.copyBranch(l.cx);
+  nodes = l.render();
+  compactCue(l, nodes);
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["List may be stale"]);
+  assert.ok(nodes.has("discovery-retry"), "Retry keeps its action");
+  // The cue still expires, and a clipboard failure is still an error.
+  h.host.timers.findLast(timer => timer.ms === 2200).fire();
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "the compact cue expires on its own");
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["Partial"], "the status line survives it");
+  h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
+  h.view.copyBranch(h.cx);
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "a failure never becomes a compact cue");
+  assert.equal(nodes.get("jira-peek-toast").properties.role[0], "alert");
 });
 
 test("the reading hint hides without changing its layout when focus leaves the reader", () => {
@@ -5168,6 +6107,12 @@ function toggle(h, id, value) {
   node.properties.track_focus?.[0]?.focus();
   node.events.on_change(value, h.cx); h.view.drainRowActions(h.cx);
 }
+// Fields keeps one placement trigger per card. Open it before choosing a
+// destination, as a pointer or keyboard user would.
+function place(h, id, section) {
+  if (!h.render().has(`field-place-${id}-${section}`)) click(h, `field-place-${id}`);
+  click(h, `field-place-${id}-${section}`);
+}
 function openOptions(h) {
   const nodes = h.render();
   if (nodes.has("jira-peek-options")) return;
@@ -5212,6 +6157,25 @@ test("Options covers the retained reader and preserves search, selection, descri
   }
 });
 
+test("Options and Connection group their native rows under short headings", () => {
+  const h = harness();
+  openOptions(h);
+  let nodes = h.render();
+  const headings = ["actions", "terminal", "settings"].map(id => childText(nodes.get(`jira-options-group-${id}`)).join(""));
+  assert.deepEqual(headings, ["Issue actions", "Terminal", "Settings"]);
+  for (const id of ["copy-issue", "pin", "scan", "history", "clear-list", "live-refresh", "fields", "connection", "help"]) assert.ok(nodes.has(id), id);
+  assert.equal(h.view.actionFocus["copy-issue"].is_focused(), true, "the first action still owns initial focus");
+  h.view.openConnection(h.cx);
+  nodes = h.render();
+  assert.deepEqual([...nodes.keys()].filter(id => String(id).startsWith("settings-group-")).map(id => childText(nodes.get(id))[0]),
+    ["Jira", "Local data"]);
+  for (const id of ["settings-hint-setup", "settings-hint-choose", "settings-hint-reconnect", "settings-hint-clear"]) assert.ok(nodes.has(id), id);
+  const config = h.view.model.config, scope = nodes.get("settings-scope");
+  assert.ok(scope, "the current connection identity stays visible without credentials");
+  assert.ok(childText(scope).join(" ").includes(config.base));
+  assert.equal(childText(scope).join(" ").includes(config.projects.join(", ")), true);
+});
+
 test("Connection Back and Escape return one level and preserve the reader state", () => {
   for (const back of ["button", "escape"]) {
     const h = harness(); h.view.demo = false; h.view.model.pinned = true;
@@ -5253,8 +6217,10 @@ test("Clear cache is available in Connection with busy, focus and Back behavior"
   requests[1].resolve({ ...config, ok: true }); await nextTick();
   assert.equal(h.view.loading, false); assert.equal(h.view.error, null);
   assert.equal(h.view.connectionSettings, true);
-  assert.equal(h.view.connectionMessage, "Configuration loaded.");
-  assert.match(childText(h.render().get("jira-peek-surface")).join(" "), /Configuration loaded/);
+  assert.equal(h.view.connectionMessage, "Local issue cache cleared.");
+  assert.match(childText(h.render().get("jira-peek-surface")).join(" "), /Local issue cache cleared/);
+  assert.ok(descendants(h.render().get("jira-peek-surface")).some(node => node.properties.role?.[0] === "status" &&
+    childText(node).join(" ").includes("Local issue cache cleared")), "the completed clear reads as one status notice");
   click(h, "settings-back"); assert.ok(h.render().has("jira-peek-options"));
 });
 
@@ -5273,6 +6239,8 @@ test("a failed reconnect after cache clearing replaces the success message", asy
     assert.equal(h.view.loading, false); assert.equal(h.view.clearing, false);
     const nodes = h.render(), text = childText(nodes.get("jira-peek-surface")).join(" ");
     assert.match(text, /Could not reconnect/);
+    assert.ok(descendants(nodes.get("jira-peek-surface")).some(node => node.properties.role?.[0] === "alert" &&
+      childText(node).join(" ").includes("Could not reconnect")), "a failed reconnect reads as one alert notice");
     assert.equal(text.includes("Local issue cache cleared."), false);
     assert.equal(text.includes("FICTIONAL_RAW_FAILURE_SENTINEL"), false);
     assert.equal(nodes.get("settings-reconnect").properties.disabled[0], false);
@@ -5306,6 +6274,25 @@ test("leaving Connection during a cache clear does not let its reload steal focu
   assert.equal(h.view.connectionSettings, false);
   assert.equal(h.view.rootFocus.is_focused(), focused);
   assert.equal(h.view.actionFocus["settings-back"].is_focused(), false);
+});
+
+test("a successful cache clear keeps its own result on Connection, and a later reconnect reports the reload", async () => {
+  const h = connectionFixture(), config = h.view.model.config;
+  h.view.watch = () => {}; h.view.loadFieldLayout = async () => {}; h.view.adoptSource = () => {};
+  h.view.bridge = async operation => operation === "clear" ? { ok: true } : { ...config, ok: true };
+  click(h, "clear-cache"); await nextTick();
+  assert.equal(h.view.connectionMessage, "Local issue cache cleared.",
+    "the reload after a clear must not overwrite the clear it completed");
+  const nodes = h.render();
+  assert.ok(descendants(nodes.get("jira-peek-surface")).some(node => node.properties.role?.[0] === "status" &&
+    childText(node).join(" ").includes("Local issue cache cleared")), "the result stays on the visible surface");
+  assert.equal(focusedControl(h), "settings-back");
+  assert.ok(childText(nodes.get("jira-focus-caption")).join(" ").includes("Back"),
+    "the focused Back caption owns the footer, so the result must live on the surface");
+  assert.equal(nodes.get("settings-reconnect").properties.disabled[0], false);
+  click(h, "settings-reconnect"); await nextTick();
+  assert.equal(h.view.connectionMessage, "Configuration loaded.", "a later deliberate reconnect reports its own reload");
+  assert.equal(h.view.error, null);
 });
 
 test("disconnected Connection cannot clear a cache without a configuration", () => {
@@ -6225,7 +7212,7 @@ test("the resize strip is the last child of the list surface, just below the lis
   const { nodes, grip } = check(h, "before drag");
   const before = grip.properties.top[0];
   grip.events.on_mouse_down({ position: { x: 200, y: 200 } }, h.cx);
-  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 200, y: 200 + h.view.issueRowHeight } }, h.cx);
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 200, y: 200 - h.view.issueRowHeight } }, h.cx);
   const during = check(h, "during drag");
   assert.equal(during.grip.properties.top[0], h.view.listResize.height);
   assert.notEqual(during.grip.properties.top[0], before);
@@ -6260,17 +7247,17 @@ test("Options Help puts More shortcuts in the unlabelled intro, before Settings"
   assert.equal(h.view.helpTopic, "options");
   const content = h.render().get("jira-peek-help-content-options");
   const entries = content.childNodes.map(node => childText(node)[0]);
-  const expected = ["Keyboard", "Select and copy text", "More shortcuts", "Issue actions", "Copy as Markdown", "Pin issue",
-    "Return to pin", "Terminal", "Keep this terminal", "Scan screen", "Read history", "Clear list", "Settings", "Auto-refresh issue",
+  const expected = ["Keyboard", "More shortcuts", "Issue actions", "Copy as Markdown", "Pin and return",
+    "Terminal", "Keep this terminal", "Scan screen", "Read history", "Clear list", "Settings", "Auto-refresh issue",
     "Fields", "Connection", "Reading", "Issues", "Open in Jira", "Following / Paused", "Keyboard browsing", "Window sizes",
-    "Keyboard scrolling", "Workspace sources"];
+    "Workspace sources"];
   assert.deepEqual(entries.filter(text => text !== undefined), expected);
   assert.equal(entries[0], "Keyboard");
   assert.ok(entries.indexOf("More shortcuts") < entries.indexOf("Issue actions"), "More shortcuts joins the intro");
   assert.ok(entries.indexOf("More shortcuts") < entries.indexOf("Settings"), "More shortcuts is not below Settings");
   assert.ok(entries.indexOf("Auto-refresh issue") === entries.indexOf("Settings") + 1);
-  assert.deepEqual(h.view.helpSections("peek").slice(0, 3).map(([title]) => title),
-    ["Keyboard", "Select and copy text", "More shortcuts"], "the peek topic keeps its order");
+  assert.deepEqual(h.view.helpSections("peek").slice(0, 2).map(([title]) => title),
+    ["Keyboard", "More shortcuts"], "the peek topic keeps its order");
 });
 
 test("Done-group status dots are hollow rings and every other group stays filled", () => {
@@ -6324,19 +7311,49 @@ test("Help opens collapsed, reveals only the chosen explanation and can close it
 test("Help keeps every shortcut and copy-safety guidance without retired topics", () => {
   const h = harness(); openHelp(h);
   assert.equal(h.render().has("help-section-highlight-source"), false);
+  toggle(h, "help-section-keyboard", true);
+  const core = childText(h.render().get("jira-shortcuts")).join(" ");
+  toggle(h, "help-section-issues", true);
+  assert.match(childText(h.render().get("jira-peek-help")).join(" "), /PgUp\/PgDn page results/);
   toggle(h, "help-section-more-shortcuts", true);
   let text = childText(h.render().get("jira-peek-help")).join(" ");
-  for (const fragment of ["Open in Jira", "Copy key / link", "Comments / details", "Select / copy text",
+  const more = childText(h.render().get("jira-more-shortcuts")).join(" ");
+  for (const fragment of ["Find an issue", "Choose an issue", "Read in Peek", "Issues list / reader", "Pin / return",
+    "Copy key / link", "Copy branch name", "Copy as Markdown", "Back / leave"]) assert.ok(core.includes(fragment), fragment);
+  for (const fragment of ["Open in Jira", "Comments / details", "Select / copy text",
     "Refresh", "Follow / next unread", "Focus the filter", "Next / previous control", "Options / keys",
-    "Page the issue list", "First / last result", "Issues list / reader"]) assert.ok(text.includes(fragment), fragment);
+    "Page the issue list", "First / last result"]) assert.ok(more.includes(fragment), fragment);
+  for (const fragment of ["Copy key / link", "Copy branch name", "Copy as Markdown", "Issues list / reader"])
+    assert.equal(more.includes(fragment), false, `${fragment} appears once`);
+  for (const fragment of ["Open in Jira", "Page the issue list", "Comments / details"])
+    assert.equal(core.includes(fragment), false, `${fragment} appears once`);
   toggle(h, "help-section-copy-as-markdown", true);
   text = childText(h.render().get("jira-peek-help")).join(" ");
-  assert.match(text, /do not paste it into a shell/);
+  assert.match(text, /Do not paste it into a shell/);
   assert.match(text, /262,144/);
   assert.match(text, /Hidden fields/);
   toggle(h, "help-section-keep-this-terminal", true);
   text = childText(h.render().get("jira-peek-help")).join(" ");
   assert.match(text, /separate from pinning an issue/);
+});
+
+test("Help lists each shortcut once and keeps advanced keys under More shortcuts", () => {
+  const h = harness(true), t = h.host.theme;
+  const labels = more => descendants(h.view.renderShortcuts(t, more))
+    .filter(node => node.properties.role?.[0] === "group")
+    .map(node => node.properties.accessibility_label[0].split(":")[0]);
+  const core = labels(false), advanced = labels(true);
+  assert.equal(core.length, 10);
+  assert.equal(advanced.length, 12);
+  assert.equal(new Set([...core, ...advanced]).size, 22, "no chord appears in both sections");
+  for (const label of ["Issues list / reader", "Copy key / link", "Copy branch name", "Copy as Markdown", "Pin / return"]) assert.ok(core.includes(label), label);
+  for (const label of ["Issue actions", "Linked issues", "Open in Jira", "Comments / details", "Refresh", "Page the issue list", "First / last result"]) assert.ok(advanced.includes(label), label);
+  assert.equal(core.includes("Open in Jira"), false);
+  assert.equal(advanced.includes("Copy key / link"), false);
+  const topics = h.view.helpSections("peek").map(([title]) => title);
+  assert.equal(topics.includes("Keyboard scrolling"), false, "scrolling guidance lives under Issues");
+  assert.ok(topics.includes("Pin and return"), "one pin topic replaces two rows");
+  assert.ok(h.view.helpSections("peek").find(([title]) => title === "Issues")[1].includes("PgUp/PgDn page results"));
 });
 
 test("More shortcuts lists the user's Herdr bindings", () => {
@@ -6571,15 +7588,16 @@ test("shortcut help opens directly, navigates topics with arrows, and returns to
   h.dispatch("/", { shift: true });
   assert.equal(h.view.helpExpanded, "Keyboard");
   assert.ok(h.render().has("jira-shortcuts"));
-  for (const label of ["Find an issue", "Read in Peek", "Back / leave", "Pin / return", "Issues list / reader", "Copy branch name", "Copy as Markdown", "Open in Jira", "Enter Peek"]) {
+  for (const label of ["Find an issue", "Read in Peek", "Back / leave", "Pin / return", "Issues list / reader", "Copy branch name", "Copy as Markdown", "Enter Peek"]) {
     assert.ok(childText(h.render().get("jira-shortcuts")).includes(label), label);
   }
+  assert.equal(childText(h.render().get("jira-shortcuts")).includes("Open in Jira"), false, "advanced keys stay under More shortcuts");
   assert.ok(childText(h.render().get("jira-shortcuts")).includes("Host pane chord"));
   assert.equal(childText(h.render().get("jira-shortcuts")).join(" ").includes("Letter keys stay"), false, "no footer note under the shortcut rows");
   assert.ok(h.view.helpSections().find(([title]) => title === "Keyboard browsing")[1].includes("⌘⌥→ on macOS"), "the macOS chord stays in Help");
   const shortcutRows = descendants(h.render().get("jira-shortcuts"))
     .filter(node => node.properties.role?.[0] === "group");
-  assert.equal(shortcutRows.length, 12);
+  assert.equal(shortcutRows.length, 10);
   assert.ok(shortcutRows.every(node => node.properties.accessibility_label?.[0]),
     "every shortcut row keeps a group role and an accessible name");
   assert.equal(childText(h.render().get("jira-shortcuts")).includes("Comments / details"), false);
@@ -7078,7 +8096,7 @@ test("Details keeps one freshness line, under the title, and adds no second row"
   }
   issue.metadata = [];
   h.view.model.details.set("DEMO-1042", issue);
-  assert.equal(h.render().has("jira-details-fields"), false, "open Details with no fields leaves no empty gap");
+  assert.deepEqual(childText(h.render().get("jira-details-fields")), ["No details to show."]);
 });
 
 test("stale reader copy, open and refresh handlers report the changed issue without retargeting", () => {
@@ -7286,6 +8304,47 @@ test("native wake completes queued pin and copy actions when the Promise worker 
     assert.equal(h.view.model.current.pinnedIssueKey, null, "stale actions still reject their old target");
     assert.ok(h.view.note.includes("changed"));
   } finally { await h.view.close(h.cx); }
+});
+
+test("a released row cannot blank a cached virtual range before the next native wake", () => {
+  const h = harness();
+  h.view.search(h.cx);
+  const list = h.render().get("jira-issue-options");
+  const keys = h.view.resultActionKeys, selected = h.view.model.current.selected;
+  const index = keys.indexOf(selected);
+  assert.ok(index >= 0);
+  const range = { start: 0, end: keys.length };
+  const actions = [...h.view.resultActionRows.values()];
+  assert.ok(actions.length);
+  h.view.selectedRow.release();
+  for (const row of actions) row.release();
+  const created = h.host.nestedViews.length;
+  const first = list.renderRange(range);
+  assert.equal(first.length, keys.length);
+  for (const [i, key] of keys.entries()) assert.ok(childText(first[i]).includes(key));
+  assert.deepEqual(first[index].properties.aria_selected, [true]);
+  assert.ok(childText(first[index]).includes(h.view.model.metadata.get(selected).summary));
+  assert.equal(h.host.nestedViews.length, created);
+  assert.equal(h.view.rowRefreshPending, true);
+  h.view.rowWakeTimer.fire();
+  const recovered = list.renderRange(range).flatMap(descendants);
+  assert.ok(recovered.some(node => node.nativeId === "quick-copy-key" &&
+    node.properties.accessibility_label[0] === `Copy issue key ${selected}`));
+  assert.ok(recovered.some(node => node.nativeId === `row-copy-key-${keys.find(key => key !== selected)}`));
+});
+
+test("an initially empty list sizes its first matching batch and keeps that page on later arrivals", () => {
+  const h = harness();
+  h.view.model.useSource("empty-terminal");
+  h.view.search(h.cx);
+  h.view.height = 765;
+  h.view.width = 420;
+  h.view.model.merge(Array.from({ length: 34 }, (_, i) => `DEMO-${i + 1}`));
+  assert.equal(h.view.issuePageSize(34), 4);
+  h.view.model.filter("DEMO-34");
+  assert.equal(h.view.issuePageSize(1), 1);
+  h.view.model.merge(["DEMO-341", "DEMO-342"]);
+  assert.equal(h.view.issuePageSize(3), 1);
 });
 
 test("cached list layout gets its own native wake without a parent rebuild or Promise drain", async () => {
@@ -7641,9 +8700,9 @@ test("reader rendering lazily recreates text caches for a surviving hot-reloaded
   assert.ok(h.host.textViews.length > 0);
 });
 
-test("workspace icons stay beside the title at narrow widths and large fonts", () => {
+test("workspace sources stay beside the title as 32px icons at every width", () => {
   const h = harness(); h.view.demo = false; h.host.theme.selected = "#123456";
-  for (const [width, font] of [[420, 13], [360, 13], [300, 13], [300, 20], [360, 20], [420, 20]]) {
+  for (const [width, font] of [[420, 13], [360, 13], [359, 13], [300, 13], [300, 20], [360, 20], [420, 20], [539, 20], [540, 20]]) {
     h.view.width = width; h.host.settings.ui_font_size = font;
     const nodes = h.render();
     assert.equal(nodes.has("jira-source-row"), false, `${width}px / ${font}px`);
@@ -7654,16 +8713,20 @@ test("workspace icons stay beside the title at narrow widths and large fonts", (
       assert.ok(descendants(parent).includes(nodes.get("hide")), `${width}px / ${font}px Guard close`);
       continue;
     }
+    assert.equal(h.view.presentation, "stack", `${width}px / ${font}px keeps Stack mode`);
     assert.ok(descendants(parent).includes(nodes.get("jira-workspace-sources")));
     assert.equal(descendants(nodes.get("jira-peek-body")).includes(nodes.get("jira-workspace-sources")), false);
-    for (const [id, label] of [["terminal", "Terminal"], ["mine", "My work"], ["text", "Search Jira"]]) {
+    for (const [id, label, icon] of [["terminal", "Terminal", "terminal"], ["mine", "My work", "user-check"],
+      ["text", "Search Jira", "search"]]) {
       const button = nodes.get(`source-${id}`);
-      assert.deepEqual(childText(button), []);
+      assert.deepEqual(childText(button), [], `${width}px / ${font}px ${id}`);
+      assert.ok(descendants(button).some(node => node.properties?.asset?.endsWith(`/icons/${icon}.svg`)));
       assert.equal(button.properties.accessibility_label[0], label);
+      assert.equal(descendants(parent).find(node => node.childNodes?.includes(button)).properties.tooltip[0], label);
       assert.equal(button.properties.pressed[0], id === "terminal");
-      assert.equal(button.properties.size[0], 32);
+      assert.deepEqual(button.properties.size, [32]);
       if (id === "terminal") {
-        assert.deepEqual(button.properties.text_color, [h.host.theme.accent], "the active source inks its glyph");
+        assert.deepEqual(button.properties.text_color, [h.host.theme.accent], "the active source uses the accent icon");
         assert.deepEqual(button.properties.bg, [h.host.theme.selected], "the active source paints its tile");
       } else {
         assert.deepEqual(button.properties.text_color, [h.host.theme.muted]);
@@ -7671,8 +8734,11 @@ test("workspace icons stay beside the title at narrow widths and large fonts", (
       }
     }
   }
-  h.view.actionFocus["source-text"].focus();
-  assert.deepEqual(childText(h.render().get("jira-focus-caption")), ["Search Jira"]);
+  for (const [width, font] of [[420, 13], [300, 13]]) {
+    h.view.width = width; h.host.settings.ui_font_size = font;
+    h.view.actionFocus["source-text"].focus();
+    assert.deepEqual(childText(h.render().get("jira-focus-caption")), ["Search Jira"], `${width}px`);
+  }
   h.host.theme.selected = "#123456";
   const focusedSource = h.render().get("source-text");
   assert.deepEqual(focusedSource.properties.bg, ["#123456"], "focus keeps the visible tile");
@@ -7757,7 +8823,7 @@ test("the demo description matches the real projection of a paragraph, heading a
   assert.equal(harness().view.model.details.get("DEMO-1042").description, projected.trimEnd());
 });
 
-test("the demo's disabled source icons tint only the active source; live panels and other disabled toggles are unchanged", () => {
+test("the demo's disabled source tabs tint only the active source; live panels and other disabled toggles are unchanged", () => {
   const demo = harness(); assert.equal(demo.view.demo, true);
   // The shared theme lacks these roles; define them so every comparison is a real colour.
   Object.assign(demo.host.theme, { dim: "#555566", selected: "#223344" });
@@ -7977,7 +9043,9 @@ test("all sources share one toolbar and input geometry with source-specific inte
       const current = [nodes.get("jira-navigation").properties.gap, nodes.get("jira-filter-bar").properties.h, nodes.get("search").properties.h];
       geometry ||= current; assert.deepEqual(current, geometry);
       assert.equal(input.properties.inputState, source === "text" ? h.view.discoveryInput : h.view.input);
-      assert.equal(input.properties.inputState.options.placeholder, source === "text" ? "Search Jira…" : "Filter issues");
+      assert.equal(input.properties.inputState.options.placeholder, source === "text"
+        ? "Jira by words or key" : "loaded issues");
+      assert.deepEqual(childText(nodes.get("jira-search-mode")), [source === "text" ? "Search" : "Filter"]);
       assert.equal(nodes.has("discovery-back"), false);
       assert.equal(nodes.has("follow"), source === "terminal");
       assert.equal(nodes.has("jira-filter-keycap"), source !== "text",
@@ -8002,6 +9070,8 @@ test("Search typing and clearing only edit its draft; Enter explicitly submits",
   m.pending=null;
   h.view.discoveryInput.edit("unsent draft");
   assert.equal(m.submitted,"orchard"); assert.deepEqual(m.rows(),["DEMO-701"]);
+  assert.ok(h.render().has("jira-submit-keycap"));
+  assert.match(childText(h.render().get("discovery-status")).join(" "), /Results for “orchard”/);
   click(h,"clear-search");
   assert.equal(m.draft,""); assert.equal(m.submitted,"orchard"); assert.equal(m.nextPageToken,"next");
   assert.deepEqual(m.rows(),["DEMO-701"]); assert.equal(m.pending,null);
@@ -8169,8 +9239,8 @@ test("collection footer keeps errors concise and exposes their full details desp
   const h = refreshingMyWork(), m = h.view.model;
   h.view.actionFocus["source-mine"].focus();
   for (const [status,title,detail] of [
-    ["request_failed","May be stale","Refresh My work."],
-    ["permission_denied","Access denied · results may be stale","Check access and scopes"],
+    ["request_failed","List may be stale","Refresh My work."],
+    ["permission_denied","Access denied · list may be stale","Check access and scopes"],
     ["rate_limited","Rate limited · retry later","Retry shortly."],
     ["discovery_unsupported","My work unavailable","My work isn’t available for this connection."]]) {
     m.status = status;
@@ -8180,6 +9250,20 @@ test("collection footer keeps errors concise and exposes their full details desp
     assert.ok(node.properties.tooltip[0].includes(m.config.base));
     assert.equal(node.properties.accessibility_label[0], node.properties.tooltip[0]);
   }
+});
+
+test("a retained My work failure names the stale list and leaves the issue fetch stamp alone", () => {
+  const h = refreshingMyWork(), m = h.view.model;
+  h.view.width = 296; h.view.height = 400;
+  const before = h.render(), freshness = () => childText(h.render().get("jira-freshness"));
+  m.status = "request_failed";
+  const nodes = h.render();
+  assert.deepEqual(childText(nodes.get("discovery-status")), ["List may be stale"]);
+  assert.ok(nodes.get("discovery-retry"), "Retry stays beside the stale list note at a narrow width");
+  assert.deepEqual(freshness(), childText(before.get("jira-freshness")),
+    "the collection failure never rewrites the issue timestamp");
+  assert.match(nodes.get("jira-freshness").properties.accessibility_label[0], /Fetched/);
+  assert.equal(m.details.get("DEMO-701").fetchedAt, 100);
 });
 
 test("My work Retry refreshes the collection once and retains reader, filter and fetch times", async () => {
@@ -8397,31 +9481,32 @@ test("the header More card prefers the popover token over the plain surface", ()
     "the card falls back to the surface token");
 });
 
-test("Stack paints a fixed next-row peek only when more results remain", () => {
+test("Stack keeps whole rows and a stable Issues header when results overflow", () => {
   const h = harness(); h.view.width = 400; h.view.height = 800; h.view.search(h.cx);
   assert.equal(h.view.presentation, "stack");
   const count = h.view.model.rows().length;
-  assert.equal(h.view.stackListPeek(count, count), 0, "a complete page needs no peek");
-  assert.equal(h.view.stackListPeek(count + 1, count), 18);
-  assert.ok(h.view.stackListPeek(count + 1, count) < h.view.issueRowHeight, "the peek stays under one row");
+  assert.equal(h.render().has("jira-more-rows"), false);
+
   const exactHeight = h.render().get("jira-compact-results").properties.h[0];
   assert.equal(exactHeight - 2, count * h.view.issueRowHeight, "a complete page has no peek");
   h.view.model.merge(["DEMO-2001"]);
   const height = h.render().get("jira-compact-results").properties.h[0];
   const page = Math.floor((height - 2) / h.view.issueRowHeight);
-  assert.equal(height - 2 - page * h.view.issueRowHeight, h.view.stackListPeek(count + 1, page));
+  assert.equal(height - 2, page * h.view.issueRowHeight);
+  assert.ok(page < count + 1);
+  assert.equal(h.render().has("jira-more-rows"), false);
   // A user-chosen list height keeps its exact resize semantics.
   h.view.listHeightPx = h.view.issueRowHeight * 2 + 2;
   assert.equal(h.view.issueListHeight(count + 1), h.view.listHeightPx);
 });
 
-test("Stack with a selected list row owns its edge and paints no eyebrow divider", () => {
+test("Stack with a selected list row owns its separator and paints no eyebrow divider", () => {
   const h = harness(); h.host.theme.border = "#333333";
   h.view.search(h.cx);
   const nodes = h.render();
   assert.equal(h.view.presentation, "stack");
   assert.ok(nodes.has("jira-compact-results"), "the list is visible");
-  assert.equal(nodes.has("jira-reader-title-divider"), false, "the selected row already paints the edge");
+  assert.equal(nodes.has("jira-reader-title-divider"), false, "the selected row already supplies separation");
   assert.ok(nodes.get("jira-reader-title"), "the title block stays");
 });
 
@@ -8547,7 +9632,7 @@ test("the host pane chord is plain text, not a boxed keycap", () => {
   assert.deepEqual(keycapRow.childNodes.at(-1).properties.py, [1], "the boxed keycap keeps its padding");
   const shortcuts = nodes.get("jira-shortcuts");
   assert.equal(childText(shortcuts).join("").includes("Letter keys stay"), false, "the footer note is gone");
-  assert.equal(shortcuts.childNodes.length, 12, "the rows are the only children; no empty footer row");
+  assert.equal(shortcuts.childNodes.length, 10, "the rows are the only children; no empty footer row");
 });
 
 test("Setup keeps one header row with Back, Test & save and Help", () => {
@@ -8615,6 +9700,7 @@ test("Terminal nav row shows non-interactive Following/Paused readout beside Fol
 test("resuming Follow over a non-empty filter offers Undo toast that restores query, selection, unread set and Paused state", () => {
   const h = harness();
   h.view.demo = false; h.view.pump = () => {};
+  h.host.theme.selected = "#2a2a2a"; h.host.theme.hover = "#242424";
   h.host.terminals.push({ address: h.view.model.source, state: "live" });
   const m = h.view.model;
   m.merge(["DEMO-2001"]);
@@ -8638,6 +9724,37 @@ test("resuming Follow over a non-empty filter offers Undo toast that restores qu
   assert.ok(nodes.has("jira-peek-toast"));
   assert.ok(childText(nodes.get("jira-peek-toast")).includes("Filter cleared"));
   assert.ok(nodes.has("undo-filter-clear"));
+  // The actionable alert reads message first, then Undo and a clear Dismiss,
+  // stays in the host theme and never covers the footer.
+  const alert = nodes.get("jira-peek-toast");
+  assert.equal(alert.properties.role[0], "status");
+  assert.equal(alert.properties.accessibility_label[0], "Filter cleared");
+  assert.deepEqual(alert.properties.bottom, [h.view.footerHeight + 8]);
+  assert.equal(nodes.get("jira-peek-severity"), undefined, "Undo is not an error or a warning, so it carries no severity mark");
+  const message = descendants(alert).find(node => childText(node).join("") === "Filter cleared");
+  assert.deepEqual(message.properties.text_color, [h.host.theme.foreground], "the undo message keeps normal foreground ink");
+  const ordered = alert.childNodes;
+  assert.equal(ordered.indexOf(nodes.get("undo-filter-clear")), ordered.length - 2, "Undo trails the message");
+  assert.equal(ordered.indexOf(nodes.get("dismiss-note")), ordered.length - 1, "Dismiss closes the alert");
+  assert.equal(nodes.get("dismiss-note").properties.nativeType, "Button");
+  assert.equal(nodes.get("dismiss-note").properties.tab_stop[0], true);
+  assert.equal(nodes.get("dismiss-note").properties.accessibility_label[0], "Dismiss message");
+  assert.deepEqual(nodes.get("dismiss-note").properties.size, [32], "the close keeps the host 32px target");
+  // Undo is accent ink on the popover, not a filled button at rest.
+  const undoButton = nodes.get("undo-filter-clear");
+  assert.deepEqual(undoButton.properties.text_color, [h.host.theme.accent]);
+  assert.equal(undoButton.properties.bg, undefined, "no rest fill");
+  assert.equal(undoButton.properties.h, undefined, "the action keeps its natural line, not a stretched row");
+  h.view.actionFocus["undo-filter-clear"].focus();
+  const focused = h.render().get("undo-filter-clear");
+  assert.deepEqual(focused.properties.bg, [h.host.theme.selected], "focus paints the host selection fill");
+  assert.deepEqual(focused.properties.text_color, [h.host.theme.accent], "focus keeps the accent label");
+  h.view.rootFocus?.focus();
+  const hovered = { bg(value) { this.fill = value; return this; }, text_color(value) { this.color = value; return this; },
+    when(condition, apply) { if (condition) apply(this); return this; } };
+  h.render().get("undo-filter-clear").properties.hover[0](hovered);
+  assert.deepEqual(hovered.fill, h.host.theme.hover, "hover paints the host hover fill");
+  assert.deepEqual(hovered.color, h.host.theme.accent, "hover keeps the accent label");
 
   // Clicking Undo restores the query, previous selection, unread set, and Paused state.
   click(h, "undo-filter-clear");
@@ -8677,8 +9794,64 @@ test("resuming Follow over a non-empty filter offers Undo toast that restores qu
   h.view.input.edit("DEMO-1038");
   click(h, "follow");
   assert.ok(h.render().has("undo-filter-clear"));
+  click(h, "dismiss-note");
+  assert.equal(h.view.filterClearUndo, null, "Dismiss retires the Undo with its alert");
+  assert.equal(h.render().has("jira-peek-toast"), false);
+
+  h.view.search(h.cx);
+  h.view.input.edit("DEMO-1038");
+  click(h, "follow");
+  assert.ok(h.render().has("undo-filter-clear"));
   h.view.switchWorkspace("mine", h.cx);
   assert.equal(h.view.filterClearUndo, null);
+});
+
+test("JP-004: a filter-clear Undo survives list navigation and refresh but not an error", () => {
+  const h = harness();
+  h.view.demo = false; h.view.pump = () => {};
+  h.host.terminals.push({ address: h.view.model.source, state: "live" });
+  const m = h.view.model;
+  m.merge(["DEMO-2001"]); m.current.unseen.add("DEMO-2001");
+  h.view.search(h.cx);
+  h.view.input.edit("catalog");
+  const before = { selected: m.current.selected, unseen: [...m.current.unseen] };
+  click(h, "follow");
+  assert.ok(h.render().has("undo-filter-clear"), "Undo is offered");
+  assert.equal(h.view.note, "Filter cleared");
+
+  // Arrow navigation is a pure selection move: the reverse of the filter clear
+  // stays valid and its alert does not vanish before dismissal or expiry.
+  h.view.handle.focus();
+  h.render().get("issue-list").events.on_key_down(h.key("down"), h.cx);
+  assert.notEqual(m.current.selected, before.selected, "the arrow moved the selection");
+  assert.ok(h.view.filterClearUndo, "navigation keeps the snapshot");
+  assert.equal(h.view.note, "Filter cleared");
+  assert.ok(h.render().has("undo-filter-clear"), "Undo survives keyboard navigation");
+
+  // R reloads the issue; it retires failures, never this actionable Undo.
+  const revision = h.view.revision;
+  h.dispatch("r");
+  assert.equal(h.view.revision, revision + 1, "R refreshed the selected issue");
+  assert.ok(h.view.filterClearUndo, "a refresh keeps the snapshot");
+  assert.equal(h.view.note, "Filter cleared");
+  assert.ok(h.render().has("undo-filter-clear"), "Undo survives a keyboard refresh");
+
+  // The surviving action still restores everything it promised.
+  click(h, "undo-filter-clear");
+  assert.equal(m.current.query, "catalog");
+  assert.equal(h.view.input.value(), "catalog");
+  assert.equal(m.current.selected, before.selected);
+  assert.deepEqual([...m.current.unseen], before.unseen);
+  assert.equal(h.view.filterClearUndo, null);
+
+  // An error cannot leave a hidden Undo behind an alert that has replaced it.
+  h.view.search(h.cx);
+  h.view.input.edit("catalog");
+  click(h, "follow");
+  assert.ok(h.render().has("undo-filter-clear"));
+  h.view.alertNote("error", "Could not load Jira data. Refresh to retry.", h.cx);
+  assert.equal(h.view.filterClearUndo, null, "an error retires the reverse it cannot honour");
+  assert.equal(h.render().has("undo-filter-clear"), false);
 });
 
 test("header More Copy as Markdown and M shortcut invoke Markdown copy with input and modifier guards", () => {
@@ -8926,11 +10099,11 @@ test("GPU-native spin and loop loading animations activate in-flight and degrade
   assert.equal(refreshSvg(nodes.get("quick-refresh")).properties.spin, undefined);
   assert.equal(nodes.get("jira-freshness").properties.loop, undefined);
 
-  // In-flight issue refresh: spin(900) + loop("opacity", { from: 0.45, to: 1, period: 1100 }), zero extra timers.
+  // In-flight issue refresh: spin(900) + loop("opacity", { from: 0.78, to: 1, period: 1400 }), zero extra timers.
   h.view.request = { phase: "issue", key: selected };
   nodes = h.render();
   assert.deepEqual(refreshSvg(nodes.get("quick-refresh")).properties.spin, [900]);
-  assert.deepEqual(nodes.get("jira-freshness").properties.loop, ["opacity", { from: 0.45, to: 1, period: 1100 }]);
+  assert.deepEqual(nodes.get("jira-freshness").properties.loop, ["opacity", { from: 0.78, to: 1, period: 1400 }]);
   assert.equal(h.host.timers.length, baselineTimers, "animations must not add JS timers");
 
   // Compact Split header More menu refresh icon also spins while in-flight.
@@ -8946,7 +10119,7 @@ test("GPU-native spin and loop loading animations activate in-flight and degrade
   h.view.model.status = "loading";
   nodes = h.render();
   assert.deepEqual(refreshSvg(nodes.get("discovery-submit")).properties.spin, [900]);
-  assert.deepEqual(nodes.get("discovery-status").properties.loop, ["opacity", { from: 0.45, to: 1, period: 1100 }]);
+  assert.deepEqual(nodes.get("discovery-status").properties.loop, ["opacity", { from: 0.78, to: 1, period: 1400 }]);
 
   // Comments loading pulses.
   h.view.switchWorkspace("terminal", h.cx);
@@ -8958,7 +10131,7 @@ test("GPU-native spin and loop loading animations activate in-flight and degrade
   nodes = h.render();
   const loadingCommentsNode = descendants(nodes.get("reader-field-comments"))
     .find(child => child.childNodes?.[0] === "Loading comments…");
-  assert.deepEqual(loadingCommentsNode.properties.loop, ["opacity", { from: 0.45, to: 1, period: 1100 }]);
+  assert.deepEqual(loadingCommentsNode.properties.loop, ["opacity", { from: 0.78, to: 1, period: 1400 }]);
 
   // Feature-absent fallback: no .spin or .loop methods on older hosts.
   const legacy = harness(false, false, { motionApi: false });
@@ -9036,56 +10209,494 @@ test("reader ScrollHandle tracks scroll, reveals C/D/L sections, restores across
   });
 });
 
-test("reader selection surfaces Copy quote (KEY), preserves Cmd+C, and respects lease and fallback paths", () => {
+test("reader selection is silent and a right press opens a clamped two-item menu at the panel pointer", () => {
   const h = harness();
   let nodes = h.render();
-  const descView = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
-  assert.ok(descView?.events.on_selection_change, "on_selection_change is wired when supported");
-
-  // Non-empty selection surfaces Copy quote (DEMO-1042) without altering Cmd+C.
-  descView.events.on_selection_change({ text: "  First line\nSecond line  " }, h.cx);
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "  First line\nSecond line  " }, h.cx);
   nodes = h.render();
-  assert.ok(nodes.has("copy-quote"));
-  assert.deepEqual(childText(nodes.get("copy-quote")), ["Copy quote (DEMO-1042)"]);
-  assert.equal(h.dispatch("c", { platform: true }), false, "native Cmd+C remains untouched");
+  // Selecting is silent: no toast, no Copy quote button, no clipboard write.
+  assert.equal(nodes.has("jira-peek-toast"), false);
+  assert.equal(nodes.has("copy-quote"), false);
+  assert.equal(h.view.copyNote, "");
+  assert.equal(h.host.clipboard.length, 0);
+  // Native Cmd+C stays the host's own chord.
+  assert.equal(h.dispatch("c", { platform: true }), false);
 
-  // Clicking Copy quote writes formatted blockquote and clears selection state.
-  click(h, "copy-quote");
-  assert.equal(h.host.clipboard.at(-1), "> First line\n> Second line\n(DEMO-1042)");
+  // The root reports window-relative positions; its own local position gives
+  // the panel origin. A press at 400,300 lands at panel 160,200 at zoom 1.
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 240, y: 100 }, local_position: { x: 0, y: 0 } }, h.cx);
+  let wrap = nodes.get(`reader-text-wrap-${desc.nativeId}`);
+  h.cx.stopped = false;
+  wrap.mouseDown.right({ position: { x: 400, y: 300 } }, h.cx);
+  assert.equal(h.cx.stopped, false, "the block press leaves the placement to the root");
+  nodes.get("jira-peek").mouseDown.right({ position: { x: 400, y: 300 }, local_position: { x: 160, y: 200 } }, h.cx);
+  assert.equal(h.cx.stopped, true, "an opened menu consumes the right press at the root");
+  nodes = h.render();
+  const menu = nodes.get("jira-selection-menu");
+  assert.ok(menu, "the selection menu renders at the panel root");
+  assert.deepEqual(childText(menu), ["Copy", "Copy as quote"]);
+  let place = nodes.get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [160]);
+  assert.deepEqual(place.properties.top, [200]);
+  assert.deepEqual(place.properties.w, [h.view.selectionMenuWidth()]);
+  assert.ok(descendants(nodes.get("jira-selection-menu-backdrop")).includes(menu));
+  assert.equal(typeof menu.mouseDown.left, "function");
+  assert.equal(typeof menu.mouseDown.right, "function");
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true, "keyboard focus lands on the first item");
+  // Tab and arrows move between the two items; Enter stays the native button's.
+  assert.equal(h.dispatch("down"), true);
+  assert.equal(h.view.actionFocus["selection-quote"].is_focused(), true);
+  assert.equal(h.dispatch("tab"), true);
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true);
+  assert.equal(h.dispatch("tab", { shift: true }), true);
+  assert.equal(h.view.actionFocus["selection-quote"].is_focused(), true);
+  assert.equal(h.dispatch("home"), true);
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true);
+  assert.equal(h.dispatch("end"), true);
+  assert.equal(h.view.actionFocus["selection-quote"].is_focused(), true);
+  assert.equal(h.dispatch("enter"), false, "activation is the native button's own");
+
+  // Zoom applies once, to the window offset only.
+  h.host.settings.zoom = 2;
+  h.view.closeSelectionMenu(h.cx, false);
+  nodes = h.render();
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 240, y: 100 }, local_position: { x: 0, y: 0 } }, h.cx);
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 440, y: 400 } }, h.cx);
+  place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [100]);
+  assert.deepEqual(place.properties.top, [150]);
+  h.host.settings.zoom = 1;
+
+  // Bottom-right presses clamp inside the panel with an 8px margin.
+  h.view.closeSelectionMenu(h.cx, false);
+  h.view.width = 400; h.view.height = 300;
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 4000, y: 4000 } }, h.cx);
+  place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [400 - h.view.selectionMenuWidth() - 8]);
+  assert.deepEqual(place.properties.top, [300 - h.view.selectionMenuHeight() - 8], "a short view keeps the card reachable");
+
+  // Split clamps against the panel, not the reader column, and keeps a top margin.
+  h.view.closeSelectionMenu(h.cx, false);
+  h.view.width = 1200; h.view.height = 800;
+  nodes = h.render();
+  assert.equal(h.view.presentation, "split");
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 9000, y: 1 } }, h.cx);
+  place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [1200 - h.view.selectionMenuWidth() - 8]);
+  assert.deepEqual(place.properties.top, [8]);
+});
+
+test("a cold right press places the selection menu from the press's own root position", () => {
+  const h = harness();
+  h.view.width = 500; h.view.height = 700;
+  h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Paragraph" }, h.cx);
+  let nodes = h.render();
+  assert.equal(h.view.panelOrigin, null, "no move has measured the panel");
+  h.cx.stopped = false;
+  // The block press reports its own box, never the panel's: the wrapper must
+  // not treat that as the root origin, and it must not consume the press
+  // before the root reports where the panel starts.
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({
+    position: { x: 260, y: 300 },
+    local_position: { x: 80, y: 40 },
+    bounds: { x: 180, y: 260, width: 400, height: 40 },
+  }, h.cx);
+  assert.equal(h.cx.stopped, false, "an unmeasured origin leaves the press to the root");
+  assert.ok(h.view.readerSelectionMenu, "the menu still opens on the block press");
+  // The root sees the same press with its own local position: origin 100,80.
+  h.render().get("jira-peek").mouseDown.right({ position: { x: 260, y: 300 }, local_position: { x: 160, y: 220 } }, h.cx);
+  assert.equal(h.cx.stopped, true, "an opened menu consumes the right press");
+  assert.deepEqual([h.view.panelOrigin.x, h.view.panelOrigin.y], [100, 80], "the root press is the measurement");
+  const place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [160], "the card lands on the pointer");
+  assert.deepEqual(place.properties.top, [220]);
+});
+
+test("a resize or zoom change re-measures the panel origin on the next right press", () => {
+  const h = harness();
+  h.view.width = 500; h.view.height = 700;
+  h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Paragraph" }, h.cx);
+  let nodes = h.render();
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 160, y: 180 }, local_position: { x: 60, y: 100 } }, h.cx);
+  assert.equal(h.view.panelOriginCurrent(), true);
+  // The pane moved: the retained origin is now a guess.
+  nodes.get("jira-peek").events.on_size_change({ width: 700, height: 600 }, h.cx);
+  assert.equal(h.view.panelOriginCurrent(), false);
+  h.cx.stopped = false;
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 520, y: 420 } }, h.cx);
+  assert.equal(h.cx.stopped, false, "a stale origin leaves the press to the root");
+  h.render().get("jira-peek").mouseDown.right({ position: { x: 520, y: 420 }, local_position: { x: 220, y: 320 } }, h.cx);
+  assert.equal(h.cx.stopped, true);
+  assert.deepEqual([h.view.panelOrigin.x, h.view.panelOrigin.y], [300, 100]);
+  let place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [220]);
+  assert.deepEqual(place.properties.top, [320]);
+
+  // Zoom changes the window pixels the origin is measured in.
+  h.view.closeSelectionMenu(h.cx, false);
+  h.host.settings.zoom = 2;
+  assert.equal(h.view.panelOriginCurrent(), false, "a zoom change invalidates the measured origin");
+  h.cx.stopped = false;
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 740, y: 520 } }, h.cx);
+  assert.equal(h.cx.stopped, false);
+  h.render().get("jira-peek").mouseDown.right({ position: { x: 740, y: 520 }, local_position: { x: 140, y: 220 } }, h.cx);
+  assert.deepEqual([h.view.panelOrigin.x, h.view.panelOrigin.y], [600, 300], "the origin is window pixels at the new zoom");
+  place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [70], "zoom divides the offset once");
+  assert.deepEqual(place.properties.top, [110]);
+  h.host.settings.zoom = 1;
+});
+
+test("a same-size pane move cannot leave the selection menu on the cached origin", () => {
+  const h = harness();
+  h.view.width = 500; h.view.height = 700;
+  h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Paragraph" }, h.cx);
+  let nodes = h.render();
+  nodes.get("jira-peek").events.on_mouse_move({ position: { x: 160, y: 180 }, local_position: { x: 60, y: 100 } }, h.cx);
+  assert.equal(h.view.panelOriginCurrent(), true, "the measured origin matches the size and zoom");
+  // The pane moved but kept its size, so no layout or move callback follows.
+  h.cx.stopped = false;
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 360, y: 280 } }, h.cx);
+  assert.equal(h.cx.stopped, false, "the press reaches the root even with a current-looking origin");
+  h.render().get("jira-peek").mouseDown.right({ position: { x: 360, y: 280 }, local_position: { x: 60, y: 100 } }, h.cx);
+  assert.equal(h.cx.stopped, true);
+  assert.deepEqual([h.view.panelOrigin.x, h.view.panelOrigin.y], [300, 180], "the root press re-measures the moved pane");
+  const place = h.render().get("jira-selection-menu-position");
+  assert.deepEqual(place.properties.left, [60], "the card lands on the press, not the stale origin");
+  assert.deepEqual(place.properties.top, [100]);
+});
+
+test("a real resize or zoom change dismisses the selection menu in Stack and Split", () => {
+  const h = harness();
+  h.view.width = 700; h.view.height = 700;
+  h.render();
+  let desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Paragraph" }, h.cx);
+  let nodes = h.render();
+  // A cold press at the bottom-right edge opens the card there.
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 700, y: 700 } }, h.cx);
+  nodes.get("jira-peek").mouseDown.right({ position: { x: 700, y: 700 }, local_position: { x: 700, y: 700 } }, h.cx);
+  nodes = h.render();
+  assert.ok(nodes.get("jira-selection-menu"));
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true);
+  const staleActivate = nodes.get("selection-copy").events.on_click;
+  // 700→420 keeps Stack but clips the card at 508,616.
+  nodes.get("jira-peek").events.on_size_change({ width: 420, height: 420 }, h.cx);
+  assert.equal(h.view.presentation, "stack");
+  assert.equal(h.view.readerSelectionMenu, null, "the card is clamped to geometry that no longer exists");
+  assert.equal(h.view.selectionMenuOriginPending, null);
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), false);
+  assert.equal(h.view.readerHandle.is_focused(), true, "the reader that owned the menu takes focus back");
+  assert.equal(h.render().has("jira-selection-menu"), false);
+  // A captured item press from the retired card never writes.
+  const writes = h.host.clipboard.length;
+  staleActivate({}, h.cx);
+  assert.equal(h.host.clipboard.length, writes, "a stale activation after the dismissal does nothing");
+  assert.equal(h.view.copyNote, "");
+
+  // An identical layout callback leaves the open card and its focus alone.
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Again" }, h.cx);
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 200, y: 200 } }, h.cx);
+  nodes.get("jira-peek").mouseDown.right({ position: { x: 200, y: 200 }, local_position: { x: 200, y: 200 } }, h.cx);
+  nodes.get("jira-peek").events.on_size_change({ width: 420, height: 420 }, h.cx);
+  assert.ok(h.view.readerSelectionMenu, "an unchanged layout keeps the card");
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true);
+
+  // The same logical size at a new zoom still dismisses it.
+  h.host.settings.zoom = 2;
+  nodes.get("jira-peek").events.on_size_change({ width: 840, height: 840 }, h.cx);
+  assert.equal(h.view.readerSelectionMenu, null, "a zoom change sizes the card too");
+  assert.equal(h.view.readerHandle.is_focused(), true);
+  h.host.settings.zoom = 1;
+
+  // Split dismisses the same way.
+  h.view.width = 1200; h.view.height = 800;
+  h.render();
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Split" }, h.cx);
+  nodes = h.render();
+  assert.equal(h.view.presentation, "split");
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({ position: { x: 600, y: 300 } }, h.cx);
+  nodes.get("jira-peek").mouseDown.right({ position: { x: 600, y: 300 }, local_position: { x: 600, y: 300 } }, h.cx);
+  assert.ok(h.view.readerSelectionMenu);
+  nodes.get("jira-peek").events.on_size_change({ width: 960, height: 640 }, h.cx);
+  assert.equal(h.view.presentation, "split");
+  assert.equal(h.view.readerSelectionMenu, null);
+  assert.equal(h.render().has("jira-selection-menu"), false);
+});
+
+test("resizing into Guard or Card hands a dismissed menu's focus to the panel root", () => {
+  const h = harness();
+  h.view.width = 500; h.view.height = 700;
+  h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "Paragraph" }, h.cx);
+  let nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), true);
+  nodes.get("jira-peek").events.on_size_change({ width: 200, height: 200 }, h.cx);
+  assert.equal(h.view.presentation, "guard");
+  assert.equal(h.view.readerSelectionMenu, null);
+  assert.equal(h.view.actionFocus["selection-copy"].is_focused(), false, "Guard unmounts the menu items");
+  assert.equal(h.view.rootFocus.is_focused(), true, "Guard returns focus to its root");
+  assert.equal(h.render().has("jira-selection-menu"), false);
+
+  // Card unmounts a row menu the same way.
+  h.render().get("jira-peek").events.on_size_change({ width: 500, height: 700 }, h.cx);
+  assert.equal(h.view.presentation, "stack");
+  nodes = h.render();
+  nodes.get("jira-reader-title").mouseDown.right({}, h.cx);
+  assert.ok(h.view.rowContextMenu);
+  const item = ["ctx-copy-key", "ctx-copy-link", "ctx-copy-branch", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh"]
+    .find(id => h.view.actionFocus[id].is_focused());
+  assert.ok(item, "the row menu owns focus");
+  nodes.get("jira-peek").events.on_size_change({ width: 300, height: 280 }, h.cx);
+  assert.equal(h.view.presentation, "card");
+  assert.equal(h.view.rowContextMenu, null);
+  assert.equal(h.view.actionFocus[item].is_focused(), false, "Card unmounts the row items");
+  assert.equal(h.view.rootFocus.is_focused(), true, "Card returns focus to its root");
+
+  // A resize does not pull focus off a control the menu never owned.
+  h.render().get("jira-peek").events.on_size_change({ width: 500, height: 700 }, h.cx);
+  nodes = h.render();
+  nodes.get("jira-reader-title").mouseDown.right({}, h.cx);
+  assert.ok(h.view.rowContextMenu);
+  h.view.readerHandle.focus();
+  nodes = h.render();
+  nodes.get("jira-peek").events.on_size_change({ width: 300, height: 280 }, h.cx);
+  assert.equal(h.view.presentation, "card");
+  assert.equal(h.view.rowContextMenu, null);
+  assert.equal(h.view.readerHandle.is_focused(), true, "unrelated focus is left alone");
+  assert.equal(h.view.rootFocus.is_focused(), false);
+});
+
+test("selection menu Copy writes the exact snapshot once and Copy as quote reuses the Markdown format", () => {
+  const h = harness();
+  const key = h.view.model.current.selected;
+  let nodes = h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "  if x:\n\tvalue  " }, h.cx);
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  nodes = h.render();
+  const captured = nodes.get("selection-copy").events.on_click;
+  click(h, "selection-copy");
+  assert.equal(h.host.clipboard.at(-1), "  if x:\n\tvalue  ", "whitespace is preserved exactly");
+  assert.equal(h.view.copyNote, "Selection copied");
+  assert.equal(h.view.readerSelectionMenu, null);
+  assert.equal(h.render().get("jira-peek-cue").properties.accessibility_label[0], "Selection copied",
+    "the selection copy confirms quietly in the footer");
+  const writes = h.host.clipboard.length;
+  captured({}, h.cx);
+  assert.equal(h.host.clipboard.length, writes, "a captured click never writes twice");
+
+  // Quote uses the existing blockquote plus key formatting.
+  nodes = h.render();
+  const next = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  next.events.on_selection_change({ text: "First line\n  indented" }, h.cx);
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${next.nativeId}`).mouseDown.right({}, h.cx);
+  click(h, "selection-quote");
+  assert.equal(h.host.clipboard.at(-1), `> First line\n>   indented\n(${key})`);
   assert.equal(h.view.copyNote, "Quote copied");
-  assert.equal(h.render().has("copy-quote"), false);
+});
 
-  // Stale selection callback from an earlier issue lease is ignored.
-  const staleCallback = descView.events.on_selection_change;
+test("selection menu survives the native selection clearing on its own press but rejects stale text and issues", () => {
+  const h = harness();
+  let nodes = h.render();
+  let desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "snapshot text" }, h.cx);
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  // A left press on the menu clears the host's invisible highlight first.
+  desc.events.on_selection_change({ text: "" }, h.cx);
+  nodes = h.render();
+  assert.ok(nodes.get("jira-selection-menu"), "the snapshot outlives the cleared native selection");
+  click(h, "selection-quote");
+  assert.equal(h.host.clipboard.at(-1), "> snapshot text\n(DEMO-1042)");
+
+  // Replaced text under the same block id rejects the old snapshot.
+  nodes = h.render();
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "before refresh" }, h.cx);
+  nodes = h.render();
+  nodes.get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  nodes = h.render();
+  const staleClick = nodes.get("selection-copy").events.on_click;
+  h.view.readerBlocks.set(desc.nativeId, "after refresh");
+  const before = h.host.clipboard.length;
+  staleClick({}, h.cx);
+  assert.equal(h.host.clipboard.length, before);
+  assert.match(h.view.note, /selection changed/);
+  assert.equal(h.view.readerSelectionMenu, null);
+
+  // A selection change or issue/source change dismisses the open menu.
+  h.view.note = "";
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "select me" }, h.cx);
+  h.render();
+  h.render().get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  assert.ok(h.view.readerSelectionMenu);
   h.view.select("DEMO-1038", h.cx);
-  staleCallback({ text: "Stale selection" }, h.cx);
-  assert.equal(h.render().has("copy-quote"), false);
+  assert.equal(h.view.readerSelectionMenu, null, "an issue change retires the menu");
+  assert.equal(h.render().has("jira-selection-menu"), false);
 
-  // Empty selection or auxiliary screen clears active quote selection.
-  const nextDescView = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
-  nextDescView.events.on_selection_change({ text: "Current text" }, h.cx);
-  assert.equal(h.render().has("copy-quote"), true);
-  // Clearing a different block must not wipe out the active block's selection.
-  descView.events.on_selection_change(null, h.cx);
-  assert.equal(h.render().has("copy-quote"), true);
-  // Clearing the active block removes Copy quote.
-  nextDescView.events.on_selection_change({ text: "   " }, h.cx);
-  assert.equal(h.render().has("copy-quote"), false);
+  // A new range replaces an open menu before any source change.
+  h.view.note = "";
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "old range" }, h.cx);
+  h.render().get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  assert.ok(h.view.readerSelectionMenu);
+  desc.events.on_selection_change({ text: "new range" }, h.cx);
+  assert.equal(h.view.readerSelectionMenu, null);
 
-  // Auxiliary screen open clears selection state.
-  nextDescView.events.on_selection_change({ text: "Quote before options" }, h.cx);
-  assert.equal(h.render().has("copy-quote"), true);
+  desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  desc.events.on_selection_change({ text: "source text" }, h.cx);
+  h.render().get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+  assert.ok(h.view.readerSelectionMenu);
+  h.view.switchWorkspace("mine", h.cx);
+  assert.equal(h.view.readerSelectionMenu, null, "a source change retires the menu");
+
+  // A selection callback captured before an issue change cannot arm a menu.
+  const stale = harness();
+  let frame = stale.render();
+  const oldCallback = stale.host.textViews.find(node => node.nativeId.endsWith("-description")).events.on_selection_change;
+  stale.view.select("DEMO-1038", stale.cx);
+  frame = stale.render();
+  oldCallback({ text: "stale callback" }, stale.cx);
+  assert.equal(!!stale.view.readerSelection, false);
+  const currentDesc = stale.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  frame.get(`reader-text-wrap-${currentDesc.nativeId}`).mouseDown.right({}, stale.cx);
+  assert.equal(!!stale.view.readerSelectionMenu, false);
+});
+
+test("selection menu dismisses on Escape, outside press, and modal entry without other actions", () => {
+  const h = harness();
+  let nodes = h.render();
+  const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  const open = () => {
+    h.render();
+    const view = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+    view.events.on_selection_change({ text: "keep me" }, h.cx);
+    h.render().get(`reader-text-wrap-${view.nativeId}`).mouseDown.right({}, h.cx);
+    assert.ok(h.view.readerSelectionMenu);
+  };
+  open();
+  const expanded = h.view.issuesExpanded;
+  assert.equal(h.dispatch("escape"), true);
+  assert.equal(h.view.readerSelectionMenu, null);
+  assert.equal(h.view.issuesExpanded, expanded, "Escape does not collapse the list behind the menu");
+  assert.equal(h.host.clipboard.length, 0);
+
+  open();
+  h.render().get("jira-selection-menu-backdrop").events.on_mouse_down({}, h.cx);
+  assert.equal(h.view.readerSelectionMenu, null);
+  assert.equal(h.host.clipboard.length, 0);
+
+  open();
   h.view.openOptions(h.cx);
-  assert.equal(h.render().has("copy-quote"), false);
+  assert.equal(h.view.readerSelectionMenu, null);
   h.view.closeOptions(h.cx);
-  assert.equal(h.render().has("copy-quote"), false);
+  assert.equal(h.view.readerSelectionMenu, null, "returning from Options does not restore a retired menu");
 
-  // Feature-absent fallback: no on_selection_change on older TextView.
-  const legacy = harness(false, false, { selectionChangeApi: false });
-  assert.doesNotThrow(() => legacy.render());
-  const legacyView = legacy.host.textViews.find(node => node.nativeId.endsWith("-description"));
-  assert.equal(legacyView.events.on_selection_change, undefined);
-  assert.equal(legacy.render().has("copy-quote"), false);
+  open();
+  h.view.refresh(h.cx);
+  assert.equal(h.view.readerSelectionMenu, null, "a refresh retires the captured text");
+});
+
+test("selection menu stays exclusive with row and header menus, and honors block, surface and host limits", () => {
+  const h = harness();
+  h.view.demo = false; h.view.pump = () => {};
+  h.view.issuesExpanded = true;
+  h.view.select("DEMO-1042", h.cx, false, false);
+  const selectDescription = () => {
+    const desc = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+    desc.events.on_selection_change({ text: "reader range" }, h.cx);
+    h.render().get(`reader-text-wrap-${desc.nativeId}`).mouseDown.right({}, h.cx);
+    assert.ok(h.view.readerSelectionMenu);
+    return desc;
+  };
+  let nodes = h.render();
+  // An unrelated block's wrapper never opens the menu, even with a live
+  // selection recorded for the description.
+  const title = h.host.textViews.find(node => node.nativeId.endsWith("-summary-title"));
+  const desc = selectDescription();
+  h.view.closeSelectionMenu(h.cx, false);
+  h.render().get(`reader-text-wrap-${title.nativeId}`).mouseDown.right({}, h.cx);
+  assert.equal(h.view.readerSelectionMenu, null, "right presses in another block stay inert");
+
+  selectDescription();
+  nodes = h.render();
+  nodes.get("row-hover-DEMO-1038").mouseDown.right({ position: { x: 40, y: 120 } }, h.cx);
+  assert.equal(!!h.view.readerSelectionMenu, false, "the row menu replaces the selection menu");
+  nodes = h.render();
+  assert.ok(nodes.get("jira-row-context-menu"));
+  for (const id of ["ctx-copy-key", "ctx-copy-link", "ctx-copy-branch", "ctx-copy-issue", "ctx-pin", "ctx-open", "ctx-refresh"]) {
+    assert.ok(nodes.has(id), `${id} still renders`);
+  }
+
+  h.view.closeRowContextMenu(h.cx, false);
+  selectDescription();
+  h.render();
+  h.view.openHeaderMenu(h.cx);
+  assert.equal(h.view.readerSelectionMenu, null, "the header menu replaces the selection menu");
+  // A new selection menu closes an open header menu in turn.
+  const afterHeader = h.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  afterHeader.events.on_selection_change({ text: "header then selection" }, h.cx);
+  h.render().get(`reader-text-wrap-${afterHeader.nativeId}`).mouseDown.right({}, h.cx);
+  assert.equal(!!h.view.readerSelectionMenu, true);
+  assert.equal(h.view.headerMenuOpen, false, "only one card stays open");
+  h.view.closeSelectionMenu(h.cx, false);
+
+  // Card and Guard never offer the reader menu.
+  h.view.closeHeaderMenu(h.cx, false);
+  const card = harness();
+  card.view.demo = false;
+  let frame = card.render();
+  const cardDesc = card.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  cardDesc.events.on_selection_change({ text: "card text" }, card.cx);
+  card.view.width = 320; card.view.height = 260;
+  frame = card.render();
+  assert.equal(card.view.presentation, "card");
+  card.view.openSelectionMenu(cardDesc.nativeId, { position: { x: 10, y: 10 } }, card.cx);
+  assert.equal(!!card.view.readerSelectionMenu, false);
+  assert.equal(frame.has("jira-selection-menu"), false);
+
+  const guard = harness();
+  guard.view.demo = false;
+  guard.render();
+  const guardDesc = guard.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  guardDesc.events.on_selection_change({ text: "guard text" }, guard.cx);
+  guard.view.width = 200; guard.view.height = 400;
+  assert.equal(guard.view.presentation, "guard");
+  assert.equal(guard.view.openSelectionMenu(guardDesc.nativeId, { position: { x: 10, y: 10 } }, guard.cx), false);
+
+  // Hosts without the right-press or selection APIs stay inert.
+  const legacy = harness(false, false, { rightClickApi: false });
+  let legacyNodes = legacy.render();
+  const legacyDesc = legacy.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  legacyDesc.events.on_selection_change({ text: "legacy" }, legacy.cx);
+  legacyNodes = legacy.render();
+  assert.equal(legacyNodes.get(`reader-text-wrap-${legacyDesc.nativeId}`).mouseDown.right, undefined);
+  assert.equal(!!legacy.view.readerSelectionMenu, false);
+
+  const noSelection = harness(false, false, { selectionChangeApi: false });
+  noSelection.render();
+  const plain = noSelection.host.textViews.find(node => node.nativeId.endsWith("-description"));
+  assert.equal(plain.events.on_selection_change, undefined);
+  assert.equal(plain ? noSelection.render().has("jira-selection-menu") : false, false);
 });
 
 test("pinned source chip shows a compact agent state age only when since is a number", () => {
@@ -9634,6 +11245,76 @@ test("JP-011: reader disclosures and header fields stay flush to the reader gutt
   assert.deepEqual(childText(badge), ["C"]);
 });
 
+test("JP-010, JP-011 and JP-024: reader prose leads, reference rows and state notes recede", () => {
+  const h = harness({ width: 380, height: 640 });
+  const unit = h.host.settings.ui_font_size, prose = unit + 1,
+    reference = Math.max(11, unit - 1), meta = Math.max(11, unit - 2);
+  const { issue } = linkedFixture(h, 2);
+  addLinked(h);
+  Object.assign(h.view, { detailsOpen: true, commentsOpen: true, linkedOpen: true });
+  const nodes = h.render();
+  const textView = suffix => h.host.textViews.filter(node => node.nativeId.endsWith(`-${suffix}`)).at(-1);
+  const description = textView("description");
+  assert.deepEqual(description.properties.text_size, [prose], "description stays the primary reading step");
+  assert.deepEqual(description.properties.line_height, [1.6], "long prose gets a readable leading");
+  const comment = h.host.textViews.find(node => node.nativeId.includes("-comment-"));
+  assert.deepEqual(comment.properties.text_size, [prose], "comment bodies read at prose size");
+  assert.deepEqual(comment.properties.line_height, [1.6]);
+  const author = descendants(nodes.get("comment-0")).find(node => childText(node).join("") === issue.comments[0].author);
+  assert.deepEqual(author.properties.text_size, [reference], "the comment author is a reference label");
+  assert.deepEqual(author.properties.font_semibold, []);
+  const attachment = textView("attachment");
+  assert.deepEqual(attachment.properties.text_size, [reference], "attachment names step below prose");
+  assert.deepEqual(attachment.properties.line_height, [1.5]);
+  const detailLabel = descendants(nodes.get("reader-field-attachment")).find(node => childText(node).join("") === "Attachments");
+  assert.deepEqual(detailLabel.properties.text_size, [meta], "Details labels use the meta step");
+  const attachmentNote = descendants(nodes.get("reader-field-attachment")).find(node => childText(node).join("") === "Open in Jira to view files.");
+  assert.deepEqual(attachmentNote.properties.text_size, [meta], "the attachment hint stays quiet");
+  const linked = h.host.textViews.find(node => node.nativeId.includes("-linked-"));
+  assert.deepEqual(linked.properties.text_size, [reference], "linked summaries stay dense reference rows");
+  assert.deepEqual(linked.properties.line_height, [1.45]);
+});
+
+test("JP-011 and JP-024: reader loading, empty and failure notes stay at the meta step", () => {
+  const h = harness({ width: 380, height: 640 });
+  h.render();
+  const unit = h.host.settings.ui_font_size, meta = Math.max(11, unit - 2), reference = Math.max(11, unit - 1);
+  const issue = h.view.model.details.get("DEMO-1042");
+  Object.assign(issue, { comments: [], commentsTotal: 0, commentsDeferred: true, commentsLoaded: false });
+  h.view.commentsOpen = true;
+  const note = (nodes, id, text) => descendants(nodes.get(id))
+    .find(node => node.childNodes?.length === 1 && node.childNodes[0] === text);
+  let nodes = h.render();
+  assert.deepEqual(note(nodes, "reader-field-comments", "Loading comments…").properties.text_size, [meta]);
+  Object.assign(issue, { commentsDeferred: false, commentsLoaded: true });
+  nodes = h.render();
+  assert.deepEqual(note(nodes, "reader-field-comments", "No comments.").properties.text_size, [meta]);
+  issue.commentsError = "permission_denied";
+  nodes = h.render();
+  assert.equal(note(nodes, "reader-field-comments", "Jira denied access to comments.").properties.text_size[0], reference,
+    "a comment failure reads as a secondary explanation, not body prose");
+  issue.commentsError = ""; issue.commentsTotal = 1; issue.comments = [];
+  nodes = h.render();
+  assert.deepEqual(note(nodes, "reader-field-comments", "1 comment in Jira.").properties.text_size, [meta]);
+  issue.metadata = [];
+  h.view.detailsOpen = true;
+  nodes = h.render();
+  assert.deepEqual(note(nodes, "jira-details-fields", "No details to show.").properties.text_size, [meta]);
+  issue.truncated = true;
+  nodes = h.render();
+  assert.deepEqual(note(nodes, `reader-${h.view.epoch}-${h.view.model.source}-${issue.key}`, "Shortened.").properties.text_size, [meta]);
+
+  const linked = harness({ width: 380, height: 640 });
+  const { issue: linkedIssue } = linkedFixture(linked, 0);
+  addLinked(linked);
+  Object.assign(linkedIssue.metadata.find(field => field.id === "issuelinks"),
+    { value: "Unavailable", links: { state: "unavailable", records: [], malformed: true, truncated: true } });
+  const linkedNodes = linked.render();
+  for (const text of ["Unavailable", "Some links hidden.", "More links in Jira."]) {
+    assert.deepEqual(note(linkedNodes, "reader-field-issuelinks", text).properties.text_size, [meta], text);
+  }
+});
+
 test("JP-010: pointer clicks never flash section focus rings while keyboard navigation keeps them", () => {
   const h = harness(true); terminalFixture(h);
   panelFocus(h);
@@ -9681,15 +11362,55 @@ test("JP-045: bare layout uses a 32px borderless header, aligned menu and quiet 
   const footer = frame.get("jira-control-hint");
   assert.equal(root.properties.bg, undefined, "bare surface lets the host layout surface show through");
   assert.deepEqual(header.properties.h, [32], "bare header uses the 32px 0.1.19+ convention");
+  assert.deepEqual(header.properties.px, [14], "bare header uses the stock sheet gutter");
+  const title = frame.get("jira-panel-title");
+  assert.deepEqual(title.properties.text_size, [12.5], "bare title uses the stock sheet size");
+  assert.deepEqual(title.properties.font_medium, [], "bare title keeps the stock sheet weight");
+  assert.equal(title.properties.font_semibold, undefined);
   assert.equal(header.properties.bg, undefined, "bare header omits chrome fill");
   assert.equal(header.properties.border_b, undefined, "bare header omits the bottom hairline");
   assert.equal(footer.properties.bg, undefined, "bare footer omits chrome fill");
   assert.equal(footer.properties.border_t, undefined, "bare footer omits the top hairline");
+  assert.deepEqual(footer.properties.px, [14], "bare footer shares the stock sheet gutter");
   h.view.openHeaderMenu(h.cx);
   assert.deepEqual(h.render().get("jira-header-menu-backdrop").properties.top, header.properties.h);
   root.events.on_mouse_down_out({}, h.cx);
   assert.equal(blurred, 3, "outside press blurs the filter, discovery and active form inputs");
   assert.equal(h.view.focusPulseUntil, 0);
+});
+
+test("JP-045: bare sheet aligns list and reader to its gutter and keeps keyboard focus hints", () => {
+  const h = harness(true);
+  h.host.props = { demo: true, bare: true };
+  h.host.theme.selected = "#43464a";
+  Object.assign(h.view, { width: 360, height: 800 });
+  h.view.search(h.cx);
+  h.view.handle.focus();
+  const nodes = h.render();
+  assert.equal(nodes.get("jira-peek-title").properties.px[0], 14, "bare header gutter");
+  assert.equal(nodes.get("jira-control-hint").properties.px[0], 14, "bare footer gutter");
+  assert.equal(nodes.get("jira-selected-result").properties.px[0], 14, "bare row text sits on the gutter");
+  assert.equal(nodes.get("jira-reader-title").properties.px[0], 14, "bare reader title sits on the gutter");
+  assert.deepEqual(nodes.get("jira-selected-result").properties.bg, ["#43464a"],
+    "the selected row uses the host selected fill");
+  assert.ok(nodes.get("jira-list-focus-ring"), "keyboard focus still paints the internal list ring");
+  for (const id of ["more", "hide"]) assert.deepEqual(nodes.get(id).properties.size, [32], `${id} keeps its 32px target`);
+  const caption = childText(nodes.get("jira-focus-caption")).join(" ");
+  assert.match(caption, /^↑↓ (Select|Preview) · ↵ Read$/);
+  h.view.width = 300;
+  assert.equal(h.render().get("jira-peek-title").properties.px[0], 14,
+    "a narrow bare block keeps the stock sheet gutter instead of the dock's 12px inset");
+
+  // A standard block keeps its semibold title, wider gutter and arrow cue.
+  const standard = harness(true);
+  Object.assign(standard.view, { width: 360, height: 800 });
+  standard.view.search(standard.cx);
+  standard.view.handle.focus();
+  const frame = standard.render();
+  assert.equal(frame.get("jira-peek-title").properties.px[0], 16, "standard header gutter");
+  assert.deepEqual(frame.get("jira-panel-title").properties.font_semibold, []);
+  assert.equal(frame.get("jira-panel-title").properties.font_medium, undefined);
+  assert.match(childText(frame.get("jira-focus-caption")).join(" "), /↑↓ (Select|Preview) · ↵ Read/);
 });
 
 test("JP-010: hiding or leaving the panel releases the active Setup input", () => {
@@ -9715,4 +11436,217 @@ test("JP-010: hiding or leaving the panel releases the active Setup input", () =
     assert.equal(h.view.pointerFocus, false, exit);
     assert.equal(h.view.focusPulseUntil, 0, exit);
   }
+});
+
+test("reader identity menu validates the original selection and restores reader focus", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  h.view.issuesExpanded = false;
+  const open = () => h.render().get("jira-reader-title").mouseDown.right({ position: { x: 48, y: 70 } }, h.cx);
+  open();
+  assert.ok(h.render().has("ctx-copy-branch"));
+  h.view.closeRowContextMenu(h.cx);
+  assert.equal(h.view.readerHandle.is_focused(), true);
+  assert.equal(h.dispatch("f10", { shift: true }), true);
+  assert.equal(h.view.rowContextMenu.reader, true);
+  const stale = h.render().get("ctx-copy-key").events.on_click;
+  h.view.model.current.selected = "DEMO-1038";
+  stale({}, h.cx);
+  assert.ok(h.view.note.includes("no longer available"));
+});
+
+test("filtered counts, native selection and paused refresh remain visible in context", () => {
+  const h = harness(); h.host.theme.selected = "#43464a";
+  h.view.search(h.cx); h.view.model.filter("1042");
+  assert.equal(h.view.issueCount(), "1/4");
+  assert.deepEqual(h.render().get("jira-selected-result").properties.bg, ["#43464a"]);
+  h.view.issuesExpanded = false;
+  h.view.idlePaused = true; h.view.autoRefreshPreference = true;
+  const nodes = h.render();
+  assert.ok(childText(nodes.get("reader-focus")).includes("1/4"));
+  assert.ok(nodes.has("jira-auto-paused"));
+  assert.ok(childText(nodes.get("jira-freshness")).join("").includes("UTC"));
+});
+
+test("Split budgets the Follow readout against filtered counts and actual rail width", () => {
+  const h = harness();
+  Object.assign(h.view, { height: 800, issuesExpanded: true });
+  for (const [width, query, visible] of [[850, "", false], [900, "  ", true], [1000, "1042", false], [1100, "1042", true]]) {
+    h.view.width = width;
+    h.view.model.filter(query);
+    const nodes = h.render();
+    assert.equal(nodes.has("jira-follow-state"), visible, String(width));
+  }
+});
+
+test("Shift+F10 follows Split focus and rejects a selection outside the filter", () => {
+  const h = harness();
+  Object.assign(h.view, { demo: false, width: 1100, height: 800, issuesExpanded: true });
+  h.view.handle.focus();
+  h.dispatch("f10", { shift: true });
+  assert.ok(h.view.rowContextMenu.y >= h.view.headerHeight + h.view.filterHeight + h.view.controlRowHeight);
+  h.dispatch("escape");
+  assert.ok(h.view.handle.is_focused());
+  h.view.readerHandle.focus();
+  h.dispatch("f10", { shift: true });
+  assert.ok(h.view.rowContextMenu.x > h.view.railWidth);
+  h.dispatch("escape");
+  assert.ok(h.view.readerHandle.is_focused());
+  h.view.model.filter("1038");
+  assert.equal(h.view.issueActionKey(), null);
+  h.dispatch("f10", { shift: true });
+  assert.equal(h.view.rowContextMenu, null);
+  assert.equal(h.render().get("jira-reader-title")?.mouseDown?.right, undefined);
+});
+
+test("link previews offer issue actions without terminal pinning", () => {
+  const h = harness();
+  Object.assign(h.view, { demo: false, linkPreview: { key: "DEMO-1042" }, issuesExpanded: false });
+  h.render().get("jira-reader-title").mouseDown.right({}, h.cx);
+  const nodes = h.render();
+  for (const id of ["ctx-copy-key", "ctx-open", "ctx-refresh"]) assert.equal(nodes.get(id).properties.disabled[0], false);
+  assert.equal(nodes.get("ctx-pin").properties.disabled[0], true);
+});
+
+test("JP-047: a routine cue takes a generic hint slot but never a focused label or a pinned slot", () => {
+  // Terminal list focus: the navigation caption yields to the short-lived cue.
+  const list = harness(); list.view.search(list.cx);
+  list.view.handle.focus();
+  let nodes = list.render();
+  assert.ok(childText(nodes.get("jira-focus-caption")).join(" ").includes("Read"),
+    "the focused list starts on its own navigation caption");
+  list.view.copyBranch(list.cx);
+  nodes = list.render();
+  const cue = nodes.get("jira-peek-cue");
+  assert.ok(cue, "a list-focused copy still confirms in the footer");
+  assert.equal(cue.properties.role[0], "status");
+  assert.equal(cue.properties.accessibility_label[0], "Branch name copied");
+  assert.ok(childText(cue).includes("Copied"), "the visible cue stays short");
+  assert.equal(nodes.has("jira-focus-caption"), false, "the generic caption yields to the cue");
+  assert.equal(descendants(nodes.get("jira-control-hint")).some(node => node.nativeId === "jira-focus-caption"), false,
+    "no caption shares the cue's slot");
+  assert.equal(nodes.get("jira-reader-hint"), undefined, "no second hint shares the slot");
+  assert.equal(nodes.get("jira-control-hint").properties.h[0], list.view.chromeHeight,
+    "the cue never changes the footer height");
+  assert.ok(nodes.has("shortcuts"), "? Keys keeps its place");
+  assert.equal(descendants(nodes.get("jira-control-hint")).includes(cue), true, "the cue lives inside the footer band");
+  assert.equal(nodes.has("jira-peek-toast"), false, "routine success never floats");
+  // The caption and the shortcut reminder return with the cue's timer.
+  list.host.timers.filter(timer => timer.ms === 2200).at(-1).fire();
+  nodes = list.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "the cue expires on its own");
+  assert.ok(childText(nodes.get("jira-focus-caption")).join(" ").includes("Read"), "the caption returns");
+  // The Markdown shortcut takes the same generic slot while the list owns focus.
+  list.view.handleCommand("copy-issue", list.cx);
+  nodes = list.render();
+  assert.equal(nodes.get("jira-peek-cue").properties.accessibility_label[0], "Issue copied as Markdown");
+  assert.equal(nodes.has("jira-focus-caption"), false);
+
+  // Pointer-only reader: the / Find reminder no longer hides the cue.
+  const pointer = harness(); pointer.view.search(pointer.cx);
+  pointer.view.select(pointer.view.issueActionKey(), pointer.cx, true);
+  pointer.view.pointerPress(pointer.cx); pointer.view.rootFocus.focus();
+  assert.equal(pointer.view.readerFocusVisible(), false, "the reader stays pointer-only");
+  const footerText = frame => childText(frame.get("jira-control-hint")).join("\n");
+  let frame = pointer.render();
+  assert.ok(footerText(frame).includes("Find an issue"), "the inert reader shows the / Find reminder first");
+  pointer.view.copyIssueMarkdown(pointer.cx);
+  frame = pointer.render();
+  assert.equal(frame.get("jira-peek-cue").properties.accessibility_label[0], "Issue copied as Markdown");
+  assert.equal(frame.get("jira-peek-cue").properties.role[0], "status");
+  assert.equal(footerText(frame).includes("Find an issue"), false, "the cue replaces the reminder instead of overlapping it");
+  assert.ok(footerText(frame).includes("Copied"));
+  assert.equal(frame.get("jira-control-hint").properties.h[0], pointer.view.chromeHeight);
+  assert.equal(frame.has("jira-peek-toast"), false);
+
+  // The pin return and the collection footer keep their slots.
+  const pin = harness(); pin.view.search(pin.cx);
+  pin.view.toggleIssuePin(pin.cx); pin.view.handle.focus();
+  pin.view.copyBranch(pin.cx);
+  const pinned = pin.render();
+  assert.ok(pinned.has("pinned-return"), "the pin return stays mounted");
+  assert.equal(childText(pinned.get("jira-control-hint")).join("\n").includes("Copied"), false,
+    "the cue never replaces the pin return");
+  assert.equal(descendants(pinned.get("jira-control-hint")).some(node => node.nativeId === "jira-peek-cue"), false);
+});
+
+test("JP-047: a row-menu copy confirms its own row and never borrows another selected issue", () => {
+  const h = harness(); h.view.search(h.cx);
+  const other = "DEMO-1038", selected = h.view.model.current.selected;
+  assert.notEqual(other, selected);
+  h.view.select(selected, h.cx, false, false);
+  h.view.handle.focus();
+  const openCopy = (key, item) => {
+    const nodes = h.render();
+    (nodes.get(`row-hover-${key}`) || nodes.get("jira-selected-result")).mouseDown.right({ position: { x: 40, y: 120 } }, h.cx);
+    h.render();
+    click(h, item);
+    return h.render();
+  };
+  const cueText = nodes => childText(nodes.get("jira-peek-cue")).join("");
+  // Another row: the copy belongs to that row, not to the selected issue.
+  let nodes = openCopy(other, "ctx-copy-branch");
+  assert.equal(h.view.copyScope, other, "the row copy keeps its own scope");
+  assert.equal(h.view.model.current.selected, selected, "the row menu never changes selection");
+  assert.equal(h.host.clipboard.length, 1, "the row menu copies once");
+  let cue = nodes.get("jira-peek-cue");
+  assert.ok(cue, "an unselected row confirms its own copy");
+  assert.equal(cue.properties.role[0], "status");
+  assert.equal(cue.properties.accessibility_label[0], `Branch name copied for ${other}`,
+    "the accessible label names the copied key and the full action");
+  assert.ok(cueText(nodes).includes(`${other} · Branch copied`), "the visible cue names the copied row");
+  assert.equal(cueText(nodes).includes(selected), false, "the cue never names the selected issue");
+  assert.equal(nodes.has("jira-peek-toast"), false, "no floating confirmation");
+  // Copy as Markdown from the same unselected row replaces the cue with its
+  // own keyed confirmation.
+  nodes = openCopy(other, "ctx-copy-issue");
+  cue = nodes.get("jira-peek-cue");
+  assert.equal(cue.properties.accessibility_label[0], `Issue copied as Markdown for ${other}`);
+  assert.ok(cueText(nodes).includes(`${other} · Markdown copied`));
+  assert.equal(h.view.model.current.selected, selected, "Markdown also leaves selection alone");
+  // A selection change retires the row cue and it does not come back when the
+  // old selection or the copied row returns.
+  h.view.select("DEMO-1026", h.cx, false, false);
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "a move retires the row cue");
+  h.view.select(selected, h.cx, false, false);
+  assert.equal(h.render().has("jira-peek-cue"), false, "the old selection does not revive it");
+  // The same row under its own selection keeps the selected copy path.
+  h.view.select(other, h.cx, false, false);
+  h.view.handle.focus();
+  nodes = openCopy(other, "ctx-copy-branch");
+  cue = nodes.get("jira-peek-cue");
+  assert.ok(cue, "the selected row confirms its own copy");
+  assert.equal(cue.properties.accessibility_label[0], "Branch name copied");
+  assert.equal(cueText(nodes).includes(`${other} ·`), false, "a selected copy keeps the short generic cue");
+  assert.equal(nodes.has("jira-focus-caption"), false, "the generic caption yields to the cue");
+  // Copy as Markdown from the same row menu keeps the same local rule.
+  nodes = openCopy(other, "ctx-copy-issue");
+  assert.equal(nodes.get("jira-peek-cue").properties.accessibility_label[0], "Issue copied as Markdown");
+  // Filtering the copied row out retires its cue, and clearing the filter does
+  // not bring a stale confirmation back.
+  h.view.select(selected, h.cx, false, false);
+  h.view.handle.focus();
+  nodes = openCopy(other, "ctx-copy-branch");
+  assert.ok(nodes.get("jira-peek-cue"));
+  h.view.model.filter(selected); h.view.retireCopyCueRow();
+  nodes = h.render();
+  assert.equal(nodes.has("jira-peek-cue"), false, "a retired row takes its cue with it");
+  h.view.model.filter(""); h.render();
+  assert.equal(h.render().has("jira-peek-cue"), false, "the row's return does not revive the cue");
+  // A connection change retires it too.
+  nodes = openCopy(other, "ctx-copy-branch");
+  assert.ok(nodes.get("jira-peek-cue"));
+  h.view.epoch++;
+  assert.equal(h.render().has("jira-peek-cue"), false, "a new connection retires the row cue");
+  // The timer expires a keyed cue exactly like a selected one.
+  nodes = openCopy(other, "ctx-copy-branch");
+  assert.ok(nodes.get("jira-peek-cue"));
+  h.host.timers.filter(timer => timer.ms === 2200).at(-1).fire();
+  assert.equal(h.render().has("jira-peek-cue"), false, "the keyed cue expires");
+  // A clipboard failure is still an error, never a quiet keyed cue.
+  h.cx.write_to_clipboard = () => { throw new Error("Fictional clipboard failure"); };
+  nodes = openCopy(other, "ctx-copy-branch");
+  assert.equal(nodes.has("jira-peek-cue"), false, "a failure never becomes a quiet cue");
+  assert.equal(nodes.get("jira-peek-toast").properties.role[0], "alert");
+  assert.equal(h.view.model.current.selected, selected, "no copy path changes selection");
 });

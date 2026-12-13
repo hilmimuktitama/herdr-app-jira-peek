@@ -157,11 +157,108 @@ fn unsupported(v: &Value) -> bool {
         false
     }
 }
-fn child_body(v: &Value) -> String {
-    children(v).iter().map(body).collect()
+#[derive(Default)]
+struct Render {
+    media: usize,
+    total_media: usize,
 }
-fn cell(v: &Value) -> String {
-    let s = child_body(v);
+fn media_count(v: &Value) -> usize {
+    if let Some(a) = v.as_array() {
+        return a.iter().map(media_count).sum();
+    }
+    if !v.is_object() || !known(v["type"].as_str().unwrap_or("")) {
+        return 0;
+    }
+    let own = if matches!(v["type"].as_str().unwrap_or(""), "media" | "mediaInline") {
+        1
+    } else {
+        0
+    };
+    own + children(v).iter().map(media_count).sum::<usize>()
+}
+#[derive(Clone, Copy)]
+enum ListKind {
+    Bullet,
+    Ordered,
+    Task,
+    Decision,
+}
+fn child_body(v: &Value, state: &mut Render) -> String {
+    children(v).iter().map(|c| render(c, state)).collect()
+}
+fn render_list_item(item: &Value, state: &mut Render) -> String {
+    // Keep adjacent inline spans together, even in a task with nested blocks.
+    if !matches!(
+        item["type"].as_str(),
+        Some("listItem" | "taskItem" | "decisionItem")
+    ) {
+        return render(item, state).trim_end_matches('\n').to_owned();
+    }
+    let mut out = String::new();
+    for child in children(item) {
+        let value = render(child, state);
+        if value.is_empty() {
+            continue;
+        }
+        let block = value.ends_with('\n') && child["type"] != "hardBreak";
+        if block && !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if block {
+            out.push_str(value.trim_end_matches('\n'));
+            out.push('\n');
+        } else {
+            out.push_str(&value);
+        }
+    }
+    out.truncate(out.trim_end_matches('\n').len());
+    out
+}
+fn render_list(v: &Value, state: &mut Render, kind: ListKind) -> String {
+    let mut out = String::new();
+    let start = match kind {
+        ListKind::Ordered => v["attrs"]["order"].as_i64().filter(|n| *n > 0).unwrap_or(1),
+        _ => 1,
+    };
+    for (i, item) in children(v).iter().enumerate() {
+        let marker = match kind {
+            ListKind::Bullet => "• ".to_string(),
+            ListKind::Ordered => format!("{}. ", start.saturating_add(i as i64)),
+            ListKind::Task => {
+                if item["attrs"]["state"] == "DONE" {
+                    "[x] ".to_string()
+                } else {
+                    "[ ] ".to_string()
+                }
+            }
+            ListKind::Decision => "Decision: ".to_string(),
+        };
+        let content = render_list_item(item, state);
+        if content.is_empty() {
+            out.push_str(marker.trim_end());
+            out.push('\n');
+            continue;
+        }
+        let content_indent = " ".repeat(marker.chars().count());
+        let mut lines = content.split('\n');
+        out.push_str(&marker);
+        if let Some(first) = lines.next() {
+            out.push_str(first);
+        }
+        for line in lines {
+            out.push('\n');
+            if !line.is_empty() {
+                out.push_str(&content_indent);
+                out.push_str(line);
+            }
+        }
+        out.push('\n');
+    }
+    out.push('\n');
+    out
+}
+fn cell(v: &Value, state: &mut Render) -> String {
+    let s = child_body(v, state);
     let mut out = String::new();
     let mut newline = false;
     for c in s.chars() {
@@ -178,11 +275,18 @@ fn cell(v: &Value) -> String {
     out.trim_end_matches(' ').into()
 }
 pub fn body(v: &Value) -> String {
+    let mut state = Render {
+        total_media: media_count(v),
+        ..Render::default()
+    };
+    render(v, &mut state)
+}
+fn render(v: &Value, state: &mut Render) -> String {
     if let Some(s) = v.as_str() {
         return clean(s);
     }
     if let Some(a) = v.as_array() {
-        return a.iter().map(body).collect();
+        return a.iter().map(|x| render(x, state)).collect();
     }
     if !v.is_object() {
         return String::new();
@@ -202,26 +306,43 @@ pub fn body(v: &Value) -> String {
             &attrs["text"]
         }),
         "status" => string(&attrs["text"]),
-        "media" | "mediaInline" => "[Attachment]".into(),
+        // Ordinals are positional, not file identity. Media attributes such as
+        // id, alt and filename stay unread so nothing is inferred or fetched.
+        "media" | "mediaInline" => {
+            state.media += 1;
+            if state.total_media > 1 {
+                format!("[Attachment {}]", state.media)
+            } else {
+                "[Attachment]".into()
+            }
+        }
+        "mediaGroup" => {
+            let s = children(v)
+                .iter()
+                .map(|c| render(c, state))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if s.is_empty() {
+                s
+            } else {
+                s + "\n\n"
+            }
+        }
+        "mediaSingle" => {
+            let s = child_body(v, state);
+            let s = s.trim_end_matches('\n');
+            if s.is_empty() {
+                String::new()
+            } else {
+                format!("{s}\n\n")
+            }
+        }
         "inlineCard" | "blockCard" | "embedCard" => "[Linked content]".into(),
         "rule" => "────────\n\n".into(),
-        "orderedList" => {
-            children(v)
-                .iter()
-                .enumerate()
-                .map(|(i, x)| {
-                    let item = body(x);
-                    format!(
-                        "{}. {}\n",
-                        i + 1,
-                        item.strip_prefix("• ")
-                            .unwrap_or(&item)
-                            .trim_end_matches('\n')
-                    )
-                })
-                .collect::<String>()
-                + "\n"
-        }
+        "bulletList" => render_list(v, state, ListKind::Bullet),
+        "orderedList" => render_list(v, state, ListKind::Ordered),
+        "taskList" => render_list(v, state, ListKind::Task),
+        "decisionList" => render_list(v, state, ListKind::Decision),
         "panel" | "expand" | "nestedExpand" => {
             let title = if t == "panel" {
                 match attrs["panelType"].as_str().unwrap_or("") {
@@ -242,7 +363,7 @@ pub fn body(v: &Value) -> String {
                 } else {
                     title + "\n"
                 },
-                child_body(v)
+                child_body(v, state)
             )
         }
         "table" => {
@@ -259,7 +380,7 @@ pub fn body(v: &Value) -> String {
                     .all(|x| x["type"] == "tableHeader")
                 && !merged
             {
-                let labels: Vec<_> = children(&rows[0]).iter().map(cell).collect();
+                let labels: Vec<_> = children(&rows[0]).iter().map(|x| cell(x, state)).collect();
                 rows[1..]
                     .iter()
                     .map(|r| {
@@ -273,7 +394,7 @@ pub fn body(v: &Value) -> String {
                                     .unwrap_or(format!("Column {}", i + 1));
                                 let value = cells
                                     .get(i)
-                                    .map(cell)
+                                    .map(|c| cell(c, state))
                                     .filter(|s| !s.is_empty())
                                     .unwrap_or("—".into());
                                 format!("{label}: {value}")
@@ -292,31 +413,45 @@ pub fn body(v: &Value) -> String {
                     } else {
                         ""
                     },
-                    child_body(v)
+                    child_body(v, state)
                 )
             }
         }
+        "tableCell" | "tableHeader" => cell(v, state) + "  │  ",
         _ if known(t) => {
-            let s = child_body(v);
+            let s = child_body(v, state);
             let trim = s.trim_end_matches('\n');
             match t {
-                "listItem" => format!("• {trim}\n"),
-                "taskItem" => format!(
-                    "[{}] {trim}\n",
-                    if attrs["state"] == "DONE" { "x" } else { " " }
-                ),
-                "decisionItem" => format!("Decision: {trim}\n"),
+                "listItem" | "taskItem" | "decisionItem" => format!("{trim}\n"),
                 "heading" => format!("{trim}\n────────\n\n"),
-                "codeBlock" | "blockquote" => {
+                "codeBlock" => {
                     trim.split('\n')
-                        .map(|l| format!("{}{l}", if t == "codeBlock" { "    " } else { "│ " }))
+                        .map(|l| {
+                            if l.is_empty() {
+                                String::new()
+                            } else {
+                                format!("    {l}")
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        + "\n\n"
+                }
+                "blockquote" => {
+                    trim.split('\n')
+                        .map(|l| {
+                            if l.is_empty() {
+                                "│".to_string()
+                            } else {
+                                format!("│ {l}")
+                            }
+                        })
                         .collect::<Vec<_>>()
                         .join("\n")
                         + "\n\n"
                 }
                 "tableRow" => s.strip_suffix("  │  ").unwrap_or(&s).to_owned() + "\n",
-                "tableCell" | "tableHeader" => cell(v) + "  │  ",
-                "paragraph" | "bulletList" => s + "\n\n",
+                "paragraph" => s + "\n\n",
                 _ => s,
             }
         }
@@ -531,4 +666,152 @@ pub fn issue(v: &Value, c: &Config) -> Value {
     out["truncated"] = json!(truncated);
     out["comments"] = json!(projected);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn text(value: &str) -> Value {
+        json!({"type": "text", "text": value})
+    }
+    fn paragraph(value: &str) -> Value {
+        json!({"type": "paragraph", "content": [text(value)]})
+    }
+    fn item(children: Vec<Value>) -> Value {
+        json!({"type": "listItem", "content": children})
+    }
+    fn doc(content: Vec<Value>) -> Value {
+        json!({"type": "doc", "content": content})
+    }
+
+    #[test]
+    fn inline_task_spans_and_table_media_are_rendered_once() {
+        let task = json!({"type":"taskList","content":[{"type":"taskItem",
+            "attrs":{"state":"DONE"},"content":[text("Keep "),text("together")]}]});
+        assert_eq!(body(&task), "[x] Keep together\n\n");
+        let nested = json!({"type":"taskList","content":[{"type":"taskItem",
+            "content":[paragraph("Parent"), {"type":"bulletList","content":[item(vec![paragraph("Child")])]}]}]});
+        assert_eq!(body(&nested), "[ ] Parent\n    • Child\n\n");
+        let cell = json!({"type":"tableCell","content":[{"type":"mediaInline"}]});
+        let table = json!({"type":"table","content":[{"type":"tableRow","content":[cell,cell]}]});
+        assert_eq!(body(&table).trim(), "[Attachment 1]  │  [Attachment 2]");
+    }
+
+    #[test]
+    fn nested_bullets_and_numbered_lists_indent_without_blank_gaps() {
+        let bullet = doc(vec![json!({
+            "type": "bulletList",
+            "content": [
+                item(vec![
+                    paragraph("Parent"),
+                    json!({"type": "bulletList", "content": [
+                        item(vec![paragraph("Child")]),
+                        item(vec![paragraph("Child two")])
+                    ]})
+                ]),
+                item(vec![paragraph("Next")])
+            ]
+        })]);
+        assert_eq!(
+            body(&bullet),
+            "• Parent\n  • Child\n  • Child two\n• Next\n\n"
+        );
+
+        let ordered = doc(vec![json!({
+            "type": "orderedList",
+            "attrs": {"order": 3},
+            "content": [
+                item(vec![
+                    paragraph("Parent"),
+                    json!({"type": "orderedList", "content": [
+                        item(vec![paragraph("Child")]),
+                        item(vec![paragraph("Child two")])
+                    ]})
+                ]),
+                item(vec![paragraph("Next")])
+            ]
+        })]);
+        assert_eq!(
+            body(&ordered),
+            "3. Parent\n   1. Child\n   2. Child two\n4. Next\n\n"
+        );
+    }
+
+    #[test]
+    fn quotes_keep_the_bar_prefix_without_trailing_space() {
+        let quoted = doc(vec![json!({
+            "type": "blockquote",
+            "content": [
+                paragraph("First"),
+                paragraph("Second"),
+                json!({"type": "bulletList", "content": [
+                    item(vec![
+                        paragraph("Parent"),
+                        json!({"type": "bulletList", "content": [item(vec![paragraph("Child")])]})
+                    ])
+                ]})
+            ]
+        })]);
+        assert_eq!(
+            body(&quoted),
+            "│ First\n│\n│ Second\n│\n│ • Parent\n│   • Child\n\n"
+        );
+        assert!(!body(&quoted).contains("│ \n"));
+    }
+
+    #[test]
+    fn code_blocks_indent_only_nonempty_lines_and_stay_inside_items() {
+        let top = doc(vec![json!({
+            "type": "codeBlock",
+            "content": [text("one\n\ntwo")]
+        })]);
+        assert_eq!(body(&top), "    one\n\n    two\n\n");
+
+        let listed = doc(vec![json!({
+            "type": "bulletList",
+            "content": [item(vec![
+                paragraph("Build"),
+                json!({"type": "codeBlock", "content": [text("cargo test\n\nok")]})
+            ])]
+        })]);
+        assert_eq!(body(&listed), "• Build\n      cargo test\n\n      ok\n\n");
+    }
+
+    #[test]
+    fn media_markers_use_ordinals_and_never_project_attributes() {
+        let single = doc(vec![json!({
+            "type": "paragraph",
+            "content": [{"type": "mediaInline", "attrs": {"filename": "only.png"}}]
+        })]);
+        assert_eq!(body(&single), "[Attachment]\n\n");
+
+        let media = doc(vec![
+            json!({
+                "type": "mediaGroup",
+                "content": [
+                    {"type": "media", "attrs": {"id": "PRIVATE_1", "alt": "secret.png", "filename": "secret.png"}},
+                    {"type": "media", "attrs": {"id": "PRIVATE_2", "alt": "other.png"}},
+                    {"type": "mediaInline", "attrs": {"id": "PRIVATE_3", "filename": "third.png"}}
+                ]
+            }),
+            paragraph("After"),
+        ]);
+        let rendered = body(&media);
+        assert_eq!(
+            rendered,
+            "[Attachment 1]\n[Attachment 2]\n[Attachment 3]\n\nAfter\n\n"
+        );
+        for private in [
+            "PRIVATE_1",
+            "PRIVATE_2",
+            "PRIVATE_3",
+            "secret.png",
+            "other.png",
+            "third.png",
+        ] {
+            assert!(!rendered.contains(private), "leaked {private}");
+        }
+    }
 }

@@ -698,7 +698,7 @@ export class PeekModel {
     const revision = ++this.displayRevision, keys = this.matchingKeys();
     s.presentation = { revision, projection: revision, actionsRevision: revision,
       eligible: new Set(keys), pinnedVisible: keys.includes(s.pinnedIssueKey),
-      nextSlot: keys.length, viewportCount: Math.max(1, keys.length),
+      nextSlot: keys.length, viewportCount: keys.length,
       slots: keys.map((key, index) => ({ id: `${revision}:${index}`, key })) };
   }
 
@@ -712,6 +712,9 @@ export class PeekModel {
       // A nonmatching selection keeps only its navigation anchor until the
       // user chooses another issue. It never owns browsing actions.
       p.slots = previous.filter(slot => retained.has(slot.key) && (matching.has(slot.key) || slot.key === s.selected));
+      // An empty projection has no visible page to preserve. Size the first
+      // page from the first matching batch, then keep it stable on arrivals.
+      if (!p.viewportCount && keys.length) p.viewportCount = keys.length;
       const displayed = new Set(p.slots.map(slot => slot.key));
       for (const key of keys.filter(key => !displayed.has(key)).reverse())
         p.slots.push({ id: `${p.revision}:${p.nextSlot++}`, key });
