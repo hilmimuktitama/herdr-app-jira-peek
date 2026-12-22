@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Update the preview and light screenshots to show Jira Peek in Herdr’s sheet
+  beside the terminal and Files.
+
 ## 0.24.0 experimental — 2026-12-13
 
 - Keep issue rows visible while Peek rebuilds released controls. Size an

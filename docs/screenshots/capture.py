@@ -557,15 +557,65 @@ SLATE_THEME = {
 }
 
 
+# The two hero images show the stock host sheet, not a docked fixture panel.
+# Gaps off is the stock default. With gaps on, the host rounds the other sheet
+# cards but paints the Peek column square.
+GALLERY_GAP = "off"
+GALLERY_SHEET = (
+    ("gallery-graphite", "graphite", ROOT / "preview.png"),
+    ("gallery-paper", "paper", OUT / "app-light.png"),
+)
+# The fictional project in the gallery's Files pane. The terminal transcript and
+# the panel's offline demo tell the same story about it.
+GALLERY_BRANCH = "feature/preserve-filters"
+GALLERY_FILES = {
+    "README.md": "# Catalog\n\nA fictional product catalog.\n",
+    "CHANGELOG.md": "# Changelog\n",
+    "index.html": "<main id=\"catalog\"></main>\n",
+    "package.json": '{"name": "catalog", "private": true}\n',
+    "src/catalog.js": "export const catalog = [];\n",
+    "src/filters.js": "export const filters = [];\n",
+    "src/history.js": "export const history = [];\n",
+    "src/thumbnails.js": "export const thumbnails = [];\n",
+    "tests/filters.test.js": "// restores the category and price range\n",
+}
+GALLERY_EDITS = {
+    "src/filters.js": "export const filters = [];\nexport const restore = saved => saved ?? filters;\n",
+    "tests/filters.test.js": "// restores the category, price range and scroll position\n",
+}
+GALLERY_TRANSCRIPT = (
+    "$ git log --oneline -4",
+    "\x1b[33mf1a2b3c\x1b[0m DEMO-1042 Keep filters when navigating back",
+    "\x1b[33ma2b3c4d\x1b[0m DEMO-1038 Add an empty-results state",
+    "\x1b[33mb3c4d5e\x1b[0m DEMO-1026 Cache catalog thumbnails",
+    "\x1b[33mc4d5e6f\x1b[0m DEMO-1019 Add keyboard navigation",
+    "",
+    "$ npm test -- filters",
+    "",
+    "  \x1b[32m✓\x1b[0m restores the selected category",
+    "  \x1b[32m✓\x1b[0m restores the price range",
+    "  \x1b[31m✗\x1b[0m restores the scroll position  (DEMO-1042)",
+    "",
+    "  2 passed, \x1b[31m1 failed\x1b[0m",
+    "",
+    "$ git status --short",
+    " \x1b[31mM\x1b[0m src/filters.js",
+    " \x1b[31mM\x1b[0m tests/filters.test.js",
+    "",
+    "$ ",
+)
+
+
 def capture_targets(output_dir=None):
     """Keep the public gallery small; explicit QA output retains every view."""
-    captures = [
-        ("peek-demo", ROOT / "preview.png"),
-        ("peek-light", OUT / "app-light.png"),
+    captures = [(name, target) for name, _, target in GALLERY_SHEET] + [
         ("peek-help", OUT / "app-help.png"),
         ("peek-short", OUT / "app-short.png"),
     ]
     if output_dir is not None:
+        # QA keeps the docked-panel demo and light frames; its sheet frames are
+        # the separate sheet-*.png set.
+        captures[:2] = [("peek-demo", ROOT / "preview.png"), ("peek-light", OUT / "app-light.png")]
         captures += [("peek-" + name, OUT / filename) for name, filename in (
             ("my-work", "my-work.png"), ("my-work-reader", "my-work-reader.png"),
             ("search", "search.png"), ("search-reader", "search-reader.png"),
@@ -2642,14 +2692,12 @@ def sheet_variant(template, theme, gap):
     return layout
 
 
-def capture_sheet_evidence(app, env, home, output_dir, base):
-    """Use the installed toolbar and the host's Files/Changes stack in a fictional space."""
-    template = (home / "layouts/main-jira-peek.json").read_text()
+def has_stock_sheet(template):
+    """False on a host without a sheet; raise when the attached sheet is incomplete."""
     stock = json.loads(template)
     ids = {node.get("id") for node in layout_nodes(stock)}
     if "sheet" not in ids and "panel-body" not in ids:
-        print("Skipping native sheet integration on a layout without a sheet", flush=True)
-        return []
+        return False
     try:
         sheet = find_layout_node(stock, "sheet")
         stack = find_layout_node(sheet, "panel-body")
@@ -2660,6 +2708,96 @@ def capture_sheet_evidence(app, env, home, output_dir, base):
     if (stack.get("type") != "stack" or column.get("type") != "column"
             or view.get("content", {}).get("mod") != "jira-peek"):
         raise RuntimeError("Unexpected stock sheet stack or panel type")
+    return True
+
+
+def require_gallery_sheet(template):
+    if not has_stock_sheet(template):
+        raise RuntimeError("The gallery needs a host with the stock sheet; no public image was written")
+
+
+def open_catalog_space(app, env, home, folder, transcript=None):
+    """Open a fictional space whose terminal only records input."""
+    argv = [sys.executable, str(OUT / "input-receiver.py"), str(home)]
+    if transcript:
+        argv.append(str(transcript))
+    subprocess.run([app, "do", "space.new", json.dumps({"name": "Catalog", "folder": str(folder), "argv": argv})],
+                   env=env, capture_output=True, timeout=5, check=True)
+
+
+def create_gallery_project(folder, env):
+    """A small fictional Git repository with two uncommitted edits."""
+    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    git_env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_AUTHOR_DATE="2026-10-31T09:00:00Z", GIT_COMMITTER_DATE="2026-10-31T09:00:00Z")
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(folder), *args], env=git_env, check=True,
+                       capture_output=True, timeout=10)
+
+    for name, text in GALLERY_FILES.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    git("init", "--template=")
+    git("symbolic-ref", "HEAD", "refs/heads/" + GALLERY_BRANCH)
+    git("config", "user.name", "Alex Example")
+    git("config", "user.email", "alex@example.test")
+    git("config", "commit.gpgsign", "false")
+    git("add", ".")
+    git("commit", "-m", "DEMO-1019 Add keyboard navigation")
+    for name, text in GALLERY_EDITS.items():
+        (folder / name).write_text(text)
+
+
+def gallery_variant(template, theme):
+    """The stock sheet with Files/Changes and Jira Peek both open."""
+    layout = sheet_variant(template, theme, GALLERY_GAP)
+    find_layout_node(layout, "panel")["hidden"] = False
+    return layout
+
+
+def capture_gallery_sheet(app, env, home, base):
+    """Write the two hero images from the installed stock sheet."""
+    template = (home / "layouts/main-jira-peek.json").read_text()
+    require_gallery_sheet(template)
+    # Under the isolated HOME, so the host never paints a temporary path.
+    folder = Path(env["HOME"]) / "Catalog"
+    folder.mkdir(parents=True)
+    create_gallery_project(folder, env)
+    transcript = base / "gallery-transcript.txt"
+    # The receiver's terminal is raw, so each line needs its own carriage return.
+    transcript.write_bytes(("\x1b]0;Catalog\x07\x1b[2J\x1b[H" + "\r\n".join(GALLERY_TRANSCRIPT)).encode())
+    for stale in ("fixture-discovery", "fixture-receiver-ready"):
+        (home / stale).unlink(missing_ok=True)
+    open_catalog_space(app, env, home, folder, transcript)
+    # The host would name the tab after the receiver's interpreter.
+    subprocess.run([app, "do", "tab.rename", '{"name":"filters"}'],
+                   env=env, capture_output=True, timeout=5, check=True)
+    for _ in range(50):
+        if (home / "fixture-receiver-ready").exists():
+            break
+        time.sleep(.1)
+    else:
+        raise RuntimeError("The gallery terminal did not start")
+    for name, theme, target in GALLERY_SHEET:
+        (home / f"layouts/{name}.json").write_text(json.dumps(gallery_variant(template, theme)))
+        subprocess.run([app, "do", "layout.switch", json.dumps({"name": name})],
+                       env=env, capture_output=True, timeout=5, check=True)
+        # The file list, Git status and panel load after the layout switch.
+        time.sleep(3)
+        status = app_status(app, env)
+        if status.get("errors") or status.get("overlays"):
+            raise RuntimeError("Obscured sheet fixture or host error; refusing to publish " + target.name)
+        capture_mode_frame(app, env, target, base)
+        print("Captured stock sheet demo: " + target.name)
+
+
+def capture_sheet_evidence(app, env, home, output_dir, base):
+    """Use the installed toolbar and the host's Files/Changes stack in a fictional space."""
+    template = (home / "layouts/main-jira-peek.json").read_text()
+    if not has_stock_sheet(template):
+        print("Skipping native sheet integration on a layout without a sheet", flush=True)
+        return []
 
     def command(action, **args):
         subprocess.run([app, "do", action, json.dumps(args)], env=env, capture_output=True, timeout=5, check=True)
@@ -2668,8 +2806,7 @@ def capture_sheet_evidence(app, env, home, output_dir, base):
     folder.mkdir()
     (folder / "filters.js").write_text("export const filters = [];\n")
     (home / "fixture-discovery").write_text("DEMO-1042")
-    command("space.new", name="Catalog", folder=str(folder),
-            argv=[sys.executable, str(OUT / "input-receiver.py"), str(home)])
+    open_catalog_space(app, env, home, folder)
     frames = []
 
     def frame(label):
@@ -2769,7 +2906,8 @@ def capture_app(binary=None, review=False, output_dir=None, row_stress=False, pa
                    HERDR_RELEASES_URL="http://127.0.0.1:9",
                    HC_SOCKET=str(base / "hc.sock"), XDG_STATE_HOME=str(base / "state"),
                    XDG_CONFIG_HOME=str(base / "config"), XDG_CACHE_HOME=str(base / "cache"),
-                   XDG_RUNTIME_DIR=str(base / "run"))
+                   XDG_RUNTIME_DIR=str(base / "run"), HOME=str(base / "home"))
+        (base / "home").mkdir(mode=0o700)
         identity = host_identity(app, env)
         print("Native host: " + identity["version"] + " · " + app, flush=True)
         for directory in (home / "layouts", home / "mods/capture-context", base / "run", base / "config/herdr-core"):
@@ -4195,6 +4333,8 @@ export default class Context extends View {
             # Use the actual shipped tabs/layout contract and the selected
             # native checker, without replacing the fixture's instrumented mod.
             attach_fixture(home, "main", app, env)
+            if output_dir is None:
+                require_gallery_sheet((home / "layouts/main-jira-peek.json").read_text())
             # Exercise a real host-created tabs clone, a supporting import and
             # an existing nondefault Peek ID without changing the public gallery.
             subprocess.run([app, "do", "mod.clone", '{"name":"tabs","as":"worktree-tabs"}'],
@@ -4319,7 +4459,10 @@ export default class Context extends View {
                     raise RuntimeError("Native row stress failed: " + stress.get("error", "unknown error"))
                 result["rowStress"] = stress
                 print("Passed native row allocation stress: " + json.dumps(stress), flush=True)
+            gallery_sheets = {name for name, _, _ in GALLERY_SHEET}
             for name, target in capture_targets(output_dir):
+                if name in gallery_sheets:
+                    continue
                 subprocess.run([app, "do", "layout.switch", json.dumps({"name":name})], env=env, capture_output=True, timeout=5, check=True)
                 time.sleep(1)
                 status = subprocess.run([app, "status"], env=env, capture_output=True, text=True, timeout=5, check=True)
@@ -4337,6 +4480,8 @@ export default class Context extends View {
                     return frame.read_bytes()
                 target.write_bytes(settled_frame(take))
                 print("Captured native fictional demo: " + target.name)
+            if output_dir is None:
+                capture_gallery_sheet(app, env, home, base)
             modes, mode_failures, title_headers, menus, menu_failures = {}, [], None, {}, []
             row_menus, row_menu_failures = {}, []
             interaction, interaction_failures = {}, []

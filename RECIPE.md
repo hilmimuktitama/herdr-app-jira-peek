@@ -3,7 +3,7 @@
 A native Jira reader beside the terminal you are working in. Issue keys arrive
 automatically; deliberate reading stays put. Colors and typography follow Herdr.
 
-![Jira Peek with entirely fictional issue and terminal content](preview.png)
+![Jira Peek beside a terminal and Files in Herdr, with entirely fictional content](preview.png)
 
 **Experimental. AI-assisted — use with caution.** Developed with AI
 assistance and provided as-is under the [MIT License](LICENSE), without warranty.

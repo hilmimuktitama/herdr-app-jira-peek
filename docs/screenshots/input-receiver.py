@@ -16,6 +16,8 @@ original = termios.tcgetattr(sys.stdin.fileno())
 last = ""
 try:
     tty.setraw(sys.stdin.fileno())
+    if len(sys.argv) > 2:
+        os.write(sys.stdout.fileno(), Path(sys.argv[2]).read_bytes())
     (home / "fixture-receiver-ready").touch()
     with (home / "fixture-terminal-input.bin").open("ab", buffering=0) as received:
         deadline = time.monotonic() + 3600

@@ -924,6 +924,68 @@ class KeyboardTargetTests(unittest.TestCase):
         self.assertEqual(capture.herdr_process_ids(output), {4242, 9002})
 
 
+class GalleryTests(unittest.TestCase):
+    sheet = json.dumps({"theme": "graphite", "options": {"pane_gaps": {"default": "off"}}, "children": [
+        {"id": "sidebar", "type": "column"},
+        {"id": "sheet", "children": [
+            {"id": "panel", "type": "column", "hidden": True,
+             "children": [{"id": "panel-body", "type": "stack"}]},
+            {"id": "jira-peek", "type": "column", "hidden": True, "children": [
+                {"id": "jira-peek-view", "content": {"mod": "jira-peek", "props": {"bare": True}}}]},
+        ]},
+    ]})
+
+    def test_public_gallery_is_four_images_with_stock_sheet_heroes(self):
+        targets = capture.capture_targets()
+        self.assertEqual([target.name for _, target in targets],
+                         ["preview.png", "app-light.png", "app-help.png", "app-short.png"])
+        self.assertEqual([name for name, _ in targets[:2]],
+                         [name for name, _, _ in capture.GALLERY_SHEET])
+        self.assertEqual([theme for _, theme, _ in capture.GALLERY_SHEET], ["graphite", "paper"])
+
+    def test_qa_output_keeps_the_docked_demo_frames(self):
+        names = [name for name, _ in capture.capture_targets(Path("/x"))]
+        self.assertEqual(names[:2], ["peek-demo", "peek-light"])
+        self.assertFalse({name for name, _, _ in capture.GALLERY_SHEET} & set(names))
+
+    def test_gallery_shows_both_host_panel_and_peek(self):
+        layout = capture.gallery_variant(self.sheet, "paper")
+        self.assertEqual(layout["theme"], "paper")
+        self.assertEqual(layout["options"]["pane_gaps"]["default"], capture.GALLERY_GAP)
+        self.assertFalse(capture.find_layout_node(layout, "panel")["hidden"])
+        self.assertFalse(capture.find_layout_node(layout, "jira-peek")["hidden"])
+        self.assertTrue(capture.find_layout_node(layout, "sidebar")["hidden"])
+
+    def test_host_without_a_sheet_fails_before_publishing(self):
+        with self.assertRaisesRegex(RuntimeError, "no public image"):
+            capture.require_gallery_sheet(json.dumps({"id": "work"}))
+        capture.require_gallery_sheet(self.sheet)
+
+    def test_transcript_tells_the_demo_story_without_local_identity(self):
+        text = "\n".join(capture.GALLERY_TRANSCRIPT)
+        demo = (capture.ROOT / "mods/jira-peek/demo.js").read_text()
+        for key in ("DEMO-1042", "DEMO-1038", "DEMO-1026", "DEMO-1019"):
+            self.assertIn(key, text)
+            self.assertIn(key, demo)
+        self.assertNotRegex(text, r"/Users/|/home/|/private/|@")
+
+    def test_gallery_project_is_a_fictional_repository_with_changes(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw) / "Catalog"
+            folder.mkdir()
+            env = {**os.environ, "HOME": raw, "XDG_CONFIG_HOME": raw}
+            capture.create_gallery_project(folder, env)
+
+            def git(*args):
+                return subprocess.check_output(["git", "-C", str(folder), *args], text=True).splitlines()
+
+            self.assertEqual(git("branch", "--show-current"), [capture.GALLERY_BRANCH])
+            self.assertEqual(git("log", "--format=%an <%ae>"), ["Alex Example <alex@example.test>"])
+            self.assertEqual(sorted(line.split()[-1] for line in git("status", "--short")),
+                             sorted(capture.GALLERY_EDITS))
+
+
 class InputReceiverEnvironmentTests(unittest.TestCase):
     def test_receiver_reads_home_from_argv_not_environment(self):
         import pty, subprocess, sys, time

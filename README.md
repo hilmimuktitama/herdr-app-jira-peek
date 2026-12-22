@@ -13,9 +13,9 @@ beside it.
 > test in an isolated Herdr app home, back up settings, and grant only the Jira
 > access you need. Read the [security policy](SECURITY.md) before connecting.
 
-![Jira Peek beside entirely fictional terminal context.](preview.png)
+![Jira Peek in Herdr's sheet beside a terminal and Files, showing the fictional issue that the terminal names.](preview.png)
 
-More views: [Light mode](docs/screenshots/app-light.png) · [Compact browsing](docs/screenshots/app-short.png) ·
+More views: [Light mode in the sheet](docs/screenshots/app-light.png) · [Compact browsing](docs/screenshots/app-short.png) ·
 [Keyboard guide](docs/screenshots/app-help.png).
 
 **Experimental.** Native desktop edition: JavaScript/GPUI panel,

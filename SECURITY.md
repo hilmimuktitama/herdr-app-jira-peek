@@ -31,7 +31,7 @@ trust the release manifest; they do not provide independent signing or notarizat
 REST reads use system libcurl in process. TWG still invokes its configured CLI.
 
 The bridge also trusts the local environment it runs in. It resolves helper
-programs (`git`, `hc`, `twg`, `herdr-app`, and shell fallbacks) through `PATH`,
+programs (`git`, `hc`, `twg` and `herdr-app`) through `PATH`,
 and the updater lets Git read the user's global and system configuration and
 proxy settings. Jira and asset requests deliberately honour `CURL_CA_BUNDLE`,
 `SSL_CERT_FILE` and `SSL_CERT_DIR` like the `curl` command. Anyone who can change
@@ -209,7 +209,5 @@ data erasure. See [removal instructions](docs/MAINTENANCE.md#uninstall).
 
 Do not include configuration, credentials, raw transport output, terminal
 captures or cached issues in public reports. Use entirely fictional reproduction
-fixtures. Current offline native evidence uses stock herdr-app 0.1.14 and the
-separate herdr-core 0.1.19 on macOS arm64. Stock 0.1.14 retains the documented
-input gaps; Linux GUI and full accessibility remain unverified.
-See [known limitations](README.md#known-limitations).
+fixtures. See [known limitations](README.md#known-limitations) for the current
+native evidence, its host versions and the unverified areas.

@@ -29,7 +29,11 @@ It reads no live Jira account or terminal.
 
 The default command updates four public images: the root
 [reader preview](../../preview.png), [light mode](app-light.png),
-[keyboard guide](app-help.png) and [compact browsing](app-short.png). Keep the
+[keyboard guide](app-help.png) and [compact browsing](app-short.png). The first
+two show the installer's real attachment on the stock host sheet, in Graphite
+and Paper with pane gaps off, beside a fictional terminal and project. The run
+fails on a host without that sheet. The other two show the panel alone beside a
+drawn transcript. Keep the
 gallery to distinct user-facing features. Regenerate and review it after UI
 changes. Keep duplicate and QA-only views out of Git.
 
@@ -50,7 +54,7 @@ On hosts with the stock sheet, the QA run also writes `sheet-*.png` outside
 the gallery. The `sheetFrames` list in `verification.json` names these frames.
 A missing stack or embedded view on the stock sheet fails the check. A host
 without a sheet or a manual review run records a skip and `complete: false`.
-The four-image gallery run alone provides no sheet evidence.
+The two sheet images from the gallery run are illustrations, not sheet evidence.
 Compare the attached toolbar and panel with Files and Changes,
 focus entry, hide/show, a terminal background change and a personal stack
 switch away and back. With gaps off, compare `sheet-graphite.png` with
