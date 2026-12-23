@@ -14,6 +14,8 @@
 - Remove the × from the panel attached in Herdr’s sheet, to match Files and
   Changes. Hide it with the **Jira Peek** toolbar button or the new
   **Hide Jira Peek** item in the `...` menu. Other placements keep ×.
+- Close an open Jira Peek menu when you click another pane, such as Files or the
+  terminal. It stayed open before.
 - Update `serde_json` and `url` to versions that fix published advisories. Peek
   does not enable `serde_json`’s `raw_value` feature or use bool map keys, and
   calls `Url::origin()` only on the user’s configured Jira address.

@@ -5354,6 +5354,11 @@ export default class JiraPeek extends View {
         // A press outside still reports this panel's local position, so the
         // next press inside lands correctly after the pane moved.
         this.trackPanelOrigin(e);
+        // The menu backdrops cover this panel only. A press in another pane
+        // dismisses menus too, and leaves focus with that pane. Clearing the
+        // surface focus closes the selection menu.
+        this.closeHeaderMenu(cx, false);
+        this.closeRowContextMenu(cx, false);
         this.clearSurfaceFocus();
         cx.notify();
       }))

@@ -233,7 +233,7 @@ filter paints only `Outside filter` (or `No matches`) and **Clear filter**. With
 `Paused` and `Select an issue or press F.`; collections and Following say `Select an issue`.
 
 The header **More** card sits in a full-width row inside a backdrop that starts at the header's bottom edge, right-aligned under
-the ellipsis. It stops its own presses; a press outside or Escape dismisses it. The backdrop never covers the header, and the
+the ellipsis. It stops its own presses; a press outside or Escape dismisses it. A press in another pane also dismisses the header, row and selection menus and keeps focus in that pane. The backdrop never covers the header, and the
 card never uses an absolute trailing inset, because the host can collapse that inset to the leading edge
 ([evidence](screenshots/README.md#header-more-menu)).
 

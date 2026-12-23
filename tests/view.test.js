@@ -2697,6 +2697,27 @@ test("the header menu row stays below the header at narrow Stack widths", () => 
   }
 });
 
+test("a press in another pane dismisses every open menu without taking focus back", () => {
+  const h = harness(); h.view.demo = false; h.view.pump = () => {};
+  h.view.search(h.cx);
+  const outside = () => {
+    let stopped = false;
+    h.render().get("jira-peek").events.on_mouse_down_out({}, { ...h.cx, stop_propagation() { stopped = true; } });
+    assert.equal(stopped, false, "the other pane still receives the press");
+    assert.equal(h.view.menuOpen(), false);
+  };
+  click(h, "more");
+  assert.ok(h.render().has("jira-header-menu"));
+  h.view.actionFocus.more.blur?.();
+  outside();
+  assert.equal(h.render().has("jira-header-menu"), false);
+  assert.equal(h.view.actionFocus.more.is_focused(), false, "More does not pull focus from the pressed pane");
+  h.view.rowContextMenu = { key: "DEMO-1042", x: 40, y: 40 };
+  outside();
+  h.view.readerSelectionMenu = { text: "fictional", x: 40, y: 40 };
+  outside();
+});
+
 test("header menu presses stay on the card instead of its backdrop", () => {
   const h = harness(); h.view.demo = false; h.view.pump = () => {};
   h.view.search(h.cx);
