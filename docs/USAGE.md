@@ -33,10 +33,12 @@ Install only source you trust.
 `--attach` creates a personal layout and toolbar with a **Jira Peek** toggle
 beside Files/Changes. Select the printed layout (or use Herdr's Layout menu).
 On the default sheet, Peek opens alongside Files or Changes. Switching between
-them keeps your issue visible. **×** hides the entire Peek column. Use
+them keeps your issue visible. The toolbar
+toggle, or **Hide Jira Peek** in the header `...` menu, hides the entire Peek
+column. Panels outside the sheet, previews and panes keep a header **×**. Use
 **Settings → Look → Pane gaps** to space the panels together.
 If a custom layout shows two Peek blocks at once, use the layout controls
-to hide one before using **×** or a custom toolbar’s browse shortcut.
+to hide one before using **Hide Jira Peek**, **×** or a custom toolbar’s browse shortcut.
 Details and conflict handling are in the [toolbar guide](PANEL-INTEGRATION.md).
 
 Install from the complete source, rather than copying `mods/jira-peek` alone. The

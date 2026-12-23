@@ -773,6 +773,9 @@ fn sheet_panel_inherits_gap_styles_and_repairs_only_exact_older_copies() {
         layout["options"]["pane_gaps"]["set"]["8"]["jira-peek"],
         json!({"padding":0,"background":"background","corners":{"radii":[11,11,11,11]}})
     );
+    // A visible focus border would square the sheet or the gapped column.
+    assert!(panes[2].get("focus").is_none());
+    assert!(panes[2]["children"][0].get("focus").is_none());
 
     // Keep historical bytes independent of the planner and its JSON writer.
     // The pre-focus generator used the same layout with a plain block.
@@ -784,7 +787,8 @@ fn sheet_panel_inherits_gap_styles_and_repairs_only_exact_older_copies() {
         start..end,
         "\"content\": {\n                \"mod\": \"jira-peek\"\n              }",
     );
-    for seed in [previous, plain.as_str()] {
+    let bordered = include_str!("../../tests/fixtures/sheet-0.24.0.json");
+    for seed in [previous, plain.as_str(), bordered] {
         fs::write(&path, format!("{seed} ")).unwrap();
         assert!(matches!(repair(h), Err(IntegrationError::Conflict)));
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("{seed} "));

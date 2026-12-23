@@ -1,8 +1,9 @@
 # Browse, hide and reopen Jira Peek
 
-The header × hides an attached block, closes its overlay, or closes a Peek pane
-when the tab keeps another one. The persistent toolbar toggle reopens a hidden
-block. Selection, filter, Paused state and width survive. This integration uses
+The persistent toolbar toggle hides and reopens the attached panel. In Herdr's
+sheet, the header `...` menu also has **Hide Jira Peek**; like Files and Changes,
+the panel has no ×. Elsewhere, the header × hides an attached block, closes its
+overlay, or closes a Peek pane when the tab keeps another one. Selection, filter, Paused state and width survive. This integration uses
 stock Herdr; no custom host, patched build or global shortcut is required.
 
 Keyboard entry needs **herdr-app 0.1.12 or newer**; on older hosts, click Issues
@@ -120,9 +121,12 @@ its exact ID, props, width and visibility; repair never attaches a second copy.
 On the stock herdr-app 0.1.19–0.1.21 layout, a new attachment adds a
 resizable column inside `sheet`, after the Files/Changes panel. The column
 owns the public ID `jira-peek`, width and visibility. Its only child,
-`jira-peek-view`, uses `props.bare` and the host's accent focus border.
+`jira-peek-view`, uses `props.bare` and, like Files and Changes, no focus border.
 With gaps off, the three surfaces share the sheet. With gaps on, Peek uses
 the same background, corner and padding settings as Files and Changes.
+Herdr squares a rounded container while a block inside it has a visible focus
+border, so do not add one. Peek paints no ring in the sheet either: the host
+does not report when a side panel loses focus, so a ring would blink or stick.
 The terminal's program color stays local to the terminal.
 The stock stack keeps its active child when Peek closes.
 
@@ -237,8 +241,8 @@ For a manual single-block variant, use these differences.
 - Add a bare Peek block inside the `sheet` row after `panel`. Keep the Files/Changes stack intact. A single block cannot take rounded corners from the pane-gap options.
 
 Save the files. The toggle remains in the toolbar when Jira Peek is hidden,
-and its pressed state reflects the layout. Try hiding with × and reopening with
-the toggle. The selected issue,
+and its pressed state reflects the layout. Try hiding with
+**Hide Jira Peek** in the `...` menu (or ×) and reopening with the toggle. The selected issue,
 filter, Paused state and width should remain in place. Files/Changes retain their own toggle.
 
 Automatic toolbar preparation is best effort: a valid code update can finish

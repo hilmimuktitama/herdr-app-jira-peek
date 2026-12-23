@@ -209,7 +209,7 @@ thresholds. Row budgets, footers, insets and the type ramp live in the code and 
 - Split rail is `clamp(240, 32% of width, 360)`; the reading column caps at 40u.
 - Card keeps a 16px inset and fits 234 x 195 at u=13; its title measure caps at 18u.
 - Guard keeps a 32px title header and a resize hint 12px from the bottom; it fits 220 x 180.
-- Attached Stack and Split blocks with `props.bare` inherit the host sheet surface and use a 32px borderless header and a quiet footer. A 14px inset aligns the title, rows and reader with Files and Changes. The title uses medium weight at 12.5px with the default 13px UI font. Internal list and reader rings mark keyboard focus. Pointer interaction keeps the footer hints available. Hiding or leaving the panel clears its focus cues and blurs its native inputs.
+- Attached Stack and Split blocks with `props.bare` inherit the host sheet surface and use a 32px borderless header and a quiet footer. A 14px inset aligns the title, rows and reader with Files and Changes. The title uses medium weight at 12.5px with the default 13px UI font. Like Files and Changes they paint no focus ring; the selected row and footer hints mark keyboard use. Pointer interaction keeps the footer hints available. Hiding or leaving the panel clears its focus cues and blurs its native inputs.
 
 - **Guard**: collection count, selected identity, resize hint, and one Set up Jira target when no connection exists.
 - **Card**: one issue with key, status, title, freshness, at most three configured header values, and Open / Copy key / Pin.
@@ -361,7 +361,7 @@ Pinned by `tests/view.test.js`: "agent commands set Follow and source pinning id
 
 ### JP-017 — Show, hide and toolbar toggle
 
-The personal toolbar targets the attached block or its generated single-view column. The same target owns × and browse requests. Hidden ancestors and inactive stack branches cannot receive them. A single visible block takes precedence over hidden copies. Multiple visible blocks disable close and browse targeting. Overlays cannot consume an attached toolbar request. **×** hides the panel, or closes an overlay without closing an
+The personal toolbar targets the attached block or its generated single-view column. The same target owns ×, **Hide Jira Peek** and browse requests. A `bare` block in Stack or Split follows Files and Changes: no ×, with **Hide Jira Peek** last in More. Without a connection, when More is off, × returns; it stays absent while the connection loads. Card, Guard, overlays, panes and other blocks keep ×. A resize that swaps the two controls closes More and focuses it. Hidden ancestors and inactive stack branches cannot receive them. A single visible block takes precedence over hidden copies. Multiple visible blocks disable close and browse targeting. Overlays cannot consume an attached toolbar request. **×** hides the panel, or closes an overlay without closing an
 attached copy. The target is overlay, pane, block or none, in that order. × closes a pane only when the tab keeps another pane,
 and a block only when a visible sibling survives outside a stack; a root-only block, stack child, ambiguous pane target, or a tab
 with both a visible attached block and exactly one Peek pane keeps × off. A hidden block is not a target. Session state survives
@@ -370,19 +370,19 @@ and layout, a 14px icon before the label (gap 5 and 6). The icon is `mods/<gener
 host's `panelLabels` holds, with a tooltip otherwise; a host without that flag keeps the label.
 Never use `mod.open` to reopen an attached panel.
 
-Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `rust-backend/tests/integration_planner.rs`: `toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle`, `sheet_tabs_default_and_clone_sit_inside_the_right_margin`. `tests/view.test.js`: "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
+Pinned by `tests/toolbar.test.js`: "generated toggle follows visibility, toggles the actual panel and stops toolbar dragging" and "generated toggle matches the host panel button size, not the UI font size" and "generated toggle shows the 14px Peek icon before the label like the host panel buttons". `rust-backend/tests/integration_planner.rs`: `toolbar_icon_ships_beside_the_copy_and_not_in_the_bundle`, `sheet_tabs_default_and_clone_sit_inside_the_right_margin`. `tests/view.test.js`: "JP-017: the attached sheet panel hides from More instead of a header ×" and "two Peek panes close only the focused copy; otherwise the pane target is ambiguous".
 
 ### JP-018 — Personal layout attachment and repair
 
 `--attach` prepares separately named layout/toolbar copies and preserves shipped layouts, keys and personal edits. It reuses an
 existing Peek block's ID and width, and refuses duplicate IDs, conflicting files and unsupported structures; an anchor profile
-is chosen only by exact single matches. On a stock sheet with the Files/Changes stack, a new `jira-peek` column follows `panel` inside `sheet`. Its single `jira-peek-view` block is bare. Only background, corners and padding follow the panel's pane-gap options. The original stack remains independent. Diagnosis is read-only and separates
+is chosen only by exact single matches. On a stock sheet with the Files/Changes stack, a new `jira-peek` column follows `panel` inside `sheet`. Its single `jira-peek-view` block is bare. Only background, corners and padding follow the panel's pane-gap options. Like Files and Changes, neither node has a focus border, because the host squares a rounded container around one. The original stack remains independent. Diagnosis is read-only and separates
 validated bundle, prepared files, active selection and visible rendering. A generated personal copy with preserved edits is not
 broken. Offline repair changes personal integration files and prints a layout to select; it never switches the active layout.
 A generated personal toolbar copy that is byte-identical to an earlier generator's output
 (`LEGACY_TOGGLES` in `integration.rs`, built from the current stock toolbar; the first entry is the
 0.21.0 `ui_font_size` toggle, the second the 0.22.0 toggle whose icon path was `mods/jira-peek/icons/peek.svg`) is ours: attach, update and repair replace it atomically (mode kept) and print `Updated`; diagnosis reports
-"older generated integration files". The same exact-match upgrade applies to earlier generated layouts from before the focus border or from beside the sheet.
+"older generated integration files". The same exact-match upgrade applies to earlier generated layouts from before the focus border, from beside the sheet or from 0.24.0, whose sheet view had a focus border.
 The generated copy also holds `peek.svg`: a missing one is created, an identical one is kept and a differing one is a preserved conflict like any other generated file; a stock toolbar that already has its own `peek.svg` is unsupported (manual integration). If the stock toolbar changed since the copy was made, or the copy has any other edit,
 nothing matches and it stays a conflict. Rust `manage integration repair` preserves every such conflicting file, changes nothing and returns
 `personal_integration_detected`. The manual guide ships at `mods/jira-peek/docs/PANEL-INTEGRATION.md` with an online fallback.
@@ -663,7 +663,7 @@ Pinned by `tests/markdown.test.js`: "issueAsMarkdown follows the configured sect
 The promoted title, Body values, open Details values and comment bodies render as native selectable text. Labels, header-strip
 values, freshness, issue rows, Help/Options/forms and collapsed or Hidden content stay plain. A pointer selection is independent of
 the logical issue selection; starting it pauses Follow and never changes source or issue. Reader shortcuts, Escape/back, the footer
-hint stay active during selection, and Tab adds no text-block stops. The reader ring appears on keyboard navigation.
+hint stay active during selection, and Tab adds no text-block stops. Outside the sheet, the reader ring appears on keyboard navigation.
 Cmd/Ctrl+C copies the visible selection through the host. Selecting text alone shows no alert or bottom action. The explicit menu actions add no bottom alert; each adds one compact footer cue. A right-click in the same selected text block opens a small menu beside the pointer with **Copy** (the plain selection) and **Copy as quote** (a `> ...` Markdown blockquote followed by `(KEY)`); both use the text snapshotted when the menu opened, because the press clears the native selection. A press outside or Escape dismisses it without copying, and nothing reads the clipboard. Both actions target the current issue's text only, never Card or Guard, and a rejected action reports the changed issue rather than copying (JP-012). Selection copy stays separate from Y, Shift+Y and Copy as Markdown.
 
 Reader text is escaped into a plain-text HTML document; issue content never becomes Markdown, links, images or markup. A projected heading (its text over the `────────` rule) draws as one plain line directly above its section, without the rule or blank line; a standalone divider stays literal. It lays out as proportional prose and never `<pre>`, because herdr-app 0.1.19+ draws `<pre>` as a grey monospace block. A native Cmd+C copies the `&nbsp;` used for indentation as U+00A0 and the host cannot normalize it, so `&nbsp;` is limited to indentation and multi-space runs. State identity is scoped to connection epoch, source, issue and field, so a new issue never reuses another issue's parsed text. Cross-field, keyboard-caret and screen-reader selection are not promised.

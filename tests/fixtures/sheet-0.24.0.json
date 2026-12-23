@@ -1,0 +1,160 @@
+{
+  "children": [
+    {
+      "content": {
+        "mod": "fictional-side"
+      },
+      "id": "sidebar",
+      "type": "block"
+    },
+    {
+      "children": [
+        {
+          "content": {
+            "mod": "main-tabs-jira-peek"
+          },
+          "id": "tabs",
+          "size": {
+            "px": 46
+          },
+          "type": "block"
+        },
+        {
+          "children": [
+            {
+              "hidden": true,
+              "id": "sheet-left-margin",
+              "size": {
+                "px": 8
+              },
+              "type": "row"
+            },
+            {
+              "children": [
+                {
+                  "id": "main",
+                  "type": "block"
+                },
+                {
+                  "children": [
+                    {
+                      "active": "files",
+                      "children": [
+                        {
+                          "id": "files",
+                          "type": "block"
+                        },
+                        {
+                          "id": "changes",
+                          "type": "block"
+                        }
+                      ],
+                      "id": "panel-body",
+                      "type": "stack"
+                    }
+                  ],
+                  "hidden": true,
+                  "id": "panel",
+                  "type": "column"
+                },
+                {
+                  "id": "jira-peek",
+                  "type": "column",
+                  "size": {
+                    "px": 360
+                  },
+                  "min": 300,
+                  "max": 640,
+                  "padding": [
+                    1,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "id": "jira-peek-view",
+                      "type": "block",
+                      "focus": {
+                        "border": {
+                          "width": 1,
+                          "color": "accent"
+                        }
+                      },
+                      "content": {
+                        "mod": "jira-peek",
+                        "props": {
+                          "bare": true
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "id": "sheet",
+              "type": "row"
+            },
+            {
+              "id": "sheet-right-margin",
+              "size": {
+                "px": 8
+              },
+              "type": "row"
+            }
+          ],
+          "id": "work-body",
+          "type": "row"
+        }
+      ],
+      "id": "work",
+      "type": "column"
+    }
+  ],
+  "id": "root",
+  "options": {
+    "gap": {
+      "choices": [
+        {
+          "label": "Off",
+          "value": "off"
+        }
+      ],
+      "default": "off",
+      "kind": "choice"
+    },
+    "pane_gaps": {
+      "set": {
+        "8": {
+          "panel": {
+            "background": "background",
+            "corners": {
+              "radii": [
+                11,
+                11,
+                11,
+                11
+              ]
+            },
+            "hidden": true,
+            "padding": 0,
+            "size": {
+              "px": 450
+            }
+          },
+          "jira-peek": {
+            "background": "background",
+            "corners": {
+              "radii": [
+                11,
+                11,
+                11,
+                11
+              ]
+            },
+            "padding": 0
+          }
+        }
+      }
+    }
+  },
+  "title": "Fictional sheet",
+  "type": "row"
+}

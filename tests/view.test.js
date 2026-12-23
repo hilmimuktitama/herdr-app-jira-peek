@@ -3684,6 +3684,47 @@ test("Hide targets the attached layout block and retains reading state", () => {
   assert.deepEqual(h.host.layout.children[0].size, { px: 360 });
 });
 
+test("JP-017: the attached sheet panel hides from More instead of a header ×", () => {
+  const h = harness(true);
+  Object.assign(h.view, { width: 360, height: 800 });
+  h.host.props = { demo: true, bare: true };
+  h.host.layout.children.push({ id: "fixture-main", content: { tab: "active" } });
+  assert.equal(h.render().has("hide"), false, "host sheet panels have no ×");
+  click(h, "more");
+  const ids = h.view.headerMenuItems().map(item => item.id);
+  assert.deepEqual(ids.slice(-2), ["menu-options", "menu-hide"]);
+  const item = h.render().get("menu-hide");
+  assert.deepEqual(item.properties.accessibility_label, ["Hide Jira Peek"]);
+  assert.equal(item.properties.disabled[0], false);
+  h.view.moveHeaderMenu(-1, h.cx);
+  h.view.actionFocus["menu-options"].focus();
+  h.view.moveHeaderMenu(1, h.cx);
+  assert.equal(h.view.actionFocus["menu-hide"].is_focused(), true, "arrows reach Hide");
+  item.events.on_click({}, h.cx);
+  assert.deepEqual(h.host.runs.at(-1), { name: "layout.hide", args: { id: "fixture-peek" } });
+  assert.equal(h.view.headerMenuOpen, false);
+
+  // A Card has the × again, so the menu that listed Hide closes.
+  click(h, "more");
+  h.render().get("jira-peek").events.on_size_change({ width: 360, height: 280 }, h.cx);
+  assert.equal(h.view.presentation, "card");
+  assert.equal(h.view.headerMenuOpen, false);
+  assert.equal(h.render().has("hide"), true);
+
+  // Without a connection More is off: × stays, but never flashes while loading.
+  Object.assign(h.view, { width: 360, height: 800 });
+  h.view.model.config = null;
+  h.view.loading = true;
+  assert.equal(h.render().has("hide"), false);
+  h.view.loading = false;
+  assert.equal(h.render().has("hide"), true);
+
+  // Outside the sheet × stays and More does not repeat it.
+  const standard = harness(true);
+  assert.equal(standard.render().has("hide"), true);
+  assert.equal(standard.view.headerMenuItems().some(entry => entry.id === "menu-hide"), false);
+});
+
 test("closing an overlay leaves an attached Jira Peek panel alone", () => {
   const h = harness();
   h.host.props.overlay = "fixture-overlay";
@@ -11393,13 +11434,22 @@ test("JP-045: bare sheet aligns list and reader to its gutter and keeps keyboard
   assert.equal(nodes.get("jira-reader-title").properties.px[0], 14, "bare reader title sits on the gutter");
   assert.deepEqual(nodes.get("jira-selected-result").properties.bg, ["#43464a"],
     "the selected row uses the host selected fill");
-  assert.ok(nodes.get("jira-list-focus-ring"), "keyboard focus still paints the internal list ring");
-  for (const id of ["more", "hide"]) assert.deepEqual(nodes.get(id).properties.size, [32], `${id} keeps its 32px target`);
+  assert.equal(nodes.get("jira-list-focus-ring"), undefined, "a sheet panel paints no list ring that could blink");
+  assert.equal(h.view.regionChromeVisible(), true, "keyboard hints stay available without the ring");
+  assert.deepEqual(nodes.get("more").properties.size, [32], "more keeps its 32px target");
   const caption = childText(nodes.get("jira-focus-caption")).join(" ");
   assert.match(caption, /^↑↓ (Select|Preview) · ↵ Read$/);
   h.view.width = 300;
   assert.equal(h.render().get("jira-peek-title").properties.px[0], 14,
     "a narrow bare block keeps the stock sheet gutter instead of the dock's 12px inset");
+
+  h.view.issuesExpanded = false;
+  h.view.readerHandle.focus();
+  const readerId = `reader-${h.view.epoch}-${h.view.model.source}-${h.view.model.current.selected}`;
+  for (const pulse of [h.view.now() + 1500, 0]) {
+    h.view.focusPulseUntil = pulse;
+    assert.deepEqual(h.render().get(readerId).properties.border_color, ["#00000000"], "the reader edge never blinks");
+  }
 
   // A standard block keeps its semibold title, wider gutter and arrow cue.
   const standard = harness(true);

@@ -558,8 +558,7 @@ SLATE_THEME = {
 
 
 # The two hero images show the stock host sheet, not a docked fixture panel.
-# Gaps off is the stock default. With gaps on, the host rounds the other sheet
-# cards but paints the Peek column square.
+# Gaps off is the stock default.
 GALLERY_GAP = "off"
 GALLERY_SHEET = (
     ("gallery-graphite", "graphite", ROOT / "preview.png"),

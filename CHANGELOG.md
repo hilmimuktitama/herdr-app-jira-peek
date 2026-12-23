@@ -2,8 +2,21 @@
 
 ## Unreleased
 
+## 0.24.1 experimental — 2026-12-23
+
 - Update the preview and light screenshots to show Jira Peek in Herdr’s sheet
   beside the terminal and Files.
+- Keep Herdr’s rounded corners while Jira Peek is open, with pane gaps on or off.
+  Like Files and Changes, the attached panel no longer has a focus border, which
+  made Herdr square the corners. Run repair to upgrade an unedited 0.24.0 layout.
+- Stop the accent ring that blinked around the list and reader during keyboard
+  navigation in the attached panel. The selected row and footer hints remain.
+- Remove the × from the panel attached in Herdr’s sheet, to match Files and
+  Changes. Hide it with the **Jira Peek** toolbar button or the new
+  **Hide Jira Peek** item in the `...` menu. Other placements keep ×.
+- Update `serde_json` and `url` to versions that fix published advisories. Peek
+  does not enable `serde_json`’s `raw_value` feature or use bool map keys, and
+  calls `Url::origin()` only on the user’s configured Jira address.
 
 ## 0.24.0 experimental — 2026-12-13
 

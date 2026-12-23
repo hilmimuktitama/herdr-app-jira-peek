@@ -1489,7 +1489,11 @@ fn panel_target<'a>(layout: &'a Json, path: &[usize]) -> &'a Json {
 
 /// Only the stock sheet has a shared surface and a separate Files/Changes stack.
 /// Leave custom rows and existing user panels in their original positions.
-fn embed_in_sheet(layout: &mut Json, panel_path: &[usize]) -> Result<bool> {
+///
+/// Like Files and Changes, the view has no focus border: Herdr squares every
+/// rounded container around a visible one, with pane gaps on or off.
+/// `focus_border` reproduces the 0.24.0 output so repair can recognize it.
+fn embed_in_sheet(layout: &mut Json, panel_path: &[usize], focus_border: bool) -> Result<bool> {
     if layout_entries(layout)?.iter().any(|path| {
         node_at(layout, path).get("id").and_then(Json::string) == Some("jira-peek-view")
     }) {
@@ -1535,7 +1539,11 @@ fn embed_in_sheet(layout: &mut Json, panel_path: &[usize]) -> Result<bool> {
     // Herdr permits corners only on containers. Keep the public toggle ID on
     // the column so closing the mod also removes the gap and resize handle.
     children.remove(index);
-    panes.push(parse_json(br#"{"id":"jira-peek","type":"column","size":{"px":360},"min":300,"max":640,"padding":[1,0],"children":[{"id":"jira-peek-view","type":"block","focus":{"border":{"width":1,"color":"accent"}},"content":{"mod":"jira-peek","props":{"bare":true}}}]}"#)?);
+    panes.push(parse_json(if focus_border {
+        br#"{"id":"jira-peek","type":"column","size":{"px":360},"min":300,"max":640,"padding":[1,0],"children":[{"id":"jira-peek-view","type":"block","focus":{"border":{"width":1,"color":"accent"}},"content":{"mod":"jira-peek","props":{"bare":true}}}]}"#
+    } else {
+        br#"{"id":"jira-peek","type":"column","size":{"px":360},"min":300,"max":640,"padding":[1,0],"children":[{"id":"jira-peek-view","type":"block","content":{"mod":"jira-peek","props":{"bare":true}}}]}"#
+    })?);
     children[index - 1].set("children", Json::Array(panes))?;
     body.set("children", Json::Array(children))?;
 
@@ -1791,8 +1799,11 @@ pub fn plan_attachment(
         body.set("children", Json::Array(children))?;
         let mut layouts = vec![json_bytes(&previous, true)];
         let beside_sheet = json_bytes(&source.layout, true);
-        if embed_in_sheet(&mut source.layout, &panel_path)? {
+        let mut bordered = source.layout.clone();
+        if embed_in_sheet(&mut source.layout, &panel_path, false)? {
             layouts.push(beside_sheet);
+            embed_in_sheet(&mut bordered, &panel_path, true)?;
+            layouts.push(json_bytes(&bordered, true));
         }
         legacy.insert(layout_path.clone(), layouts);
     }

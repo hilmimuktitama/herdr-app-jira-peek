@@ -13,7 +13,7 @@ closed for now. See the [project policy](CONTRIBUTING.md) and [security policy](
 ## What you see
 
 A right panel with Issues, an icon button for Following/Paused, a More actions menu
-(Clear list and Options) and a close control. The
+(Clear list, Options and, in the sheet, Hide Jira Peek) and a close control elsewhere. The
 current issue's key, status, title, fetch time and actions lead the reader.
 Descriptions are directly readable; Details and Comments reveal more content.
 Open in Jira, copy and refresh remain accessible above the scrolling body.

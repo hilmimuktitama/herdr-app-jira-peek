@@ -73,8 +73,8 @@ Credentials live in private files, **not an encrypted keychain**, under
 
 ## Show the panel
 
-**×** hides Peek; the **Jira Peek** toolbar button reopens it with selection,
-filter, paused state and width intact. Missing button: [repair](docs/MAINTENANCE.md#repair-the-toolbar)
+The **Jira Peek** toolbar button hides and reopens Peek with selection, filter,
+paused state and width intact. **Hide Jira Peek** is also in the `...` menu. Missing button: [repair](docs/MAINTENANCE.md#repair-the-toolbar)
 or [manual integration](docs/PANEL-INTEGRATION.md#manual-integration).
 
 ## Use it

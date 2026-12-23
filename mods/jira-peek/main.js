@@ -288,7 +288,7 @@ export default class JiraPeek extends View {
       "source-terminal", "source-mine", "source-text", "discovery-submit", "discovery-cancel", "discovery-more", "discovery-retry", "clear-search",
       "pin", "follow", "unseen", "reader-focus", "more", "scan", "history", "live-refresh",
       "quick-pin", "pinned-return", "whats-new",
-      "connection", "clear-cache", "clear-list", "menu-options", "choose-config", "reconnect", "refresh", "retry-refresh", "open",
+      "connection", "clear-cache", "clear-list", "menu-options", "menu-hide", "choose-config", "reconnect", "refresh", "retry-refresh", "open",
       "copy-key", "copy-link", "copy-branch", "copy-issue", "quick-copy-key", "quick-copy-link", "quick-refresh", "clear-filter", "results-clear-filter", "comments-toggle", "comments-retry", "details-toggle", "dismiss-note", "undo-filter-clear", "alert-message", "empty-scan", "dismiss-lookup", "setup-open", "setup-back", "setup-save",
       "setup-token-link", "setup-scoped", "setup-retry", "settings-back", "settings-choose", "settings-reconnect",
       "help", "shortcuts", "help-back", "help-token-link", "options-back", "hide", "fields", "fields-back", "fields-apply", "fields-reset", "fields-empty", "fields-add", "fields-path", "fields-linked", "linked-toggle", "linked-more",
@@ -530,14 +530,16 @@ export default class JiraPeek extends View {
   }
 
   // Paint internal section accent rings for keyboard navigation (:focus-visible),
-  // never as a temporary flash on pointer clicks.
+  // never as a temporary flash on pointer clicks. A bare sheet panel paints none,
+  // like Files and Changes: the host reports no focus loss there, so a timed
+  // ring would blink on and off with each key.
   regionRingVisible() {
-    return !this.pointerFocus && this.regionChromeVisible();
+    return !this.pointerFocus && !this.isBareSurface() && this.regionChromeVisible();
   }
 
   regionChromeVisible() {
     if (this.regionRingPersistent()) return this.hostFocusVisible();
-    // The host border marks the block. Local input modality marks its section.
+    // Sheet panels have no host border. Local input modality marks the section.
     // Some hosts report the terminal during block entry. A loss is reliable
     // after the host has reported that Peek held focus.
     if (this.pointerFocus) return !this.hostOwnedFocus || this.hostFocusVisible();
@@ -838,6 +840,11 @@ export default class JiraPeek extends View {
     if (target === "block") return this.blockHideSafe();
     return false;
   }
+
+  // Host sheet panels have no ×: the toolbar toggle closes them. The attached
+  // panel follows that and keeps Hide in More. Without a connection More is
+  // off, so × stays; a loading connection must not flash it.
+  hidesFromMenu() { return this.isBareSurface() && !!(this.model.config || this.loading); }
 
   hide(cx) {
     const overlay = props()?.overlay;
@@ -2372,6 +2379,7 @@ export default class JiraPeek extends View {
     }
     if (this.clearListScope()) items.push({ id: "clear-list", enabled: this.canClearList() });
     items.push({ id: "menu-options", enabled: true });
+    if (this.hidesFromMenu()) items.push({ id: "menu-hide", enabled: this.canClosePanel() });
     return items;
   }
 
@@ -4972,7 +4980,7 @@ export default class JiraPeek extends View {
           label: this.helpTopic ? "Close Jira Peek help" : "Open Jira Peek help",
           help: "Help (?)", disabled: !!this.setup?.busy || !!this.fieldEditor?.busy,
         })))
-        .when(!nested && !this.helpTopic, el => el.child(this.button("hide", "×", cx => this.hide(cx), t, {
+        .when(!nested && !this.helpTopic && !this.hidesFromMenu(), el => el.child(this.button("hide", "×", cx => this.hide(cx), t, {
           icon: "close", iconOnly: true,
           label: this.linkPreview ? "Close issue preview" : "Hide Jira Peek",
           help: this.linkPreview ? "Close issue preview (Esc)" : "Hide Jira Peek",
@@ -5299,7 +5307,7 @@ export default class JiraPeek extends View {
         this.layoutZoom = scale;
         if (width !== this.width || height !== this.height || zoomChanged) {
           // Chosen chrome and responsive items depend on the old geometry.
-          const wasCompact = this.compactChrome;
+          const wasCompact = this.compactChrome, hidFromMenu = this.hidesFromMenu();
           // An item of a menu the new presentation unmounts must not keep
           // focus; nothing is restored unless that item owned it.
           const rowItemFocus = !!this.rowContextMenu &&
@@ -5310,7 +5318,8 @@ export default class JiraPeek extends View {
           // or crosses into Guard unmounts the menu's compact items. Close the
           // retained menu, then land focus on a control the new presentation
           // still paints. Guard hides More, so root holds focus there.
-          if (this.headerMenuOpen && (this.compactChrome !== wasCompact || this.presentation === "guard")) {
+          if (this.headerMenuOpen && (this.compactChrome !== wasCompact || this.hidesFromMenu() !== hidFromMenu ||
+              this.presentation === "guard")) {
             this.closeHeaderMenu(cx, false);
             if (this.presentation === "guard") this.rootFocus.focus();
             else this.actionFocus.more?.focus();
@@ -5575,7 +5584,9 @@ export default class JiraPeek extends View {
               label: "Clear list for this terminal", help: "Clear this terminal’s list, filter and pin" })))
             .child(this.button("menu-options", "Options", cx => {
               this.headerMenuOpen = false; this.openOptions(cx);
-            }, t, { row: true, icon: "options", label: "Open Options", help: "Open Options" }))))))
+            }, t, { row: true, icon: "options", label: "Open Options", help: "Open Options" }))
+            .when(this.hidesFromMenu(), el => el.child(this.button("menu-hide", "Hide Jira Peek", cx => this.hide(cx), t,
+              { row: true, icon: "close", disabled: !this.canClosePanel(), label: "Hide Jira Peek", help: "Hide Jira Peek" })))))))
       .when(!!this.rowContextMenu && !auxiliary && this.presentation !== "guard" && this.presentation !== "card",
         el => el.child(this.renderRowContextMenu(t)))
       .when(!!this.readerSelectionMenu && !auxiliary && this.presentation !== "guard" && this.presentation !== "card",
