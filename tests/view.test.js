@@ -39,11 +39,22 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
       if (options.motionApi === false && (property === "spin" || property === "loop")) return undefined;
       if (options.trackScrollApi === false && property === "track_scroll") return undefined;
       if (options.selectionChangeApi === false && property === "on_selection_change") return undefined;
+      // Newer host APIs stay absent unless a test asks, so the fallbacks keep their coverage.
+      if (property === "on_window_mouse_move" && ![true, "move"].includes(options.windowMouseApi)) return undefined;
+      if (property === "on_window_mouse_up" && ![true, "up"].includes(options.windowMouseApi)) return undefined;
+      if (property === "on_item_secondary_click" && !options.secondaryClickApi) return undefined;
       return (...args) => {
         assert.equal(state.owned, false, "finish native elements before attaching them to a parent");
         if (property === "id") { state.nativeId = args[0]; elements.set(args[0], node); }
         else if (property === "when" && args[0]) args[1](node);
         else if (property === "child") { const child = args[0]?.renderView ? args[0].renderView() : args[0]; own(child); state.childNodes.push(child); }
+        else if (property === "map") {
+          // `events.on_mouse_down` keeps naming the handler registered before the branch.
+          const press = state.events.on_mouse_down;
+          const mapped = args[0](node);
+          if (press) state.events.on_mouse_down = press;
+          return mapped;
+        }
         else if (property === "header" || property === "panel") { own(args[0]); state.childNodes.push(args[0]); state.properties[property] = args; }
         else if (property === "children") { args[0].forEach(own); state.childNodes.push(...args[0]); }
         else if (property.startsWith("on_")) {
@@ -52,7 +63,8 @@ function harness(focusableHost = false, cacheRetained = false, options = {}) {
             if (options.backButtonApi === false && args[0] === "back") throw new Error("unknown mouse button");
             state.mouseDown[args[0]] = args[1];
           }
-          state.events[property] = ["on_mouse_down", "on_mouse_up"].includes(property) ? args[1] : args[0];
+          if (property === "on_window_mouse_up") state.windowUpButton = args[0];
+          state.events[property] = ["on_mouse_down", "on_mouse_up", "on_window_mouse_up"].includes(property) ? args[1] : args[0];
         }
         else state.properties[property] = args;
         return node;
@@ -10456,7 +10468,7 @@ test("a real resize or zoom change dismisses the selection menu in Stack and Spl
   nodes.get("jira-peek").events.on_size_change({ width: 420, height: 420 }, h.cx);
   assert.equal(h.view.presentation, "stack");
   assert.equal(h.view.readerSelectionMenu, null, "the card is clamped to geometry that no longer exists");
-  assert.equal(h.view.selectionMenuOriginPending, null);
+  assert.equal(h.view.menuOriginPending, null);
   assert.equal(h.view.actionFocus["selection-copy"].is_focused(), false);
   assert.equal(h.view.readerHandle.is_focused(), true, "the reader that owned the menu takes focus back");
   assert.equal(h.render().has("jira-selection-menu"), false);
@@ -11720,4 +11732,296 @@ test("JP-047: a row-menu copy confirms its own row and never borrows another sel
   assert.equal(nodes.has("jira-peek-cue"), false, "a failure never becomes a quiet cue");
   assert.equal(nodes.get("jira-peek-toast").properties.role[0], "alert");
   assert.equal(h.view.model.current.selected, selected, "no copy path changes selection");
+});
+
+function resizeHarness(windowMouseApi = true) {
+  const h = harness(false, false, { windowMouseApi });
+  h.view.model.merge(Array.from({length: 12}, (_, i) => `DEMO-${3000+i}`));
+  h.view.height = 400; h.host.settings.zoom = 1.5; h.view.search(h.cx);
+  const root = () => h.render().get("jira-peek");
+  const zoomed = height => 200 + 1.5 * (height - h.view.listResize.start);
+  return { h, root,
+    rows: count => count * h.view.issueRowHeight + 2,
+    press: () => h.render().get("jira-list-resize").events.on_mouse_down({position:{x:200,y:200}}, h.cx),
+    at: (height, pressed_button = "left") => ({ position: {x:-500, y:zoomed(height)}, pressed_button }),
+  };
+}
+
+function assertNoWindowHandlers(node) {
+  assert.equal(node.events.on_window_mouse_move, undefined);
+  assert.equal(node.events.on_window_mouse_up, undefined);
+}
+
+test("JP-010: a window-tracked list resize continues past the panel edge and ends on a window release", () => {
+  const { h, root, rows, press, at } = resizeHarness();
+  assertNoWindowHandlers(root());
+  press();
+  let node = root();
+  assert.equal(node.windowUpButton, "left");
+  assert.equal(node.events.on_hover, undefined, "leaving the panel does not finish the drag");
+  assert.equal(node.events.on_mouse_up, undefined);
+  node.events.on_window_mouse_move(at(9000), h.cx);
+  assert.equal(h.render().get("jira-compact-results").properties.h[0], rows(4));
+  root().events.on_window_mouse_move(at(-9000), h.cx);
+  assert.equal(h.render().get("jira-compact-results").properties.h[0], rows(1));
+  root().events.on_window_mouse_move(at(rows(3) + 2.25), h.cx);
+  assert.equal(h.view.listResize.height, rows(3) + 2.25, "movement is divided by the zoom");
+
+  // The panel's own move handler only measures the origin on this path.
+  root().events.on_mouse_move({ position: {x:300,y:900}, local_position: {x:10,y:20} }, h.cx);
+  assert.equal(h.view.listResize.height, rows(3) + 2.25);
+  assert.deepEqual([h.view.panelOrigin.x, h.view.panelOrigin.y], [290, 880]);
+
+  node = root();
+  node.events.on_window_mouse_up({}, h.cx);
+  assert.equal(h.view.listResize, null);
+  assert.equal(h.view.listHeightPx, rows(3) + 2.25);
+  node.events.on_window_mouse_move({ position: {x:0,y:9000}, pressed_button: "left" }, h.cx);
+  assert.equal(h.view.listHeightPx, rows(3) + 2.25);
+  assertNoWindowHandlers(root());
+
+  // A wobble below the drag threshold keeps the choice.
+  press();
+  root().events.on_window_mouse_move({ position: {x:200,y:200 + 1.5 * 5}, pressed_button: "left" }, h.cx);
+  root().events.on_window_mouse_up({}, h.cx);
+  assert.equal(h.view.listHeightPx, rows(3) + 2.25);
+});
+
+test("JP-010: a release outside the window keeps the last dragged height on the next move", () => {
+  for (const released of [undefined, "right"]) {
+    const { h, root, rows, press, at } = resizeHarness();
+    press();
+    root().events.on_window_mouse_move(at(rows(3)), h.cx);
+    const reentry = { ...at(rows(1)), pressed_button: released, local_position: {x:1,y:1} };
+    const node = root();
+    // The host delivers the same re-entry move to both listeners.
+    node.events.on_mouse_move(reentry, h.cx);
+    node.events.on_window_mouse_move(reentry, h.cx);
+    assert.equal(h.view.listResize, null, `${released} ends the drag`);
+    assert.equal(h.view.listHeightPx, rows(3));
+    node.events.on_window_mouse_move({ position: {x:200,y:9000}, pressed_button: "left" }, h.cx);
+    root().events.on_mouse_move({ position: {x:200,y:9000}, local_position: {x:1,y:1} }, h.cx);
+    assert.equal(h.view.listHeightPx, rows(3));
+    assertNoWindowHandlers(root());
+  }
+});
+
+test("JP-010: hosts without both window mouse events keep the panel-bound resize", () => {
+  for (const api of [false, "move", "up"]) {
+    const { h, root, rows, press } = resizeHarness(api);
+    press();
+    assertNoWindowHandlers(root());
+    root().events.on_mouse_move({ position: {x:200,y:9000} }, h.cx);
+    assert.equal(h.view.listResize.height, rows(4), `${api}: the root move drags`);
+    root().events.on_hover(false, h.cx);
+    assert.equal(h.view.listResize, null, `${api}: leaving the panel finishes`);
+    assert.equal(h.view.listHeightPx, rows(4));
+    press();
+    root().events.on_mouse_up({}, h.cx);
+    assert.equal(h.view.listResize, null, `${api}: a release inside finishes`);
+  }
+});
+
+function secondaryHarness(options = { secondaryClickApi: true }) {
+  const h = harness(false, false, options);
+  h.view.demo = false; h.view.pump = () => {}; h.view.model.pinned = true;
+  h.view.model.merge(Array.from({length: 12}, (_, i) => `DEMO-${3000+i}`));
+  h.view.search(h.cx); h.view.input.edit("DEMO-30");
+  const press = (handler, key, position = {x:40,y:120}) => {
+    let stopped = false;
+    handler(key, { position }, { ...h.cx, stop_propagation() { stopped = true; } });
+    return stopped;
+  };
+  return { h, press };
+}
+
+test("JP-012: a right press on a virtual row opens the menu for the row the host names", () => {
+  const { h, press } = secondaryHarness();
+  const pinned = h.view.model.rows()[3];
+  h.view.select(pinned, h.cx, false, false); h.view.toggleIssuePin(h.cx);
+  h.view.model.current.follow = true;
+  h.view.model.current.unseen.add("DEMO-3009");
+  h.host.virtualStart = 5; h.host.virtualCount = 3;
+  const nodes = h.render(), list = nodes.get("jira-issue-options");
+  assert.equal(h.view.model.rows()[0], pinned);
+  const expected = h.view.model.rows()[7];
+  const { selected, query, follow } = h.view.model.current, unseen = [...h.view.model.current.unseen];
+  assert.equal(nodes.get("jira-issue-scroll-viewport").mouseDown.right, undefined, "no scroll-offset fallback");
+  assert.equal(press(list.events.on_item_secondary_click, list.itemKeys[6]), false, "the root still has to place the menu");
+  assert.equal(h.view.rowContextMenu.key, expected);
+  assert.deepEqual([h.view.model.current.selected, h.view.model.current.query, h.view.model.current.follow,
+    [...h.view.model.current.unseen]], [selected, query, follow, unseen]);
+  assert.ok(childText(h.render().get("jira-row-context-menu")).includes(expected));
+});
+
+test("JP-012: a stale or unknown virtual row press does nothing and keeps propagating", () => {
+  const stale = (name, change) => {
+    const { h, press } = secondaryHarness();
+    h.view.model.browse();
+    const list = h.render().get("jira-issue-options");
+    const handler = list.events.on_item_secondary_click, id = list.itemKeys[1];
+    const changed = change(h) || id;
+    const sentinel = h.view.rowContextMenu = { sentinel: name };
+    h.view.headerMenuOpen = true;
+    assert.equal(press(handler, changed), false, `${name} does not stop propagation`);
+    assert.equal(h.view.rowContextMenu, sentinel, name);
+    assert.equal(h.view.headerMenuOpen, true, name);
+  };
+  stale("unknown id", () => "following/unknown");
+  stale("expired slot", h => {
+    const slot = h.view.model.resultSlots()[1];
+    slot.key = null;
+  });
+  stale("selection", h => { h.view.select(h.view.model.rows()[5], h.cx, false, false); });
+  stale("source", h => { h.view.model.useSource("fictional-other"); h.view.model.follow(); });
+  stale("auxiliary screen", h => { h.view.openOptions(h.cx); });
+});
+
+test("JP-012: without the row press API the viewport finds the row from the scroll offset", () => {
+  const { h } = secondaryHarness({});
+  h.host.settings.zoom = 1.5;
+  const rowHeight = h.view.issueRowHeight;
+  h.view.listScroll = { offset: () => ({ y: rowHeight * 3 }), scroll_to_item() {} };
+  const nodes = h.render();
+  assert.equal(nodes.get("jira-issue-options").events.on_item_secondary_click, undefined);
+  const selected = h.view.model.current.selected;
+  nodes.get("jira-issue-scroll-viewport").mouseDown.right(
+    { position: {x:40,y:100 + 1.5 * rowHeight * 1.5}, bounds: {x:0,y:100} }, h.cx);
+  assert.equal(h.view.rowContextMenu.key, h.view.model.rows()[4]);
+  assert.equal(h.view.model.current.selected, selected);
+});
+
+test("JP-012: an outside press closes a menu opened from a virtual row", () => {
+  const { h, press } = secondaryHarness({ secondaryClickApi: true, windowMouseApi: true });
+  const list = h.render().get("jira-issue-options");
+  press(list.events.on_item_secondary_click, list.itemKeys[1]);
+  assert.ok(h.view.rowContextMenu);
+  const root = h.render().get("jira-peek");
+  assertNoWindowHandlers(root);
+  root.events.on_mouse_down_out({}, h.cx);
+  assert.equal(h.view.rowContextMenu, null);
+});
+
+test("JP-012: the row menu opens at the pointer in a docked, zoomed panel", () => {
+  for (const zoom of [1, 1.5]) {
+    const { h, press } = secondaryHarness();
+    h.host.settings.zoom = zoom; h.view.width = 420; h.view.height = 700;
+    const nodes = h.render(), list = nodes.get("jira-issue-options"), root = nodes.get("jira-peek");
+    // An origin measured before the pane moved must not decide the position.
+    h.view.trackPanelOrigin({ position: {x:50,y:50}, local_position: {x:0,y:0} });
+    const local = { x: 60 * zoom, y: 250 * zoom }, position = { x: 900 + local.x, y: 46 + local.y };
+    press(list.events.on_item_secondary_click, list.itemKeys[1], position);
+    h.cx.stopped = false;
+    root.mouseDown.right({ position, local_position: local }, h.cx);
+    assert.equal(h.cx.stopped, true, "the root consumes the press");
+    assert.deepEqual([h.view.rowContextMenu.x, h.view.rowContextMenu.y], [60, 250]);
+    const place = h.render().get("jira-row-context-position");
+    assert.deepEqual([place.properties.left, place.properties.top], [[60], [250]]);
+    // A later press that opened nothing leaves the root handler idle.
+    h.cx.stopped = false;
+    root.mouseDown.right({ position, local_position: local }, h.cx);
+    assert.equal(h.cx.stopped, false);
+  }
+});
+
+test("JP-012: each right press moves the row menu without a dismissing press between", () => {
+  const { h, press } = secondaryHarness();
+  h.view.model.browse();
+  const { selected, query, follow } = h.view.model.current;
+  let nodes = h.render();
+  const rightPress = (index, y) => {
+    const list = nodes.get("jira-issue-options"), local = { x: 40, y }, position = { x: 940, y: y + 46 };
+    const backdrop = nodes.has("jira-row-context-menu") && nodes.get("jira-row-context-backdrop");
+    h.cx.stopped = false;
+    if (backdrop) backdrop.mouseDown.right({ position }, h.cx);
+    assert.equal(h.cx.stopped, false, "the backdrop lets the press reach the row");
+    press(list.events.on_item_secondary_click, list.itemKeys[index], position);
+    nodes.get("jira-peek").mouseDown.right({ position, local_position: local }, h.cx);
+    nodes = h.render();
+    assert.equal(h.view.rowContextMenu.key, h.view.model.rows()[index]);
+    assert.equal(h.view.rowContextMenu.y, y);
+    assert.ok(nodes.has("jira-row-context-menu"));
+  };
+  rightPress(1, 200); rightPress(2, 230); rightPress(2, 240); rightPress(0, 180);
+  const current = h.view.model.current;
+  assert.deepEqual([current.selected, current.query, current.follow], [selected, query, follow]);
+  // Outside every row the press only dismisses.
+  nodes.get("jira-row-context-backdrop").mouseDown.right({}, h.cx);
+  nodes.get("jira-peek").mouseDown.right({ position: {x:940,y:600}, local_position: {x:40,y:554} }, h.cx);
+  assert.equal(h.view.rowContextMenu, null);
+});
+
+test("JP-012: an inner row handler and its list open one menu for one press", () => {
+  const { h, press } = secondaryHarness();
+  const list = h.render().get("jira-issue-options"), context = h.view.issueContext(), inner = h.view.model.rows()[1];
+  h.view.openPressedRowMenu(inner, context, { position: {x:40,y:200} }, h.cx);
+  const menu = h.view.rowContextMenu;
+  press(list.events.on_item_secondary_click, list.itemKeys[2]);
+  assert.equal(h.view.rowContextMenu, menu);
+});
+
+test("JP-012: a refused rapid press leaves the open row menu where it is", () => {
+  const { h } = secondaryHarness();
+  h.render();
+  const [first, second] = h.view.model.rows(), context = h.view.issueContext();
+  h.view.openPressedRowMenu(first, context, { position: {x:40,y:200} }, h.cx);
+  const root = h.render().get("jira-peek"), local_position = {x:40,y:300};
+  root.mouseDown.right({ position: {x:40,y:200}, local_position: {x:40,y:200} }, h.cx);
+  const menu = h.view.rowContextMenu;
+  h.view.openPressedRowMenu(second, { ...context, epoch: -1 }, { position: local_position }, h.cx);
+  h.cx.stopped = false;
+  root.mouseDown.right({ position: local_position, local_position }, h.cx);
+  assert.equal(h.view.rowContextMenu, menu);
+  assert.deepEqual([menu.key, menu.x, menu.y, h.cx.stopped], [first, 40, 200, false]);
+});
+
+test("JP-012: a low press keeps the whole row menu inside the panel", () => {
+  for (const [font, painted] of [[13, 277], [20, 344]]) {
+    const { h, press } = secondaryHarness();
+    h.host.settings.ui_font_size = font; h.view.width = 562; h.view.height = 660;
+    const list = h.render().get("jira-issue-options");
+    press(list.events.on_item_secondary_click, list.itemKeys[1], { x: 40, y: 640 });
+    const { y } = h.view.rowContextMenu;
+    assert.ok(y + painted <= 660 - 8 + 1, `font ${font}: ${y}`);
+    assert.ok(y + painted >= 660 - 8 - 4, `font ${font}: no larger lift than needed`);
+  }
+});
+
+test("JP-012: a right press moves on from the header and selection menus and stops on their cards", () => {
+  const { h, press } = secondaryHarness();
+  h.view.model.browse();
+  const local = {x:40,y:220};
+  const through = backdrop => {
+    const nodes = h.render(), list = nodes.get("jira-issue-options");
+    h.cx.stopped = false;
+    nodes.get(backdrop).mouseDown.right({ position: local }, h.cx);
+    assert.equal(h.cx.stopped, false, `${backdrop} lets the press reach the row`);
+    assert.equal(h.view.menuOpen(), false, `${backdrop} dismisses`);
+    press(list.events.on_item_secondary_click, list.itemKeys[2], local);
+    nodes.get("jira-peek").mouseDown.right({ position: local, local_position: local }, h.cx);
+    assert.equal(h.view.rowContextMenu.key, h.view.model.rows()[2]);
+    h.view.closeRowContextMenu(h.cx, false);
+  };
+  const cardStops = card => {
+    h.cx.stopped = false;
+    h.render().get(card).mouseDown.right({ position: local }, h.cx);
+    assert.equal(h.cx.stopped, true, `${card} never opens the row behind it`);
+    assert.equal(h.view.menuOpen(), true);
+  };
+  h.view.openHeaderMenu(h.cx); cardStops("jira-header-menu"); through("jira-header-menu-backdrop");
+  h.view.select(h.view.model.rows()[0], h.cx, false, false);
+  h.view.readerSelectionMenu = { key: h.view.model.rows()[0], text: "fictional", x: 40, y: 40 };
+  h.view.selectionMenuCurrent = () => true;
+  cardStops("jira-selection-menu"); through("jira-selection-menu-backdrop");
+});
+
+test("JP-010: hiding the panel ends a held list resize", () => {
+  const { h, root, rows, press, at } = resizeHarness();
+  press();
+  root().events.on_window_mouse_move(at(rows(3)), h.cx);
+  h.view.panelTarget = () => "block";
+  h.view.hide(h.cx);
+  assert.equal(h.view.listResize, null);
+  assert.equal(h.view.listHeightPx, rows(3));
+  assertNoWindowHandlers(root());
 });

@@ -150,7 +150,9 @@ bare issue key, use the **Issues** field described above.
 
 **Stack only:** drag the strip just below the issue list up or down to resize it
 smoothly, up to four rows. Its rounded grip rests at the border tone and
-brightens on hover or drag. Automatic sizing shows whole rows. When Issues opens empty, the first batch of matches sets
+brightens on hover or drag. On recent Herdr versions, such as **herdr-app 0.1.21**,
+the drag continues while the pointer is outside the panel and ends when you release
+the button. Older versions end it when the pointer leaves the panel. Automatic sizing shows whole rows. When Issues opens empty, the first batch of matches sets
 the list height. Later arrivals keep that height stable.
 While filtering, the badge shows matches out of loaded issues, even with the list closed. The size stays for
 this panel session. Fewer filtered matches shrink it temporarily; clearing the

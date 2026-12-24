@@ -250,9 +250,9 @@ export default class JiraPeek extends View {
     this.handle = cx.focus_handle(); this.readerHandle = cx.focus_handle(); this.rootFocus = cx.focus_handle();
     this.helpHandle = cx.focus_handle();
     // Measured panel origin in window pixels, and the right press that opened
-    // the selection menu and is still bubbling to the root for a placement
+    // a context menu and is still bubbling to the root for a placement
     // measured from that press.
-    this.panelOrigin = null; this.selectionMenuOriginPending = null;
+    this.panelOrigin = null; this.menuOriginPending = null;
     // TextView owns its own focus handle; this flag lets reader shortcuts and
     // footer state treat a native text selection as reading. The context token
     // prevents a stale flag from surviving an issue or source change.
@@ -854,6 +854,8 @@ export default class JiraPeek extends View {
     this.headerMenuOpen = false;
     this.rowContextMenu = null;
     this.readerSelectionMenu = null;
+    // A hidden panel sees no release, so a held list resize ends here.
+    this.finishListResize(cx);
     this.rememberOrigin();
     if (!this.returnToTerminal(cx)) { this.clearSurfaceFocus(); cx?.notify(); }
     // Keep local focus state honest even when the host would leave the
@@ -4309,21 +4311,22 @@ export default class JiraPeek extends View {
     // pane move keeps the cached origin looking current. Always leave this
     // press to the root, whose own position and local position measure the
     // panel at the moment the menu opens; the root consumes it.
-    this.selectionMenuOriginPending = this.readerSelectionMenu;
+    this.menuOriginPending = this.readerSelectionMenu;
   }
 
   // The press that opened the menu reached the root: its local position is the
   // panel origin the block press could not report, so the card lands on the
   // pointer before the frame is painted. A press with no root position still
   // consumes the event, as an opened menu always does.
-  confirmSelectionMenuOrigin(event, cx) {
-    const menu = this.selectionMenuOriginPending;
-    this.selectionMenuOriginPending = null;
-    if (!menu || menu !== this.readerSelectionMenu) return;
+  confirmMenuOrigin(event, cx) {
+    const menu = this.menuOriginPending;
+    this.menuOriginPending = null;
+    const row = !!menu && menu === this.rowContextMenu;
+    if (!menu || (!row && menu !== this.readerSelectionMenu)) return;
     // A menu that lost its issue or block is about to be retired: moving it
     // would be a stale write to a card no frame paints.
-    if (this.selectionMenuCurrent(menu) && this.trackPanelOrigin(event)) {
-      const place = this.selectionMenuPlacement(event);
+    if ((row || this.selectionMenuCurrent(menu)) && this.trackPanelOrigin(event)) {
+      const place = row ? this.rowMenuPlacement(event, menu.key, menu.reader) : this.selectionMenuPlacement(event);
       menu.x = place.x; menu.y = place.y;
     }
     cx?.stop_propagation();
@@ -4337,7 +4340,7 @@ export default class JiraPeek extends View {
     // Only one context card is open at a time.
     this.headerMenuOpen = false;
     this.rowContextMenu = null;
-    this.selectionMenuOriginPending = null;
+    this.menuOriginPending = null;
     const context = this.issueContext();
     const place = this.selectionMenuPlacement(event);
     this.readerSelectionMenu = {
@@ -4354,7 +4357,7 @@ export default class JiraPeek extends View {
   closeSelectionMenu(cx = null, restore = true, stop = false) {
     if (!this.readerSelectionMenu) return;
     this.readerSelectionMenu = null;
-    this.selectionMenuOriginPending = null;
+    this.menuOriginPending = null;
     if (restore && cx && this.issueActionKey()) this.readerHandle?.focus();
     if (stop) cx?.stop_propagation();
     cx?.notify();
@@ -4432,7 +4435,8 @@ export default class JiraPeek extends View {
       }));
     return div().id("jira-selection-menu-backdrop").absolute().inset_0()
       .on_mouse_down("left", (_e, cx) => this.closeSelectionMenu(cx, true, true))
-      .on_mouse_down("right", (_e, cx) => this.closeSelectionMenu(cx, true, true))
+      // Let a right press continue, so it opens the menu of what is below.
+      .on_mouse_down("right", (_e, cx) => this.closeSelectionMenu(cx))
       .child(div().id("jira-selection-menu-position").absolute().left(menu.x).top(menu.y)
         .w(this.selectionMenuWidth()).child(card));
   }
@@ -5070,6 +5074,9 @@ export default class JiraPeek extends View {
   // One width serves the header card and the row menu, limited to the panel.
   menuWidth() { return Math.max(184, Math.ceil(9 * settings().ui_font_size + 48)); }
   headerMenuWidth() { return Math.max(0, Math.min(this.menuWidth(), this.width - 2 * this.surfaceInset - 26)); }
+  // The painted card: item rows with their gaps, the title line, padding and
+  // borders. The native row-menu evidence measures 277 px at font 13 and 344 at 20.
+  rowMenuHeight(items) { return Math.ceil(items * (this.controlRowHeight + 2) + 1.62 * this.metaTextSize + 21); }
   rowMenuWidth() { return Math.max(0, Math.min(this.menuWidth(), this.width - 16)); }
 
   contextTargetVisible(key, reader) {
@@ -5086,18 +5093,34 @@ export default class JiraPeek extends View {
     if (!this.contextTargetVisible(key, reader) || !this.issueContextCurrent(context)) return;
     this.headerMenuOpen = false;
     this.readerSelectionMenu = null;
-    const zoom = Number(settings().zoom), scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1;
-    const origin = reader && this.presentation === "split" && this.railVisible ? this.railWidth : 0;
-    const rawX = typeof event?.position?.x === "number" ? event.position.x / scale : origin + this.surfaceInset;
-    // Keyboard invocation starts at the top of the list, below the filter.
-    const rawY = typeof event?.position?.y === "number" ? event.position.y / scale
-      : this.headerHeight + (reader ? 8 : this.splitRailChromeHeight() - this.railFooterHeight);
-    const x = Math.max(8, Math.min(Math.max(8, this.width - this.rowMenuWidth() - 8), Math.round(rawX)));
-    const y = Math.max(this.headerHeight + 4, Math.min(Math.max(this.headerHeight + 4, this.height - this.footerHeight - 220), Math.round(rawY)));
-    this.rowContextMenu = { key, context, x, y, reader };
+    this.rowContextMenu = { key, context, ...this.rowMenuPlacement(event, key, reader), reader };
     for (const item of this.rowContextMenuItems(key)) this.actionFocus[item.id] ||= cx.focus_handle();
     this.focusRowContextMenuStart();
     cx?.notify();
+  }
+
+  // A pointer press is in window pixels: subtract the panel origin, then
+  // divide by the zoom.
+  rowMenuPlacement(event, key, reader) {
+    const scale = this.zoomScale(), press = event?.position;
+    const left = reader && this.presentation === "split" && this.railVisible ? this.railWidth : 0;
+    const rawX = typeof press?.x === "number" ? (press.x - (this.panelOrigin?.x || 0)) / scale : left + this.surfaceInset;
+    // Keyboard invocation starts at the top of the list, below the filter.
+    const rawY = typeof press?.y === "number" ? (press.y - (this.panelOrigin?.y || 0)) / scale
+      : this.headerHeight + (reader ? 8 : this.splitRailChromeHeight() - this.railFooterHeight);
+    const x = Math.max(8, Math.min(Math.max(8, this.width - this.rowMenuWidth() - 8), Math.round(rawX)));
+    const y = Math.max(this.headerHeight + 4, Math.min(this.height - this.rowMenuHeight(this.rowContextMenuItems(key).length) - 8, Math.round(rawY)));
+    return { x, y };
+  }
+
+  // Rows cannot report the panel origin, so the press continues to the root,
+  // which places the menu and consumes the event. An enclosing row handler
+  // must not open a second menu for the same press.
+  openPressedRowMenu(key, context, event, cx, reader = false) {
+    const open = this.rowContextMenu;
+    if (open && this.menuOriginPending === open) return;
+    this.openRowContextMenu(key, context, event, cx, reader);
+    if (this.rowContextMenu !== open) this.menuOriginPending = this.rowContextMenu;
   }
 
   closeRowContextMenu(cx, restore = true, stop = false) {
@@ -5186,8 +5209,7 @@ export default class JiraPeek extends View {
   attachRowContextMenu(el, key, context, reader = false) {
     if (!key || typeof el?.on_mouse_down !== "function") return el;
     return el.on_mouse_down("right", (e, cx) => {
-      cx.stop_propagation();
-      this.openRowContextMenu(key, context, e, cx, reader);
+      this.openPressedRowMenu(key, context, e, cx, reader);
     });
   }
 
@@ -5200,10 +5222,7 @@ export default class JiraPeek extends View {
       const localY = (e.position.y - e.bounds.y) / scale + offsetY;
       const index = Math.floor(localY / this.issueRowHeight);
       const key = scrollable[index]?.key;
-      if (key && activeKeys.has(key)) {
-        cx.stop_propagation();
-        this.openRowContextMenu(key, context, e, cx);
-      }
+      if (key && activeKeys.has(key)) this.openPressedRowMenu(key, context, e, cx);
     });
   }
 
@@ -5230,7 +5249,8 @@ export default class JiraPeek extends View {
     }
     return div().id("jira-row-context-backdrop").absolute().inset_0()
       .on_mouse_down("left", (_e, cx) => this.closeRowContextMenu(cx, true, true))
-      .on_mouse_down("right", (_e, cx) => this.closeRowContextMenu(cx, true, true))
+      // Let a right press continue, so it opens the menu of the row below.
+      .on_mouse_down("right", (_e, cx) => this.closeRowContextMenu(cx))
       .child(div().id("jira-row-context-position").absolute().left(menu.x).top(menu.y).w(this.rowMenuWidth()).child(card));
   }
 
@@ -5268,32 +5288,34 @@ export default class JiraPeek extends View {
     // chrome; skip any role that would paint the terminal fill unchanged.
     const surfaceFill = [t.raised, t.surface, t.chrome].find(color => color && color !== t.background) || t.background;
     const bare = this.isBareSurface();
-    const root = this.bindMouseBack(v_flex().id("jira-peek").relative().size_full().min_h(0).min_w(0).overflow_hidden()
+    const box = v_flex().id("jira-peek");
+    // Window events let a list resize continue past the panel edge. Older
+    // hosts lack them and finish the drag when the pointer leaves.
+    const windowDrag = typeof box.on_window_mouse_move === "function" && typeof box.on_window_mouse_up === "function";
+    const root = this.bindMouseBack(box.relative().size_full().min_h(0).min_w(0).overflow_hidden()
       .when(!bare, el => el.bg(compactSurface ? surfaceFill : t.background)).text_color(t.foreground).text_size(settings().ui_font_size)
       .when(compactSurface, el => el.border_1().border_color(t.border).rounded(12).shadow_sm())
       .track_focus(this.rootFocus)
       .on_mouse_move((e, cx) => {
         this.trackPanelOrigin(e);
-        if (!this.listResize) return;
-        const zoom = Number(settings().zoom) || 1;
-        const delta = (e.position.y - this.listResize.y) / zoom;
-        // A click at the bottom edge of a short filtered list must not replace
-        // the chosen height with the temporary count-clamped height.
-        if (!this.listResize.moved && Math.abs(delta) < RESIZE_DRAG_THRESHOLD) return;
-        this.listResize.moved = true;
-        // The choice keeps its full one-to-four-row range while fewer matches
-        // are shown; only the rendered list shrinks to the available rows.
-        const height = Math.max(this.listResize.minimum * this.issueRowHeight + 2,
-          Math.min(this.listRowBudget * this.issueRowHeight + 2, this.listResize.start + delta));
-        if (height !== this.listResize.height) {
-          this.listResize.height = height;
-          cx.notify();
-        }
+        if (!windowDrag) this.dragListResize(e, cx);
       })
-      .on_mouse_up("left", (_e, cx) => this.finishListResize(cx))
-      .on_hover((hovered, cx) => {
-        if (!hovered) this.finishListResize(cx);
-      })
+      .when(!windowDrag, el => el
+        .on_mouse_up("left", (_e, cx) => this.finishListResize(cx))
+        .on_hover((hovered, cx) => {
+          if (!hovered) this.finishListResize(cx);
+        }))
+      // Window events run JavaScript on every pointer move, terminals included,
+      // so register them only during a drag. The grip press repaints; a release
+      // before that frame is cleaned up by the next move without the button.
+      .when(windowDrag && !!this.listResize, el => el
+        .on_window_mouse_move((e, cx) => {
+          // A release outside the window sends no up. Keep the dragged height
+          // rather than applying the position the pointer came back at.
+          if (e.pressed_button !== "left") this.finishListResize(cx);
+          else this.dragListResize(e, cx);
+        })
+        .on_window_mouse_up("left", (_e, cx) => this.finishListResize(cx)))
       .on_size_change((size, cx) => {
         // Layout dimensions include Herdr's zoom; builder lengths do not.
         // Keep responsive breakpoints and list budgets in the same units.
@@ -5349,7 +5371,7 @@ export default class JiraPeek extends View {
         this.trackPanelOrigin(e);
         this.pointerPress(cx);
       })
-      .on_mouse_down("right", (e, cx) => this.confirmSelectionMenuOrigin(e, cx))
+      .on_mouse_down("right", (e, cx) => this.confirmMenuOrigin(e, cx))
       .on_mouse_down_out((e, cx) => {
         // A press outside still reports this panel's local position, so the
         // next press inside lands correctly after the pane moved.
@@ -5525,6 +5547,7 @@ export default class JiraPeek extends View {
         .child(div().id("jira-header-menu-backdrop").absolute().w_full()
           .top(this.headerHeight).left(0).right(0).bottom(0)
           .on_mouse_down("left", (_e, cx) => { this.closeHeaderMenu(cx, true, true); })
+          .on_mouse_down("right", (_e, cx) => this.closeHeaderMenu(cx))
           // A normal right-aligned row is more reliable than an absolute card
           // with a trailing inset: the host collapsed `right` to the leading
           // edge, and a computed `left` depends on a measured width that can be
@@ -5539,6 +5562,7 @@ export default class JiraPeek extends View {
             // shared footer; cap it and keep every row reachable by scrolling.
             .max_h(Math.max(120, this.height - this.headerHeight - 12)).overflow_y_scrollbar()
             .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_mouse_down("right", (_e, cx) => cx.stop_propagation())
             // Short Split chrome cannot rely on the reader title for its
             // actions, so More carries the issue actions first.
             .when(true, el => {
@@ -6269,6 +6293,24 @@ export default class JiraPeek extends View {
     cx.notify();
   }
 
+  dragListResize(e, cx) {
+    if (!this.listResize) return;
+    const zoom = Number(settings().zoom) || 1;
+    const delta = (e.position.y - this.listResize.y) / zoom;
+    // A click at the bottom edge of a short filtered list must not replace
+    // the chosen height with the temporary count-clamped height.
+    if (!this.listResize.moved && Math.abs(delta) < RESIZE_DRAG_THRESHOLD) return;
+    this.listResize.moved = true;
+    // The choice keeps its full one-to-four-row range while fewer matches
+    // are shown; only the rendered list shrinks to the available rows.
+    const height = Math.max(this.listResize.minimum * this.issueRowHeight + 2,
+      Math.min(this.listRowBudget * this.issueRowHeight + 2, this.listResize.start + delta));
+    if (height !== this.listResize.height) {
+      this.listResize.height = height;
+      cx.notify();
+    }
+  }
+
   // Paging and the automatic viewport share one complete-row budget.
   splitListMetrics(count) {
     const rowHeight = this.issueRowHeight;
@@ -6695,6 +6737,13 @@ export default class JiraPeek extends View {
           if (key === this.model.current?.selected) return;
           this.handle.focus(); this.select(key, cx, false, false); this.interact("pointer"); this.updateSelectedRows(cx);
         });
+      // Newer hosts name the pressed row. Older ones derive it from the scroll offset.
+      const rowSecondaryClick = typeof list.on_item_secondary_click === "function";
+      if (rowSecondaryClick) list.on_item_secondary_click((id, event, cx) => {
+        const key = slotById.get(id)?.key;
+        if (!activeKeys.has(key) || !this.issueContextCurrent(context)) return;
+        this.openPressedRowMenu(key, context, event, cx);
+      });
       results.child(v_flex().id("jira-compact-results").relative().w_full().min_w(0).flex_none().h(listHeight).min_h(0).overflow_x_hidden()
         // The resting list is frameless. Keyboard focus paints the one-pixel
         // accent ring around the whole list as an overlay: a layout border
@@ -6710,7 +6759,7 @@ export default class JiraPeek extends View {
             this.handle.focus(); cx.notify();
           }
         })
-        .map(el => this.attachRowViewportContextMenu(el, scrollable, activeKeys, context))
+        .map(el => rowSecondaryClick ? el : this.attachRowViewportContextMenu(el, scrollable, activeKeys, context))
           .child(list)
           .child(Scrollbar.vertical("jira-issue-options").absolute().inset_0()))
         .when(this.regionRingVisible() && this.handle.is_focused(), el => el.child(div().id("jira-list-focus-ring")

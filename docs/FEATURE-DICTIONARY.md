@@ -154,7 +154,7 @@ Expanding Issues focuses the filter. With a local query, the Issues badge reads 
 The list uses its native scrollbar without adding a scroll indicator to the Issues header. The automatic viewport ends on whole rows. The first nonempty batch sets the initial page size.
 If Herdr retires a row during layout, paint its issue text immediately and restore the controls on the next native wake.
 The field carries a **Filter** or **Search** mode word, so local filtering and remote Jira search never share an unlabeled input.
-Dragging the Stack grip still sets an exact height. All search words match loaded keys, titles, statuses and configured picker values. A
+Dragging the Stack grip still sets an exact height (JP-010 owns where a drag ends). All search words match loaded keys, titles, statuses and configured picker values. A
 matching selection or the first result previews at once. A matching pin stays at the top while the list scrolls; a
 nonmatching pin stays saved without bypassing the filter. Arrows and clicks preview with the list open; Enter collapses it.
 Reopening keeps query and position. A filtered-out selection cannot own copy/open/refresh or hidden body requests. Unread,
@@ -240,6 +240,10 @@ card never uses an absolute trailing inset, because the host can collapse that i
 List rows. A row sizes its key independently, so long-key arrivals and filtering never widen other rows, and a key keeps its width and status position when selected, hovered or pinned. Painted identity and action targets must agree after hide/reopen, Clear list, lookup and pin changes. Render never notifies, focuses, restores input or starts requests; it can only queue work for a native wake that re-reads live state first.
 
 Stack. Dragging the resize grip below the list overrides the automatic row budget (one to four rows) for the panel session; the choice survives filtering, collapse/reopen and hide/reopen, and a click or wobble never replaces it. Short panels scroll list and reader together.
+A drag ends on release. Where the host reports pointer events for the whole window (optional host extension), the drag also continues past the
+panel edge, for example over a terminal. After a release outside the window, the next move without the left button ends the drag at the last dragged height,
+not at the position where the pointer came back. Hiding the panel also ends the drag. Other hosts end the drag when the pointer leaves the panel. Window handlers belong on the root
+element and exist only during a drag, because they run for every pointer move in the window.
 
 Split. I returns to the rail and the next I collapses it, leaving an Issues control in the reader title; Escape also collapses the rail before leaving the reader (JP-014). Rail rows are a quiet key/status index: Copy, Open, Refresh and Pin live only in the reader title, and the rail footer never shows an invented total.
 
@@ -248,7 +252,7 @@ Card. One issue, falling back to the first current match without selecting it. O
 Guard. Consumes every plain key except Tab/Shift+Tab and Escape, paints no More menu, and changes no selection, filter, Follow or
 list state. Escape closes its overlay. Its hint names the unit-relative minimum that leaves Guard; that size resolves to Card.
 
-Pinned by `tests/presentation.test.js`: "statusColor separates progress, review and done roles with legacy fallbacks". `tests/view.test.js`: "Card is one issue with its own actions, meta line, hint and no shared footer".
+Pinned by `tests/presentation.test.js`: "statusColor separates progress, review and done roles with legacy fallbacks". `tests/view.test.js`: "Card is one issue with its own actions, meta line, hint and no shared footer", and for list resize "a window-tracked list resize continues past the panel edge and ends on a window release", "a release outside the window keeps the last dragged height on the next move" and "hosts without both window mouse events keep the panel-bound resize".
 
 ### JP-011 — Details and Comments disclosures
 
@@ -282,10 +286,19 @@ those controls keep their pressed state while the copy runs. Other copies — br
 menu's Copy and Copy as quote — confirm with one compact footer cue. None floats or takes the bottom alert (JP-047). A
 rejected stale action still reports the changed issue in an alert.
 
-Copy as Markdown is JP-041. A plain pointer selection and Cmd/Ctrl+C stay silent. A right-click in the same selected text block, on the current issue and outside Card or Guard, opens a small menu near the pointer with **Copy** (the plain selection) and **Copy as quote** (a `> ...` blockquote plus `(KEY)`). A press outside or Escape dismisses it without copying. Neither menu action raises a bottom alert; each adds a footer cue (JP-047). A row context menu acts on that row without changing selection or Follow, under the same lease checks.
+Copy as Markdown is JP-041. A plain pointer selection and Cmd/Ctrl+C stay silent. A right-click in the same selected text block, on the current issue and outside Card or Guard, opens a small menu near the pointer with **Copy** (the plain selection) and **Copy as quote** (a `> ...` blockquote plus `(KEY)`). A press outside or Escape dismisses it without copying. Neither menu action raises a bottom alert; each adds a footer cue (JP-047). A row context menu acts on that row without changing selection, filter or Follow, under the same lease checks.
+
+A right-click on a list row uses the stable row identity that the host reports (optional host extension). Other hosts derive the row from the press
+position and the scroll offset. A press on an expired row, or one that arrives after the issue context changed, does nothing.
+
+The issue menu opens at the pointer wherever the panel is docked and at any zoom. It moves up only as far as needed to show the whole
+card; a panel too short for the card scrolls it. While a row, selection or `...` menu is open, a right-click outside its card
+dismisses it and acts on what is below, so one right-click moves the menu to another row. A right-click on a card does nothing.
+A left-click outside only dismisses.
 
 Pinned by `tests/view.test.js`: "stale reader copy, open and refresh handlers report the changed issue without
 retargeting".
+`tests/view.test.js`: "JP-012: a right press on a virtual row opens the menu for the row the host names", "JP-012: a stale or unknown virtual row press does nothing and keeps propagating", "JP-012: the row menu opens at the pointer in a docked, zoomed panel", "JP-012: each right press moves the row menu without a dismissing press between", "JP-012: a right press moves on from the header and selection menus and stops on their cards", "JP-012: a low press keeps the whole row menu inside the panel" and "JP-012: without the row press API the viewport finds the row from the scroll offset".
 `tests/view.test.js`: "JP-012: B, the palette command and the More menu copy KEY-summary-slug from the row summary" and the other "JP-012: Copy branch name" tests, including the host-icon present, absent and API-missing cases. `tests/model.test.js`: the `issueBranchName` tests.
 
 ### JP-013 — Issue pin and return

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Keep resizing the issue list while the pointer is outside Jira Peek, for
+  example over the terminal. The drag ends when you release the button. Before,
+  it stopped at the panel edge. This needs a recent herdr-app, such as 0.1.21;
+  older versions keep the previous behavior.
+- Open the row menu for the exact row that Herdr reports, instead of a row worked
+  out from the scroll position. This also needs a recent herdr-app.
+- Open the issue menu at the pointer. In a docked panel it opened at the right
+  edge and too low. Near the bottom it now moves up to show every action.
+- Move the menu with one right-click. While a menu was open, the next right-click
+  only closed it, so every second right-click appeared to do nothing.
+- Stop a right-click on the `...` menu from opening the menu of the issue behind it.
+
 ## 0.24.1 experimental — 2026-12-23
 
 - Update the preview and light screenshots to show Jira Peek in Herdr’s sheet
