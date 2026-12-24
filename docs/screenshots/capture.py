@@ -2691,6 +2691,34 @@ def sheet_variant(template, theme, gap):
     return layout
 
 
+def show_one_terminal(layout, address):
+    """Replace the stock tab block with one terminal. Options that style tab
+    content would then make the host reject the whole layout, so drop only those."""
+    find_layout_node(layout, "main")["content"] = {"terminal": address}
+    for option in layout.get("options", {}).values():
+        for patches in option.get("set", {}).values():
+            if "main" in patches:
+                patches["main"].pop("content", None)
+                if not patches["main"]:
+                    del patches["main"]
+
+
+def require_review_layout(app, env, name, timeout=5):
+    """Show a review layout once: `layout.switch` succeeds even when the host
+    then rejects the file, so read the status before the review starts."""
+    subprocess.run([app, "do", "layout.switch", json.dumps({"name": name})],
+                   env=env, capture_output=True, timeout=5, check=True)
+    deadline = time.monotonic() + timeout
+    status = {}
+    while status.get("layout") != name and time.monotonic() < deadline:
+        time.sleep(.5)
+        status = app_status(app, env)
+        if status.get("errors"):
+            raise RuntimeError(f"Review layout {name} was rejected: " + json.dumps(status["errors"]))
+    if status.get("layout") != name:
+        raise RuntimeError(f"Review layout {name} did not appear")
+
+
 def has_stock_sheet(template):
     """False on a host without a sheet; raise when the attached sheet is incomplete."""
     stock = json.loads(template)
@@ -4546,7 +4574,7 @@ export default class Context extends View {
                 # fixture cannot drive pane.go, so it captures pointer review only.
                 attach_fixture(home, "main", app, env)
                 toolbar_layout = json.loads((home / "layouts/main-jira-peek.json").read_text())
-                find_layout_node(toolbar_layout, "main")["content"] = {"terminal":address}
+                show_one_terminal(toolbar_layout, address)
                 panel = find_layout_node(toolbar_layout, "jira-peek")
                 panel["hidden"] = True
                 view = next(n for n in layout_nodes(panel) if n.get("content", {}).get("mod") == "jira-peek")
@@ -4569,7 +4597,8 @@ export default class Context extends View {
                 subprocess.run([app, "do", "space.new", json.dumps({"name":"Fictional keyboard review",
                                 "folder":str(base), "argv":[sys.executable, str(OUT / "input-receiver.py"), str(home)]})],
                                env=env, capture_output=True, timeout=5, check=True)
-                subprocess.run([app, "do", "layout.switch", '{"name":"peek-review"}'], env=env, capture_output=True, timeout=5, check=True)
+                for name in ("peek-review-toolbar", "peek-review"):
+                    require_review_layout(app, env, name)
                 print("Isolated review app home: " + str(home), flush=True)
                 input("Isolated fictional app ready for interaction review. Press Enter to close it: ")
         finally:

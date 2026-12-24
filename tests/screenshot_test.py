@@ -56,7 +56,36 @@ class LayoutLookupTests(unittest.TestCase):
     def test_review_fixture_uses_the_recursive_lookup(self):
         source = (Path(__file__).resolve().parents[1] / "docs/screenshots/capture.py").read_text()
         self.assertNotIn('for node in body["children"] if node["id"]', source)
-        self.assertIn('find_layout_node(toolbar_layout, "main")', source)
+        self.assertIn("show_one_terminal(toolbar_layout, address)", source)
+
+    def test_one_terminal_drops_only_the_tab_block_option_patches(self):
+        tab_style = {"content": {"pane": {"gap": 12}}}
+        layout = {"id": "root", "options": {
+            "pane_gaps": {"default": "off", "set": {
+                "8": {"main": dict(tab_style), "sheet": {"gap": 8}},
+                "12": {"main": {"background": "chrome", **tab_style}, "sheet": {"gap": 12}}}},
+            "sidebar_button": {"default": "rail"},
+        }, "children": [{"id": "main", "content": {"tab": "active", "pane": {"gap": 1}}}]}
+        capture.show_one_terminal(layout, "term-1")
+        self.assertEqual(capture.find_layout_node(layout, "main")["content"], {"terminal": "term-1"})
+        self.assertEqual(layout["options"], {
+            "pane_gaps": {"default": "off", "set": {
+                "8": {"sheet": {"gap": 8}},
+                "12": {"main": {"background": "chrome"}, "sheet": {"gap": 12}}}},
+            "sidebar_button": {"default": "rail"},
+        })
+
+    def test_a_rejected_review_layout_stops_the_review(self):
+        def check(**status):
+            with patch.object(capture.subprocess, "run"), patch.object(capture.time, "sleep"), \
+                    patch.object(capture, "app_status", return_value=status):
+                capture.require_review_layout("app", {}, "peek-review-toolbar", timeout=.01)
+
+        check(layout="peek-review-toolbar", errors=[])
+        with self.assertRaisesRegex(RuntimeError, "was rejected.*pane_gaps"):
+            check(layout="peek-review-toolbar", errors=['option "pane_gaps"'])
+        with self.assertRaisesRegex(RuntimeError, "did not appear"):
+            check(layout="main", errors=[])
 
 
 class SheetMatrixTests(unittest.TestCase):
