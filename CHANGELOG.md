@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.24.2 experimental — 2026-12-24
+
 - Keep resizing the issue list while the pointer is outside Jira Peek, for
   example over the terminal. The drag ends when you release the button. Before,
   it stopped at the panel edge. This needs a recent herdr-app, such as 0.1.21;
